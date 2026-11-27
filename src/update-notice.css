@@ -1,0 +1,391 @@
+/* West 6.32.0: logo circular, isologo cromático, insignia testigo, diálogo en 4 pasos y aviso de actualización. */
+
+/* ─── Circular West Emblem Logo (Auto dark/light theme switcher) ─── */
+.west-logo-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--west-logo-size, 20px);
+  height: var(--west-logo-size, 20px);
+  flex-shrink: 0;
+  user-select: none;
+  line-height: 0;
+}
+
+.west-logo-wrap.has-badge {
+  width: calc(var(--west-logo-size, 20px) + 10px);
+  height: calc(var(--west-logo-size, 20px) + 10px);
+  border-radius: 9px;
+  background: var(--bg-surface, #111318);
+  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.1));
+}
+
+.west-logo-img {
+  width: var(--west-logo-size, 20px);
+  height: var(--west-logo-size, 20px);
+  display: block;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+.west-logo-img.is-light {
+  display: none;
+}
+
+html[data-theme="claro"] .west-logo-img.is-dark,
+html[data-theme="light"] .west-logo-img.is-dark {
+  display: none;
+}
+
+html[data-theme="claro"] .west-logo-img.is-light,
+html[data-theme="light"] .west-logo-img.is-light {
+  display: block;
+}
+
+/* ─── Cropped Chromatic WEST Isologo (Auto dark/light theme switcher) ─── */
+.west-isologo-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--west-iso-h, 22px);
+  width: auto;
+  flex-shrink: 0;
+  user-select: none;
+  line-height: 0;
+}
+
+.west-isologo-img {
+  height: var(--west-iso-h, 22px);
+  width: auto;
+  display: block;
+  object-fit: contain;
+  pointer-events: none;
+  image-rendering: -webkit-optimize-contrast;
+}
+
+.west-isologo-img.is-light {
+  display: none;
+}
+
+html[data-theme="claro"] .west-isologo-img.is-dark,
+html[data-theme="light"] .west-isologo-img.is-dark {
+  display: none;
+}
+
+html[data-theme="claro"] .west-isologo-img.is-light,
+html[data-theme="light"] .west-isologo-img.is-light {
+  display: block;
+}
+
+/* ─── Update Badge (Titlebar witness icon + circular SVG ring) ─── */
+.west-update-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px !important;
+  border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--line)) !important;
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface-1)) !important;
+  color: var(--ink) !important;
+  font: 560 10.5px/1 var(--font-mono) !important;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 140ms ease, border-color 140ms ease, transform 120ms ease;
+}
+
+.west-update-badge:hover {
+  background: color-mix(in srgb, var(--accent) 20%, var(--surface-1)) !important;
+  border-color: var(--accent) !important;
+}
+
+.west-update-badge.is-ready {
+  border-color: color-mix(in srgb, var(--success) 48%, var(--line)) !important;
+  background: color-mix(in srgb, var(--success) 14%, var(--surface-1)) !important;
+  color: var(--success) !important;
+}
+
+.west-update-badge.is-error {
+  border-color: color-mix(in srgb, var(--error) 45%, var(--line)) !important;
+  background: color-mix(in srgb, var(--error) 12%, var(--surface-1)) !important;
+  color: var(--error) !important;
+}
+
+.west-update-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 26%, transparent);
+  flex-shrink: 0;
+}
+
+.west-update-badge-text {
+  letter-spacing: -0.01em;
+}
+
+.west-update-ring {
+  flex-shrink: 0;
+}
+
+.west-update-ring-track {
+  stroke: color-mix(in srgb, var(--ink) 16%, transparent);
+}
+
+.west-update-ring-fill {
+  stroke: var(--accent);
+  stroke-linecap: round;
+  transition: stroke-dashoffset 200ms linear;
+}
+
+/* ─── Update Dialog (Frame 4-step updater modal) ─── */
+.west-update-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 99996;
+  background: rgba(6, 7, 10, 0.56);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.west-update-dialog {
+  width: min(460px, 100%);
+  background: var(--canvas);
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.44);
+  animation: westUpdateIn 180ms ease-out;
+}
+
+.west-update-dialog-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.west-update-dialog-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.west-update-dialog-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface-1));
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line));
+  color: var(--accent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.west-update-dialog-title h3 {
+  margin: 0;
+  font: 620 15px/1.25 var(--font-primary);
+  color: var(--ink);
+  letter-spacing: -0.02em;
+}
+
+.west-update-dialog-title p {
+  margin: 3px 0 0;
+  font: 400 12px/1.3 var(--font-mono);
+  color: var(--ink-3);
+}
+
+.west-update-dialog-title strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.west-update-dialog-close {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px !important;
+  border: 1px solid transparent !important;
+  background: transparent !important;
+  color: var(--ink-3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.west-update-dialog-close:hover {
+  background: var(--surface-1) !important;
+  border-color: var(--line) !important;
+  color: var(--ink);
+}
+
+.west-update-steps {
+  list-style: none;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-1);
+  border: 1px solid var(--line);
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.west-update-step {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  text-align: center;
+  font-size: 11px;
+  color: var(--ink-3);
+}
+
+.west-update-step-dot {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1px solid var(--line-strong);
+  background: var(--canvas);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font: 550 10px/1 var(--font-mono);
+  color: var(--ink-3);
+}
+
+.west-update-step.is-active {
+  color: var(--ink);
+}
+
+.west-update-step.is-active .west-update-step-dot {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--canvas));
+}
+
+.west-update-step.is-done {
+  color: var(--success);
+}
+
+.west-update-step.is-done .west-update-step-dot {
+  border-color: var(--success);
+  background: color-mix(in srgb, var(--success) 16%, var(--canvas));
+  color: var(--success);
+}
+
+.west-update-telemetry {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.west-update-bar {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--surface-1);
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+
+.west-update-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  border-radius: 999px;
+  transition: width 180ms ease;
+}
+
+.west-update-stats {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font: 450 11.5px/1.3 var(--font-mono);
+  color: var(--ink-2);
+}
+
+.west-update-notes-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.west-update-notes-meta {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font: 450 11.5px/1.4 var(--font-primary);
+  color: var(--ink-2);
+}
+
+.west-update-notes-body {
+  margin: 0;
+  padding: 12px;
+  border-radius: 9px;
+  background: var(--surface-1);
+  border: 1px solid var(--line);
+  font: 400 12px/1.55 var(--font-primary);
+  color: var(--ink-2);
+  white-space: pre-wrap;
+  max-height: 150px;
+  overflow: auto;
+}
+
+.west-update-error-box {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--error) 10%, var(--canvas));
+  border: 1px solid color-mix(in srgb, var(--error) 35%, var(--line));
+  color: var(--error);
+  font-size: 12.5px;
+}
+
+.west-update-error-box p {
+  margin: 3px 0 0;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+.west-update-dialog-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.west-update-dialog-foot .btn-primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* ─── Non-blocking corner notice ─── */
+.west-update-notice{position:fixed;top:48px;right:18px;z-index:99998;width:min(360px,calc(100vw - 36px));display:grid;gap:10px;padding:16px 17px;border:1px solid var(--border-default);border-radius:14px;background:var(--bg-elevated);box-shadow:0 18px 44px rgba(0,0,0,.34);animation:westUpdateIn 240ms ease-out;pointer-events:auto;isolation:isolate;-webkit-app-region:no-drag}
+.west-update-notice button,.west-update-dialog button{pointer-events:auto;-webkit-app-region:no-drag}
+.west-update-notice-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.west-update-notice-tag{font:500 9.5px/1 var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--text-tertiary)}
+.west-update-notice-close{width:26px;height:26px;display:grid;place-items:center;border:1px solid transparent;border-radius:7px;background:none;color:var(--text-tertiary);cursor:pointer;transition:border-color 150ms ease,color 150ms ease}
+.west-update-notice-close:hover:not(:disabled){border-color:var(--border-default);color:var(--text-primary)}
+.west-update-notice-close:disabled{opacity:.4;cursor:default}
+.west-update-notice h3{margin:0;font:550 15px/1.35 var(--font-primary);letter-spacing:-.02em;color:var(--text-primary)}
+.west-update-notice p{margin:0;font:12px/1.6 var(--font-primary);color:var(--text-tertiary)}
+.west-update-notice footer{display:flex;justify-content:flex-end;gap:8px;margin-top:2px}
+.west-update-notice footer .btn-primary{display:inline-flex;align-items:center;gap:6px}
+.west-update-progress{position:relative;height:26px;border-radius:8px;background:var(--bg-deep);border:1px solid var(--border-subtle);overflow:hidden}
+.west-update-progress>span{position:absolute;inset:0 auto 0 0;background:color-mix(in srgb,var(--accent) 26%,transparent);transition:width 220ms ease}
+.west-update-progress>small{position:absolute;inset:0;display:grid;place-items:center;font:11px/1 var(--font-mono);color:var(--text-secondary)}
+@keyframes westUpdateIn{from{opacity:0;transform:translateY(-8px)}to{opacity:1;transform:translateY(0)}}
+@media (prefers-reduced-motion:reduce){.west-update-notice,.west-update-dialog{animation:none}}

@@ -1,0 +1,32 @@
+{
+    "identifier":  "com.west.studio",
+    "productName":  "West",
+    "version":  "6.38.0",
+    "bundle":  {
+                   "resources":  {
+                                     "resources/asr/ONNX-LICENSE.txt":  "asr/ONNX-LICENSE.txt"
+                                 },
+                   "useLocalToolsDir":  true,
+                   "windows":  {
+                                   "nsis":  {
+                                                "uninstallerIcon":  "icons/icon.ico",
+                                                "uninstallerHeaderImage":  "installer-assets/header.bmp"
+                                            }
+                               },
+                   "createUpdaterArtifacts":  true
+               },
+    "mainBinaryName":  "West",
+    "plugins":  {
+                    "updater":  {
+                                    "active":  true,
+                                    "dialog":  false,
+                                    "pubkey":  "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDg2ODc3Mzk0QTU3MTk3RjEKUldUeGwzR2xsSE9IaGdHMmNKZFJpbzM4TDdkQUM5bngrYjlhVkFrcTdqaGYraTlhUDluRWhRQzYK",
+                                    "endpoints":  [
+                                                      "https://github.com/Gewodev/West-project/releases/latest/download/latest.json"
+                                                  ],
+                                    "windows":  {
+                                                    "installMode":  "passive"
+                                                }
+                                }
+                }
+}

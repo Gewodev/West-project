@@ -1,0 +1,11 @@
+.floating-timer-surface{isolation:isolate;contain:layout paint;border:1px solid rgb(255 255 255 / .12);box-shadow:inset 0 1px 0 rgb(255 255 255 / .08)}
+.floating-timer-surface .floating-timer-close,
+.floating-timer-surface .floating-timer-action{opacity:.0;transition:opacity 160ms ease,background-color 160ms ease,color 160ms ease}
+.floating-timer-surface .floating-timer-close{opacity:.32}
+.floating-timer-surface:hover .floating-timer-close,
+.floating-timer-surface:hover .floating-timer-action,
+.floating-timer-surface .floating-timer-close:focus-visible,
+.floating-timer-surface .floating-timer-action:focus-visible{opacity:1}
+.floating-timer-surface .floating-timer-close:hover{background:rgb(239 68 68 / .18)!important;color:#fca5a5!important}
+.floating-timer-surface .floating-timer-action:hover{background:rgb(255 255 255 / .12)!important;color:#fff!important}
+@media(prefers-reduced-motion:reduce){.floating-timer-surface .floating-timer-close,.floating-timer-surface .floating-timer-action{transition:none}}

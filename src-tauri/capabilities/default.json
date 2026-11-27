@@ -1,0 +1,609 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "West desktop capabilities",
+  "windows": [
+    "main",
+    "floating-timer",
+    "pdf-viewer"
+  ],
+  "permissions": [
+    "core:default",
+    "core:window:default",
+    "core:window:allow-close",
+    "core:window:allow-destroy",
+    "core:window:allow-set-always-on-top",
+    "core:window:allow-set-size",
+    "core:window:allow-set-position",
+    "core:window:allow-show",
+    "core:window:allow-hide",
+    "core:window:allow-set-focus",
+    "core:window:allow-set-decorations",
+    "core:window:allow-start-dragging",
+    "core:window:allow-is-fullscreen",
+    "core:window:allow-set-fullscreen",
+    "core:window:allow-is-maximized",
+    "core:window:allow-maximize",
+    "core:window:allow-unmaximize",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-set-theme",
+    "core:webview:allow-create-webview-window",
+    "core:webview:allow-set-webview-focus",
+    "core:event:default",
+    "core:event:allow-emit",
+    "core:event:allow-emit-to",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "dialog:default",
+    "dialog:allow-open",
+    "dialog:allow-save",
+    "opener:default",
+    {
+      "identifier": "opener:allow-open-path",
+      "allow": [
+        {
+          "path": "$APPDATA/**"
+        },
+        {
+          "path": "$APPDATA"
+        },
+        {
+          "path": "$HOME/**"
+        },
+        {
+          "path": "$HOME"
+        },
+        {
+          "path": "$RESOURCE/**"
+        },
+        {
+          "path": "$RESOURCE"
+        },
+        {
+          "path": "$APPLOCALDATA/**"
+        },
+        {
+          "path": "$APPLOCALDATA"
+        },
+        {
+          "path": "C:/**"
+        },
+        {
+          "path": "C:"
+        },
+        {
+          "path": "D:/**"
+        },
+        {
+          "path": "D:"
+        },
+        {
+          "path": "**"
+        }
+      ]
+    },
+    {
+      "identifier": "http:default",
+      "allow": [
+        {
+          "url": "https://opencode.ai/zen/v1/**"
+        },
+        {
+          "url": "https://opencode.ai/**"
+        },
+        {
+          "url": "https://openrouter.ai/api/v1/**"
+        },
+        {
+          "url": "https://**"
+        }
+      ]
+    },
+    {
+      "identifier": "fs:default",
+      "allow": [
+        {
+          "path": "$APPCACHE/**"
+        },
+        {
+          "path": "$APPCACHE"
+        },
+        {
+          "path": "$APPDATA/**"
+        },
+        {
+          "path": "$APPDATA"
+        },
+        {
+          "path": "$RESOURCE/**"
+        },
+        {
+          "path": "$RESOURCE"
+        },
+        {
+          "path": "$HOME/**"
+        },
+        {
+          "path": "$HOME"
+        },
+        {
+          "path": "$APPLOCALDATA/**"
+        },
+        {
+          "path": "$APPLOCALDATA"
+        }
+      ]
+    },
+    {
+      "identifier": "fs:allow-write-text-file",
+      "allow": [
+        {
+          "path": "$APPCACHE/**"
+        },
+        {
+          "path": "$APPCACHE"
+        },
+        {
+          "path": "$APPDATA/**"
+        },
+        {
+          "path": "$APPDATA"
+        },
+        {
+          "path": "$RESOURCE/**"
+        },
+        {
+          "path": "$RESOURCE"
+        },
+        {
+          "path": "$HOME/**"
+        },
+        {
+          "path": "$HOME"
+        },
+        {
+          "path": "$APPLOCALDATA/**"
+        },
+        {
+          "path": "$APPLOCALDATA"
+        },
+        {
+          "path": "C:/**"
+        },
+        {
+          "path": "D:/**"
+        },
+        {
+          "path": "**"
+        }
+      ]
+    },
+    {
+      "identifier": "fs:allow-write-file",
+      "allow": [
+        {
+          "path": "$APPCACHE/**"
+        },
+        {
+          "path": "$APPCACHE"
+        },
+        {
+          "path": "$APPDATA/**"
+        },
+        {
+          "path": "$APPDATA"
+        },
+        {
+          "path": "$RESOURCE/**"
+        },
+        {
+          "path": "$RESOURCE"
+        },
+        {
+          "path": "$HOME/**"
+        },
+        {
+          "path": "$HOME"
+        },
+        {
+          "path": "$APPLOCALDATA/**"
+        },
+        {
+          "path": "$APPLOCALDATA"
+        },
+        {
+          "path": "C:/**"
+        },
+        {
+          "path": "D:/**"
+        },
+        {
+          "path": "**"
+        }
+      ]
+    },
+    {
+      "identifier": "fs:allow-write-text-file",
+      "allow": [
+        {
+          "path": "$APPCACHE/**"
+        },
+        {
+          "path": "$APPCACHE"
+        },
+        {
+          "path": "$APPDATA/**"
+        },
+        {
+          "path": "$APPDATA"
+        },
+        {
+          "path": "$HOME/**"
+        },
+        {
+          "path": "$HOME"
+        },
+        {
+          "path": "$APPLOCALDATA/**"
+        },
+        {
+          "path": "$APPLOCALDATA"
+        },
+        {
+          "path": "C:/**"
+        },
+        {
+          "path": "D:/**"
+        },
+        {
+          "path": "**"
+        }
+      ]
+    },
+    {
+      "identifier": "fs:allow-read",
+      "allow": [
+        {
+          "path": "$APPCACHE/**"
+        },
+        {
+          "path": "$APPCACHE"
+        },
+        {
+          "path": "$APPDATA/**"
+        },
+        {
+          "path": "$APPDATA"
+        },
+        {
+          "path": "$RESOURCE/**"
+        },
+        {
+          "path": "$RESOURCE"
+        },
+        {
+          "path": "$HOME/**"
+        },
+        {
+          "path": "$HOME"
+        },
+        {
+          "path": "$APPLOCALDATA/**"
+        },
+        {
+          "path": "$APPLOCALDATA"
+        },
+        {
+          "path": "C:/**"
+        },
+        {
+          "path": "D:/**"
+        },
+        {
+          "path": "E:/**"
+        },
+        {
+          "path": "F:/**"
+        },
+        {
+          "path": "G:/**"
+        },
+        {
+          "path": "H:/**"
+        },
+        {
+          "path": "I:/**"
+        },
+        {
+          "path": "**"
+        }
+      ]
+    },
+    {
+      "identifier": "fs:allow-write",
+      "allow": [
+        {
+          "path": "$APPCACHE/**"
+        },
+        {
+          "path": "$APPCACHE"
+        },
+        {
+          "path": "$APPDATA/**"
+        },
+        {
+          "path": "$APPDATA"
+        },
+        {
+          "path": "$HOME/**"
+        },
+        {
+          "path": "$HOME"
+        },
+        {
+          "path": "$APPLOCALDATA/**"
+        },
+        {
+          "path": "$APPLOCALDATA"
+        }
+      ]
+    },
+    {
+      "identifier": "fs:allow-exists",
+      "allow": [
+        {
+          "path": "$APPCACHE/**"
+        },
+        {
+          "path": "$APPCACHE"
+        },
+        {
+          "path": "$APPDATA/**"
+        },
+        {
+          "path": "$APPDATA"
+        },
+        {
+          "path": "$RESOURCE/**"
+        },
+        {
+          "path": "$RESOURCE"
+        },
+        {
+          "path": "$HOME/**"
+        },
+        {
+          "path": "$HOME"
+        },
+        {
+          "path": "$APPLOCALDATA/**"
+        },
+        {
+          "path": "$APPLOCALDATA"
+        },
+        {
+          "path": "C:/**"
+        },
+        {
+          "path": "D:/**"
+        },
+        {
+          "path": "E:/**"
+        },
+        {
+          "path": "F:/**"
+        },
+        {
+          "path": "G:/**"
+        },
+        {
+          "path": "H:/**"
+        },
+        {
+          "path": "I:/**"
+        },
+        {
+          "path": "**"
+        }
+      ]
+    },
+    {
+      "identifier": "fs:allow-stat",
+      "allow": [
+        {
+          "path": "$APPCACHE/**"
+        },
+        {
+          "path": "$APPCACHE"
+        },
+        {
+          "path": "$APPDATA/**"
+        },
+        {
+          "path": "$APPDATA"
+        },
+        {
+          "path": "$RESOURCE/**"
+        },
+        {
+          "path": "$RESOURCE"
+        },
+        {
+          "path": "$HOME/**"
+        },
+        {
+          "path": "$HOME"
+        },
+        {
+          "path": "$APPLOCALDATA/**"
+        },
+        {
+          "path": "$APPLOCALDATA"
+        },
+        {
+          "path": "C:/**"
+        },
+        {
+          "path": "D:/**"
+        },
+        {
+          "path": "E:/**"
+        },
+        {
+          "path": "F:/**"
+        },
+        {
+          "path": "G:/**"
+        },
+        {
+          "path": "H:/**"
+        },
+        {
+          "path": "I:/**"
+        },
+        {
+          "path": "**"
+        }
+      ]
+    },
+    {
+      "identifier": "fs:allow-read-dir",
+      "allow": [
+        {
+          "path": "$APPCACHE/**"
+        },
+        {
+          "path": "$APPCACHE"
+        },
+        {
+          "path": "$APPDATA/**"
+        },
+        {
+          "path": "$APPDATA"
+        },
+        {
+          "path": "$RESOURCE/**"
+        },
+        {
+          "path": "$RESOURCE"
+        },
+        {
+          "path": "$HOME/**"
+        },
+        {
+          "path": "$HOME"
+        },
+        {
+          "path": "$APPLOCALDATA/**"
+        },
+        {
+          "path": "$APPLOCALDATA"
+        },
+        {
+          "path": "C:/**"
+        },
+        {
+          "path": "D:/**"
+        },
+        {
+          "path": "E:/**"
+        },
+        {
+          "path": "F:/**"
+        },
+        {
+          "path": "G:/**"
+        },
+        {
+          "path": "H:/**"
+        },
+        {
+          "path": "I:/**"
+        },
+        {
+          "path": "**"
+        }
+      ]
+    },
+    {
+      "identifier": "fs:allow-mkdir",
+      "allow": [
+        {
+          "path": "$APPCACHE/**"
+        },
+        {
+          "path": "$APPCACHE"
+        },
+        {
+          "path": "$APPDATA/**"
+        },
+        {
+          "path": "$APPDATA"
+        },
+        {
+          "path": "$HOME/**"
+        },
+        {
+          "path": "$HOME"
+        }
+      ]
+    },
+    {
+      "identifier": "fs:allow-remove",
+      "allow": [
+        {
+          "path": "$APPCACHE/**"
+        },
+        {
+          "path": "$APPCACHE"
+        },
+        {
+          "path": "$APPDATA/**"
+        },
+        {
+          "path": "$APPDATA"
+        },
+        {
+          "path": "$HOME/**"
+        },
+        {
+          "path": "$HOME"
+        }
+      ]
+    },
+    {
+      "identifier": "fs:allow-copy-file",
+      "allow": [
+        {
+          "path": "$APPCACHE/**"
+        },
+        {
+          "path": "$APPCACHE"
+        },
+        {
+          "path": "$APPDATA/**"
+        },
+        {
+          "path": "$APPDATA"
+        },
+        {
+          "path": "$HOME/**"
+        },
+        {
+          "path": "$HOME"
+        }
+      ]
+    },
+    "shell:default",
+    "notification:default",
+    "notification:allow-is-permission-granted",
+    "notification:allow-request-permission",
+    "notification:allow-notify",
+    "notification:allow-permission-state",
+    "notification:allow-register-action-types",
+    "notification:allow-check-permissions",
+    "updater:default",
+    "core:window:allow-set-skip-taskbar"
+  ]
+}

@@ -1,0 +1,66 @@
+# Environment
+.env
+.env.*
+.env.local
+.env.production
+
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+node_modules
+dist
+dist-ssr
+*.local
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# AI worktrees
+.claude
+
+# Tauri & local scratch binaries
+src-tauri/target
+src-tauri/bin
+src-tauri/gen
+src-tauri/speech
+Temp/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Reproducible offline dictation assets (scripts/prepare-local-asr.py)
+src-tauri/resources/asr/*
+!src-tauri/resources/asr/LICENSE.txt
+!src-tauri/resources/asr/NOTICE.txt
+!src-tauri/resources/asr/ONNX-LICENSE.txt
+
+# Release installers, updater manifests & QA artifacts (published via GitHub Releases)
+release/
+latest.json
+*.exe
+*.sig
+
+# Local QA artifacts
+dist-qa/
+scripts/_dbg-*.cjs
+scripts/perf-*.cjs
+scripts/profile-*.cjs
+vite.qa.config.ts
+
+# Updater signing private keys (NEVER commit)
+.west-signing/

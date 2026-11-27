@@ -1,0 +1,69 @@
+{
+  "product": "APHEKA",
+  "version": "6.27.0",
+  "identifier": "com.owa.studio",
+  "file": "release/apheka_FINAL.exe",
+  "bytes": 53297989,
+  "sha256": "777B2A629CE54E3F22A416C7659E96CE57A2010F3CB5EBA40C3391F0E20F58E2",
+  "modifiedAtUtc": "2026-11-13T14:30:21.4828091Z",
+  "sourceLatestEditUtc": "2026-11-13T14:22:02.7679175Z",
+  "manifestRewrittenBeforeFrontend": false,
+  "buildCommand": "pnpm tauri build --config src-tauri/tauri.prod.conf.json --bundles nsis",
+  "embeddedFrontendAssets": [
+    "assets/index-BBdXSlds.js",
+    "assets/charts-DKJleKn1.js",
+    "assets/anim-jyow7flR.js",
+    "assets/tauri-DydacIQc.js",
+    "assets/storage-DwnyWBFG.js",
+    "assets/audio-meta-CT9Hv6Ta.js",
+    "assets/date-COeAPjBE.js",
+    "assets/index-B250136V.css"
+  ],
+  "legacyUpgrade": "Exact NSIS product identities and MSI upgrade GUIDs; /UPDATE preserves AppData",
+  "dataDirectory": "com.owa.studio (existing desktop data directory retained)",
+  "build": {
+    "mode": "build",
+    "startedAtUtc": "2026-11-13T14:22:02.4117906Z",
+    "finishedAtUtc": "2026-11-13T14:30:23.9712291Z",
+    "state": "complete",
+    "exitCode": 0,
+    "frontendSeconds": 35.32,
+    "rustReleaseSeconds": 340
+  },
+  "qaReports": [
+    "qa-6270-ui.json",
+    "qa-6270-media.json",
+    "qa-6270-update.json",
+    "qa-6270-fallback.json"
+  ],
+  "nativeTests": {
+    "passed": 49,
+    "failed": 0,
+    "ignored": 2
+  },
+  "typecheck": "tsc --noEmit clean",
+  "cursorValidation": "Root cause corrected (default graphics profile back to Compatible) plus a native WM_SETCURSOR refresh while fullscreen. Physical cursor check on the user's hardware not performed in this revision.",
+  "mediaControlsValidation": "Native flyout payload and restart continuity verified with a simulated desktop bridge; the physical Windows flyout and hardware media keys were not exercised.",
+  "installations": "No personal installation was replaced and nothing was pushed to main.",
+  "installer": {
+    "previousBytes": 115485571,
+    "bytes": 53297989,
+    "reduction": "54%",
+    "removedTools": [
+      "ffprobe (98 MB, never invoked by the app)"
+    ],
+    "removedResources": [
+      "local dictation models (53 MB, prepared on demand and verified by fingerprint)"
+    ],
+    "keptTools": [
+      "ffmpeg (audio decoding)",
+      "yt-dlp (downloads)"
+    ],
+    "localDictation": "One path: ffmpeg decodes and the prepared engine transcribes; the fingerprint is checked once per process.",
+    "belowGitHubLimit": true
+  },
+  "updateFlow": "Local check (installer marker and optional channel file), notice in the notification panel, and automatic application: download, SHA-256 verification, silent in-place install and reopening.",
+  "musicRestrictions": "Restricted catalog songs are resolved online: another public recording of the same song is verified by title, credited artist and duration, and used to save or download it.",
+  "fluency": "The music position no longer rewrites the whole state every second: it is stored in its own small keys, the heavy save reacts only to real changes, and the local mirror is written on structural changes or every thirty seconds.",
+  "playbackFallback": "A recording that cannot be played is replaced by another public copy of the same song; if there is none, playback continues with the next song without an interruption notice."
+}
