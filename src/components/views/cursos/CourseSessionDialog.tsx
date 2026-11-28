@@ -6,6 +6,7 @@ import {createPortal} from 'react-dom';
 import {ChevronUp,ChevronDown,Minus, Plus, X} from 'lucide-react';
 
 import PlanSelectDropdown from '../../ui/PlanSelectDropdown';
+import WestDatePicker from '../../ui/WestDatePicker';
 
 export type CourseSessionDraft = {
   taskId?:string;
@@ -35,14 +36,14 @@ export default function CourseSessionDialog({initialValue,editing,course,groups,
         if(event.shiftKey&&document.activeElement===first){event.preventDefault();last?.focus();}
         else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus();}
       }}>
-      <header><div><h2 id="course-session-title">{editing?'Editar sesión':'Nueva sesión de estudio'}</h2><div className="course-session-subhead"><input type="date" aria-label="Fecha de la sesión" required value={draft.date} onChange={event=>change('date',event.target.value)}/><span className="course-session-course">{course.name}</span></div></div><button type="button" className="course-session-close" aria-label="Cerrar sesión de estudio" onClick={onClose}><X size={17}/></button></header>
+      <header><div><h2 id="course-session-title">{editing?'Editar sesión':'Nueva sesión de estudio'}</h2><div className="course-session-subhead"><WestDatePicker ariaLabel="Fecha de la sesión" value={draft.date} allowClear={false} compact onChange={next=>{if(next)change('date',next);}}/><span className="course-session-course">{course.name}</span></div></div><button type="button" className="course-session-close" aria-label="Cerrar sesión de estudio" onClick={onClose}><X size={17}/></button></header>
       <div className="course-session-fields">
         <label className="course-session-field">Título<input ref={title} required maxLength={240} value={draft.title} placeholder="Ej: Repasar capítulo 3" onChange={event=>change('title',event.target.value)}/></label>
         <StudySessionControls startTime={draft.startTime} duration={draft.durationMinutes} intensity={draft.intensity} onStart={value=>change('startTime',value)} onDuration={value=>change('durationMinutes',value)} onIntensity={value=>change('intensity',value)}/>
         <label className="course-session-field">Tarea vinculada<select aria-label="Tarea de la sesión" value={draft.taskId||''} onChange={e=>change('taskId',e.target.value||undefined)}><option value="">Sin tarea vinculada</option>{taskOptions.map(task=><option key={task.id} value={task.id}>{task.title}{taskLinkUnavailable(task)?' · revisar fecha o estado':''}</option>)}</select></label>
         <div className="course-session-field"><span>Repetir</span><div className="course-session-presets" role="group" aria-label="Repetir sesión">{([['none','No repite'],['daily','Cada día'],['weekly','Cada semana'],['custom_days','Días propios']] as const).map(([value,label])=><button type="button" key={value} aria-pressed={draft.repeat===value} onClick={()=>change('repeat',value)}>{label}</button>)}</div>
           {draft.repeat==='custom_days'&&<div className="course-session-presets" role="group" aria-label="Días de repetición">{['Lunes','Martes','Miércoles','Jueves','Viernes','Sábado','Domingo'].map((day,index)=><button type="button" key={day} aria-label={day} aria-pressed={draft.repeatDays.includes(index)} onClick={()=>change('repeatDays',draft.repeatDays.includes(index)?draft.repeatDays.filter(value=>value!==index):[...draft.repeatDays,index])}>{['L','M','X','J','V','S','D'][index]}</button>)}</div>}
-          {draft.repeat!=='none'&&<label className="course-session-until">Hasta<input type="date" aria-label="Repetir hasta" min={draft.date} value={draft.repeatUntil} onChange={event=>change('repeatUntil',event.target.value)}/></label>}
+          {draft.repeat!=='none'&&<div className="course-session-until"><span>Hasta</span><WestDatePicker ariaLabel="Repetir hasta" min={draft.date} value={draft.repeatUntil} placeholder="Sin límite" onChange={next=>change('repeatUntil',next)} style={{width:'100%'}}/></div>}
         </div>
         <div className="course-session-field"><span>Vincular a</span><PlanSelectDropdown label="Agrupación de la sesión" value={draft.groupId} onChange={value=>setDraft(previous=>({...previous,groupId:value,topicId:''}))} options={groups.map(group=>({id:group.id,label:group.name}))} noneLabel="Sin agrupación" color={course.color}/>
           {draft.groupId&&topics.some(topic=>topic.groupId===draft.groupId)&&<PlanSelectDropdown label="Tema de la sesión" value={draft.topicId} onChange={value=>change('topicId',value)} options={topics.filter(topic=>topic.groupId===draft.groupId).map(topic=>({id:topic.id,label:topic.title}))} noneLabel="Sin tema" color={course.color}/>}

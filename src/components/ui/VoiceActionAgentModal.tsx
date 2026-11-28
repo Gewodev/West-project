@@ -20,6 +20,7 @@ import { useApp } from '../../store/AppContext';
 import {
   executeVoiceActions,
   planVoiceActionsWithAi,
+  planVoiceAudioWithAi,
   type VoiceActionPlan,
   type VoiceAppAction,
 } from '../../lib/westAi';
@@ -27,6 +28,7 @@ import {
 export interface VoiceActionAgentModalProps {
   mode: 'audio_analysis' | 'quick_order';
   initialTranscript?: string;
+  initialAudioDataUrl?: string;
   sourceTitle?: string;
   onClose: () => void;
 }
@@ -42,6 +44,15 @@ const ACTION_META: Record<
   create_event: { label: 'Evento', color: '#ec4899', Icon: Calendar },
   create_folder: { label: 'Nueva carpeta', color: '#0ea5e9', Icon: FolderPlus },
 };
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('No se pudo leer el audio grabado.'));
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.readAsDataURL(blob);
+  });
+}
 
 function getActionPrimaryTitle(action: VoiceAppAction): string {
   switch (action.type) {
@@ -105,40 +116,42 @@ function getActionSubtitle(action: VoiceAppAction): string {
 export default function VoiceActionAgentModal({
   mode,
   initialTranscript = '',
+  initialAudioDataUrl,
   sourceTitle,
   onClose,
 }: VoiceActionAgentModalProps) {
   const app = useApp();
   const [inputText, setInputText] = useState(initialTranscript);
-  const [interimText, setInterimText] = useState('');
   const [listening, setListening] = useState(false);
-  const [speechSupported, setSpeechSupported] = useState(true);
+  const [recordSeconds, setRecordSeconds] = useState(0);
+  const [micSupported, setMicSupported] = useState(
+    () => typeof navigator !== 'undefined' && Boolean(navigator.mediaDevices?.getUserMedia) && typeof MediaRecorder !== 'undefined',
+  );
   const [analyzing, setAnalyzing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [plan, setPlan] = useState<VoiceActionPlan | null>(null);
   const [selectedIdx, setSelectedIdx] = useState<Set<number>>(new Set());
   const [applying, setApplying] = useState(false);
 
-  const recRef = useRef<any>(null);
-  const transcriptAccumRef = useRef(initialTranscript);
-  const autoAnalyzePendingRef = useRef(false);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const recordTimerRef = useRef<number | null>(null);
+  const analyzeOnStopRef = useRef(false);
   const mountedRef = useRef(true);
 
-  const stopListening = useCallback((triggerAnalyze = false) => {
-    autoAnalyzePendingRef.current = triggerAnalyze;
+  const cleanupMedia = useCallback(() => {
+    if (recordTimerRef.current !== null) {
+      window.clearInterval(recordTimerRef.current);
+      recordTimerRef.current = null;
+    }
     try {
-      if (recRef.current) {
-        recRef.current.onend = null;
-        recRef.current.onresult = null;
-        recRef.current.onerror = null;
-        recRef.current.stop();
-      }
+      mediaStreamRef.current?.getTracks().forEach(t => t.stop());
     } catch {
       /* ignore */
     }
-    recRef.current = null;
-    setListening(false);
-    setInterimText('');
+    mediaStreamRef.current = null;
+    mediaRecorderRef.current = null;
   }, []);
 
   const runAnalysis = useCallback(
@@ -167,7 +180,7 @@ export default function VoiceActionAgentModal({
       } catch (err) {
         if (!mountedRef.current) return;
         const msg = err instanceof Error ? err.message : String(err);
-        setError(msg || 'No se pudo procesar el audio en este momento.');
+        setError(msg || 'No se pudo procesar la orden en este momento.');
       } finally {
         if (mountedRef.current) setAnalyzing(false);
       }
@@ -175,70 +188,136 @@ export default function VoiceActionAgentModal({
     [app.courses, app.events, app.noteFolders, app.tasks, inputText, mode],
   );
 
-  const startListening = useCallback(() => {
-    const SpeechRecCtor = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (typeof SpeechRecCtor !== 'function') {
-      setSpeechSupported(false);
+  const runAudioAnalysis = useCallback(
+    async (audioDataUrl: string) => {
+      if (!audioDataUrl) {
+        setError('No se capturó audio suficiente. Intenta hablar un poco más o escribe tu orden.');
+        return;
+      }
+      setAnalyzing(true);
+      setError(null);
+      try {
+        const result = await planVoiceAudioWithAi(
+          audioDataUrl,
+          {
+            courses: app.courses,
+            noteFolders: app.noteFolders,
+            tasks: app.tasks,
+            events: app.events,
+          },
+          mode,
+        );
+        if (!mountedRef.current) return;
+        if (result.transcript) {
+          setInputText(result.transcript);
+        }
+        setPlan(result);
+        setSelectedIdx(new Set(result.actions.map((_, idx) => idx)));
+      } catch (err) {
+        if (!mountedRef.current) return;
+        const msg = err instanceof Error ? err.message : String(err);
+        setError(msg || 'No se pudo analizar el audio en este momento.');
+      } finally {
+        if (mountedRef.current) setAnalyzing(false);
+      }
+    },
+    [app.courses, app.events, app.noteFolders, app.tasks, mode],
+  );
+
+  const stopListening = useCallback(
+    (triggerAnalyze = false) => {
+      analyzeOnStopRef.current = triggerAnalyze;
+      const rec = mediaRecorderRef.current;
+      if (rec && rec.state !== 'inactive') {
+        try {
+          rec.stop();
+        } catch {
+          cleanupMedia();
+        }
+      } else {
+        cleanupMedia();
+      }
+      setListening(false);
+    },
+    [cleanupMedia],
+  );
+
+  const startListening = useCallback(async () => {
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setMicSupported(false);
       return;
     }
     stopListening(false);
     setError(null);
     setPlan(null);
-    transcriptAccumRef.current = inputText.trim();
+    setRecordSeconds(0);
+    audioChunksRef.current = [];
+    analyzeOnStopRef.current = false;
+
     try {
-      const rec = new SpeechRecCtor();
-      rec.lang = navigator.language && /^es\b/i.test(navigator.language) ? navigator.language : 'es-ES';
-      rec.continuous = true;
-      rec.interimResults = true;
-      rec.maxAlternatives = 1;
-      rec.onresult = (event: any) => {
-        let interim = '';
-        for (let i = event.resultIndex; i < event.results.length; i++) {
-          const r = event.results[i];
-          const txt = String(r?.[0]?.transcript || '').trim();
-          if (!txt) continue;
-          if (r.isFinal) {
-            const base = transcriptAccumRef.current;
-            if (!base.toLowerCase().endsWith(txt.toLowerCase())) {
-              transcriptAccumRef.current = base ? `${base} ${txt}` : txt;
-              setInputText(transcriptAccumRef.current);
-            }
-          } else {
-            interim += (interim ? ' ' : '') + txt;
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+      if (!mountedRef.current) {
+        stream.getTracks().forEach(t => t.stop());
+        return;
+      }
+      mediaStreamRef.current = stream;
+      const preferredMime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+        ? 'audio/webm;codecs=opus'
+        : MediaRecorder.isTypeSupported('audio/webm')
+          ? 'audio/webm'
+          : '';
+      const recorder = preferredMime ? new MediaRecorder(stream, { mimeType: preferredMime }) : new MediaRecorder(stream);
+      recorder.ondataavailable = ev => {
+        if (ev.data && ev.data.size > 0) {
+          audioChunksRef.current.push(ev.data);
+        }
+      };
+      recorder.onstop = async () => {
+        const shouldAnalyze = analyzeOnStopRef.current;
+        const chunks = audioChunksRef.current.slice();
+        audioChunksRef.current = [];
+        cleanupMedia();
+        if (!mountedRef.current || !shouldAnalyze) return;
+        const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
+        if (blob.size < 400) {
+          setError('La grabación fue demasiado breve. Habla un poco más o escribe tu orden abajo.');
+          return;
+        }
+        try {
+          const dataUrl = await blobToDataUrl(blob);
+          await runAudioAnalysis(dataUrl);
+        } catch (err) {
+          if (mountedRef.current) {
+            setError(err instanceof Error ? err.message : 'No se pudo procesar el audio grabado.');
           }
         }
-        setInterimText(interim);
       };
-      rec.onerror = (ev: any) => {
-        const code = String(ev?.error || '');
-        if (code === 'not-allowed' || code === 'service-not-allowed') {
-          setError('Permiso de micrófono denegado. También puedes escribir tu orden abajo.');
-          setListening(false);
-        }
-      };
-      rec.onend = () => {
-        if (!mountedRef.current) return;
-        if (recRef.current === rec) {
-          setListening(false);
-          setInterimText('');
-        }
-      };
-      recRef.current = rec;
-      rec.start();
+      mediaRecorderRef.current = recorder;
+      recorder.start(200);
       setListening(true);
+      recordTimerRef.current = window.setInterval(() => {
+        setRecordSeconds(s => s + 1);
+      }, 1000);
     } catch {
-      setSpeechSupported(false);
+      cleanupMedia();
       setListening(false);
+      setError('No se pudo activar el micrófono. Verifica el permiso o escribe tu orden abajo.');
     }
-  }, [inputText, stopListening]);
+  }, [cleanupMedia, runAudioAnalysis, stopListening]);
 
   // Initial behavior based on mode
   useEffect(() => {
     mountedRef.current = true;
-    if (mode === 'audio_analysis' && initialTranscript.trim().length >= 3) {
-      void runAnalysis(initialTranscript);
+    if (mode === 'audio_analysis') {
+      if (initialTranscript.trim().length >= 3) {
+        void runAnalysis(initialTranscript);
+      } else if (initialAudioDataUrl) {
+        void runAudioAnalysis(initialAudioDataUrl);
+      }
     } else if (mode === 'quick_order') {
-      startListening();
+      void startListening();
     }
     return () => {
       mountedRef.current = false;
@@ -261,15 +340,7 @@ export default function VoiceActionAgentModal({
   }, [onClose, stopListening]);
 
   const handleStopAndAnalyze = () => {
-    const combined = [inputText.trim(), interimText.trim()].filter(Boolean).join(' ').trim();
-    if (combined) {
-      transcriptAccumRef.current = combined;
-      setInputText(combined);
-    }
-    stopListening(false);
-    if (combined.length >= 3) {
-      void runAnalysis(combined);
-    }
+    stopListening(true);
   };
 
   const toggleIndex = (idx: number) => {
@@ -515,18 +586,18 @@ export default function VoiceActionAgentModal({
                   />
                   <span style={{ fontSize: 12, fontWeight: 600, color: listening ? 'var(--ink)' : 'var(--ink-2)' }}>
                     {listening
-                      ? 'Escuchando tu orden…'
-                      : speechSupported
-                        ? 'Dictado detenido'
-                        : 'Dictado no disponible · escribe tu orden'}
+                      ? `Grabando tu orden… ${String(Math.floor(recordSeconds / 60)).padStart(2, '0')}:${String(recordSeconds % 60).padStart(2, '0')}`
+                      : micSupported
+                        ? 'Micrófono en pausa'
+                        : 'Micrófono no disponible · escribe tu orden'}
                   </span>
                 </div>
 
-                {speechSupported && (
+                {micSupported && (
                   <button
                     type="button"
                     className={listening ? 'btn-primary' : 'btn-secondary'}
-                    onClick={listening ? handleStopAndAnalyze : startListening}
+                    onClick={listening ? handleStopAndAnalyze : () => void startListening()}
                     style={{
                       height: 30,
                       minHeight: 30,
@@ -543,7 +614,7 @@ export default function VoiceActionAgentModal({
                       </>
                     ) : (
                       <>
-                        <Mic size={12.5} /> Escuchar
+                        <Mic size={12.5} /> Grabar orden
                       </>
                     )}
                   </button>
@@ -551,10 +622,9 @@ export default function VoiceActionAgentModal({
               </div>
 
               <textarea
-                value={interimText ? `${inputText}${inputText ? ' ' : ''}${interimText}` : inputText}
+                value={inputText}
                 onChange={e => {
                   if (listening) stopListening(false);
-                  transcriptAccumRef.current = e.target.value;
                   setInputText(e.target.value);
                 }}
                 rows={3}

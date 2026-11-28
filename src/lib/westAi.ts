@@ -69,6 +69,7 @@ export type VoiceAppAction =
     };
 
 export interface VoiceActionPlan {
+  transcript?: string;
   summary: string;
   actions: VoiceAppAction[];
 }
@@ -182,8 +183,31 @@ function todayIsoWithWeekday(): string {
   return `${y}-${m}-${d} (${weekday})`;
 }
 
+function buildCompactContext(state: {
+  courses: Course[];
+  noteFolders: NoteFolder[];
+  tasks: Task[];
+  events: ScheduleEvent[];
+}) {
+  return {
+    courses: state.courses.slice(0, 30).map(c => ({ id: c.id, name: c.name })),
+    folders: state.noteFolders.slice(0, 30).map(f => ({ id: f.id, name: f.name, courseId: f.courseId })),
+    activeTasks: state.tasks
+      .filter(t => t.status !== 'completado')
+      .slice(0, 25)
+      .map(t => ({ id: t.id, title: t.title, course: t.course, dueDate: t.dueDate, priority: t.priority })),
+    upcomingEvents: state.events
+      .slice(-15)
+      .map(e => ({ id: e.id, title: e.title, date: e.date, startTime: e.startTime, course: e.course })),
+  };
+}
+
 function sanitizeClientPlan(raw: unknown): VoiceActionPlan {
   const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const transcript =
+    typeof obj.transcript === 'string' && obj.transcript.trim()
+      ? obj.transcript.trim()
+      : undefined;
   const summary =
     typeof obj.summary === 'string' && obj.summary.trim()
       ? obj.summary.trim()
@@ -261,7 +285,7 @@ function sanitizeClientPlan(raw: unknown): VoiceActionPlan {
     }
   }
 
-  return { summary, actions };
+  return { transcript, summary, actions };
 }
 
 export async function parseScheduleImageWithAi(
@@ -275,7 +299,28 @@ export async function parseScheduleImageWithAi(
   const mimeType = mimeMatch?.[1] || 'image/jpeg';
   const raw = await invoke<AiScheduleImageResult>('west_ai_parse_schedule_image', {
     imageBase64: imageDataUrl,
+    imagePath: null,
     mimeType,
+    existingCourses: existingCourses.map(c => c.name).slice(0, 40),
+    apiKeyOverride: getStoredAiKeyOverride() ?? null,
+  });
+  if (!raw || !Array.isArray(raw.blocks) || raw.blocks.length === 0) {
+    throw new Error('No se encontraron bloques de clases en la imagen.');
+  }
+  return raw;
+}
+
+export async function parseScheduleImagePathWithAi(
+  imagePath: string,
+  existingCourses: Course[] = []
+): Promise<AiScheduleImageResult> {
+  if (!isTauri()) {
+    throw new Error('La extracción automática de horario desde imagen requiere West de escritorio.');
+  }
+  const raw = await invoke<AiScheduleImageResult>('west_ai_parse_schedule_image', {
+    imageBase64: null,
+    imagePath,
+    mimeType: null,
     existingCourses: existingCourses.map(c => c.name).slice(0, 40),
     apiKeyOverride: getStoredAiKeyOverride() ?? null,
   });
@@ -298,19 +343,35 @@ export async function planVoiceActionsWithAi(
   if (!isTauri()) {
     throw new Error('El procesamiento de acciones desde audio requiere West de escritorio.');
   }
-  const compactContext = {
-    courses: state.courses.slice(0, 30).map(c => ({ id: c.id, name: c.name })),
-    folders: state.noteFolders.slice(0, 30).map(f => ({ id: f.id, name: f.name, courseId: f.courseId })),
-    activeTasks: state.tasks
-      .filter(t => t.status !== 'completado')
-      .slice(0, 25)
-      .map(t => ({ id: t.id, title: t.title, course: t.course, dueDate: t.dueDate, priority: t.priority })),
-    upcomingEvents: state.events.slice(-15).map(e => ({ id: e.id, title: e.title, date: e.date, startTime: e.startTime, course: e.course })),
-  };
-
   const raw = await invoke<unknown>('west_ai_plan_voice_actions', {
     transcript: transcript.trim(),
-    contextJson: JSON.stringify(compactContext),
+    contextJson: JSON.stringify(buildCompactContext(state)),
+    todayIso: todayIsoWithWeekday(),
+    mode,
+    apiKeyOverride: getStoredAiKeyOverride() ?? null,
+  });
+  return sanitizeClientPlan(raw);
+}
+
+export async function planVoiceAudioWithAi(
+  audioDataUrl: string,
+  state: {
+    courses: Course[];
+    noteFolders: NoteFolder[];
+    tasks: Task[];
+    events: ScheduleEvent[];
+  },
+  mode: 'audio_analysis' | 'quick_order'
+): Promise<VoiceActionPlan> {
+  if (!isTauri()) {
+    throw new Error('El análisis directo de voz requiere West de escritorio.');
+  }
+  const mimeMatch = audioDataUrl.match(/^data:([^;]+);base64,/i);
+  const mimeType = mimeMatch?.[1] || 'audio/webm';
+  const raw = await invoke<unknown>('west_ai_plan_voice_audio', {
+    audioBase64: audioDataUrl,
+    mimeType,
+    contextJson: JSON.stringify(buildCompactContext(state)),
     todayIso: todayIsoWithWeekday(),
     mode,
     apiKeyOverride: getStoredAiKeyOverride() ?? null,

@@ -124,7 +124,7 @@ function buildSongChoreography(seedStr: string, paletteHex?: string[]): {
     [shuffledModes[i], shuffledModes[j]] = [shuffledModes[j], shuffledModes[i]];
   }
 
-  const count = 7;
+  const count = 5;
   const entities: SymbioteEntity[] = [];
   for (let i = 0; i < count; i++) {
     const color = parsed[i % parsed.length];
@@ -146,8 +146,8 @@ function buildSongChoreography(seedStr: string, paletteHex?: string[]): {
       freqY: 0.09 + rand() * 0.17,
       phaseX: rand() * Math.PI * 2,
       phaseY: rand() * Math.PI * 2,
-      baseRadiusX: 0.24 + rand() * 0.22,
-      baseRadiusY: 0.18 + rand() * 0.20,
+      baseRadiusX: 0.30 + rand() * 0.24,
+      baseRadiusY: 0.24 + rand() * 0.22,
       rotationSpeed: (rand() > 0.5 ? 1 : -1) * (0.04 + rand() * 0.12),
       rotationPhase: rand() * Math.PI * 2,
       lobeCount: 3 + Math.floor(rand() * 3), // 3..5 amorphous organic lobes
@@ -158,7 +158,7 @@ function buildSongChoreography(seedStr: string, paletteHex?: string[]): {
       pulseDuty: 0.28 + rand() * 0.28,
       pulsePhase: rand() * 10,
       // Deep, very opaque atmospheric presence with distinct hues
-      alpha: 0.36 + rand() * 0.18,
+      alpha: 0.38 + rand() * 0.18,
       rhythmWeight: 0.45 + rand() * 0.75,
     });
   }
@@ -198,7 +198,7 @@ function drawSymbioteMass(
   ctx.translate(cx, cy);
   ctx.rotate(rot);
 
-  const steps = 28;
+  const steps = 20;
   ctx.beginPath();
   for (let i = 0; i <= steps; i++) {
     const theta = (i / steps) * Math.PI * 2;
@@ -264,8 +264,10 @@ export default function SymbioteAuraBackground({
     const ctx = canvas.getContext('2d', { alpha: false });
     if (!ctx) return;
 
-    const W = 240;
-    const H = 144;
+    // Ultra-lightweight internal buffer: GPU bilinear upscaling creates a silky-smooth
+    // atmospheric aura with zero costly CSS blur() filter overhead in WebView2.
+    const W = 72;
+    const H = 44;
     canvas.width = W;
     canvas.height = H;
 
@@ -277,6 +279,7 @@ export default function SymbioteAuraBackground({
     let rafId = 0;
     let simTime = 0;
     let lastTs = performance.now();
+    let lastDrawTs = 0;
     let smoothEnergy = 0.14;
     let smoothBass = 0.12;
     let smoothMid = 0.12;
@@ -284,7 +287,6 @@ export default function SymbioteAuraBackground({
     let prevBass = 0.12;
     let prevMid = 0.12;
     let beatImpulse = 0;
-    let frameSkip = 0;
 
     // Per-entity organic momentum offsets so every beat pushes masses smoothly in shifting directions
     const entityMomentum = choreography.entities.map((e, idx) => ({
@@ -513,8 +515,9 @@ export default function SymbioteAuraBackground({
     if (reducedMotion || !visible) return;
 
     const loop = (now: number) => {
-      frameSkip++;
-      if (isPlayingRef.current || frameSkip % 2 === 0) {
+      const minInterval = isPlayingRef.current ? 33 : 85;
+      if (now - lastDrawTs >= minInterval) {
+        lastDrawTs = now;
         renderFrame(now);
       }
       rafId = window.requestAnimationFrame(loop);

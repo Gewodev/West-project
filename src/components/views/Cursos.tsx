@@ -13,6 +13,7 @@ import { resolveExternalResource } from '../../lib/openFileSmart';
 import BannerField from '../ui/BannerField';
 import PlanSelectDropdown from '../ui/PlanSelectDropdown';
 import WestColorPicker from '../ui/WestColorPicker';
+import WestDatePicker from '../ui/WestDatePicker';
 import CourseSessionDialog from './cursos/CourseSessionDialog';
 import CourseSessionPreview from './cursos/CourseSessionPreview';
 import { sessionLinkUnavailable } from '../../lib/linkEligibility';
@@ -3899,8 +3900,13 @@ const saveCourseNoteContent = (id: string, html: string) => {
                         onInput={e => { const t = e.currentTarget; t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px'; }} />
 
                       <div className="course-task-create-fields" style={{ display: 'flex', alignItems: 'center', gap: 8, paddingTop: 12 }}>
-                        <input aria-label="Fecha de entrega de la tarea del curso" type="date" value={newTaskDueDate} onChange={e => setNewTaskDueDate(e.target.value)}
-                          style={{ height: 42, borderRadius: 8, border: selectBorder, background: newTaskDueDate ? `${course.color}08` : 'var(--bg-surface)', color: newTaskDueDate ? course.color : 'var(--text-tertiary)', padding: '0 14px', cursor: 'pointer', fontSize: 13, fontWeight: 500, fontFamily: 'var(--font-heading)', outline: 'none', width: 170, minWidth: 170, boxSizing: 'border-box' }} />
+                        <WestDatePicker
+                          ariaLabel="Fecha de entrega de la tarea del curso"
+                          value={newTaskDueDate}
+                          onChange={setNewTaskDueDate}
+                          placeholder="Fecha límite"
+                          style={{ height: 42, minWidth: 168, borderRadius: 8, border: selectBorder, background: newTaskDueDate ? `${course.color}08` : 'var(--bg-surface)', color: newTaskDueDate ? course.color : 'var(--text-tertiary)' }}
+                        />
                         <PlanSelectDropdown label="Prioridad de la tarea del curso" value={newTaskPriority==='none'?'':newTaskPriority} onChange={value=>setNewTaskPriority((value||'none') as typeof newTaskPriority)} options={[{id:'high',label:'Alta',color:'#EF4444'},{id:'medium',label:'Media',color:'#F59E0B'},{id:'low',label:'Baja',color:'#10B981'}]} noneLabel="Sin prioridad" color={course.color} searchable={false}/>
                         <div style={{ flex: 1 }} />
                         <button data-ui-control="" onClick={handleAddTask} disabled={!newTaskTitle.trim()}
@@ -5776,8 +5782,13 @@ const saveCourseNoteContent = (id: string, html: string) => {
                   rows={1} style={{ width: '100%', border: 'none', padding: 0, fontSize: 12, color: 'var(--text-tertiary)', background: 'transparent', outline: 'none', resize: 'none', fontFamily: 'var(--font-primary)', overflow: 'hidden', lineHeight: 1.6 }}
                   onInput={e => { const t = e.currentTarget; t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px'; }} />
                 <div className="course-task-create-fields" style={{ display: 'flex', alignItems: 'center', gap: 8, paddingTop: 12 }}>
-                  <input aria-label="Fecha de entrega de la tarea del curso" type="date" value={newTaskDueDate} onChange={e => setNewTaskDueDate(e.target.value)}
-                    style={{ height: 42, borderRadius: 8, border: selectBorder, background: newTaskDueDate ? `${course.color}08` : 'var(--bg-surface)', color: newTaskDueDate ? course.color : 'var(--text-tertiary)', padding: '0 14px', cursor: 'pointer', fontSize: 13, fontWeight: 500, fontFamily: 'var(--font-heading)', outline: 'none', width: 170, minWidth: 170, boxSizing: 'border-box' }} />
+                  <WestDatePicker
+                    ariaLabel="Fecha de entrega de la tarea del curso"
+                    value={newTaskDueDate}
+                    onChange={setNewTaskDueDate}
+                    placeholder="Fecha límite"
+                    style={{ height: 42, minWidth: 168, borderRadius: 8, border: selectBorder, background: newTaskDueDate ? `${course.color}08` : 'var(--bg-surface)', color: newTaskDueDate ? course.color : 'var(--text-tertiary)' }}
+                  />
                   <PlanSelectDropdown label="Prioridad de la tarea del curso" value={newTaskPriority==='none'?'':newTaskPriority} onChange={value=>setNewTaskPriority((value||'none') as typeof newTaskPriority)} options={[{id:'high',label:'Alta',color:'#EF4444'},{id:'medium',label:'Media',color:'#F59E0B'},{id:'low',label:'Baja',color:'#10B981'}]} noneLabel="Sin prioridad" color={course.color} searchable={false}/>
                   <div style={{ flex: 1 }} />
                   <button data-ui-control="" onClick={handleAddTask} disabled={!newTaskTitle.trim()}

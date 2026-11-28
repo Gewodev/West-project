@@ -25,7 +25,6 @@ export type BentoWidgetId =
   | 'pomodoro_rapido'
   | 'habitos_hoy'
   | 'cursos_progreso'
-  | 'nota_rapida'
   | 'accesos_rapidos';
 
 export type BentoSize = 'S' | 'M' | 'L' | 'XL';
@@ -299,17 +298,6 @@ export const BENTO_WIDGET_CATALOG: BentoWidgetCatalogEntry[] = [
     maxH: 6,
     defaultEnabled: false,
     defaultRect: { x: 4, y: 11, w: 4, h: 3 },
-  },
-  {
-    id: 'nota_rapida',
-    title: 'Nota exprés',
-    description: 'Captura una idea al vuelo y guárdala directo en tus Notas.',
-    minW: 3,
-    maxW: 12,
-    minH: 2,
-    maxH: 5,
-    defaultEnabled: false,
-    defaultRect: { x: 8, y: 11, w: 4, h: 3 },
   },
   {
     id: 'accesos_rapidos',
@@ -650,13 +638,13 @@ export function createPresetBento(preset: 'essential' | 'balanced' | 'focus' | '
   }
   if (preset === 'focus') {
     const focusLayout: Partial<Record<BentoWidgetId, { x: number; y: number; w: number; h: number }>> = {
-      pomodoro_rapido: { x: 0, y: 0, w: 5, h: 3 },
-      racha: { x: 5, y: 0, w: 3, h: 3 },
-      clima_hora: { x: 8, y: 0, w: 4, h: 3 },
-      musica_reciente: { x: 0, y: 3, w: 5, h: 3 },
-      tareas_pendientes: { x: 5, y: 3, w: 7, h: 5 },
-      constancia: { x: 0, y: 6, w: 5, h: 4 },
-      notas_recientes: { x: 5, y: 8, w: 7, h: 2 },
+      pomodoro_rapido: { x: 0, y: 0, w: 6, h: 2 },
+      clima_hora: { x: 6, y: 0, w: 4, h: 2 },
+      racha: { x: 10, y: 0, w: 2, h: 2 },
+      tareas_pendientes: { x: 0, y: 2, w: 7, h: 4 },
+      musica_reciente: { x: 7, y: 2, w: 5, h: 2 },
+      notas_recientes: { x: 7, y: 4, w: 5, h: 2 },
+      constancia: { x: 0, y: 6, w: 12, h: 3 },
     };
     return {
       ...basePrefs,
@@ -677,10 +665,11 @@ export function createPresetBento(preset: 'essential' | 'balanced' | 'focus' | '
   // Esencial: bloques clave limpios y alineados
   const essentialLayout: Partial<Record<BentoWidgetId, { x: number; y: number; w: number; h: number }>> = {
     clima_hora: { x: 0, y: 0, w: 4, h: 2 },
-    pomodoro_rapido: { x: 4, y: 0, w: 5, h: 2 },
-    racha: { x: 9, y: 0, w: 3, h: 2 },
+    pomodoro_rapido: { x: 4, y: 0, w: 6, h: 2 },
+    racha: { x: 10, y: 0, w: 2, h: 2 },
     tareas_pendientes: { x: 0, y: 2, w: 7, h: 4 },
-    musica_reciente: { x: 7, y: 2, w: 5, h: 4 },
+    musica_reciente: { x: 7, y: 2, w: 5, h: 2 },
+    destacado_eventos: { x: 7, y: 4, w: 5, h: 2 },
     constancia: { x: 0, y: 6, w: 12, h: 3 },
   };
   return {

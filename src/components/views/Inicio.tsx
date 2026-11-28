@@ -1093,14 +1093,11 @@ export default function Inicio() {
     courses = [],
   } = useAppSelector(homeSnapshot, sameHomeSnapshot);
 
-  const { updateTask, habits = [], updateHabit, addNote } = useAppSlice([
+  const { updateTask, habits = [], updateHabit } = useAppSlice([
     'updateTask',
     'habits',
     'updateHabit',
-    'addNote',
   ]);
-  const [quickNoteText, setQuickNoteText] = useState('');
-  const [quickNoteSaved, setQuickNoteSaved] = useState(false);
   const [dockPanel, setDockPanel] = useState<'blocks' | 'presets' | null>(null);
 
   const [ct, setCt] = useState(() => new Date());
@@ -2252,7 +2249,7 @@ export default function Inicio() {
       );
     }
 
-    // ─── 2. CLIMA LOCAL (Rediseño minimalista West: limpio, equilibrado y legible) ───
+    // ─── 2. CLIMA LOCAL (Rediseño ultra-minimalista West: limpio, sereno y preciso) ───
     if (id === 'clima_hora') {
       const cond = weatherCondition(weather.code);
       const CondIcon = cond.Icon;
@@ -2278,7 +2275,7 @@ export default function Inicio() {
         </>
       );
 
-      // Compact calm card (default w <= 7)
+      // Compact calm card (w <= 7)
       if (w <= 7) {
         return (
           <div
@@ -2288,11 +2285,11 @@ export default function Inicio() {
               flexDirection: 'column',
               justifyContent: 'space-between',
               height: '100%',
-              gap: h <= 2 ? 6 : 10,
+              gap: h <= 2 ? 4 : 8,
               minHeight: 0,
             }}
           >
-            {/* Top row: quiet location pill + crisp live clock */}
+            {/* Top row: quiet location selector + crisp local time */}
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, minWidth: 0 }}>
               <div
                 style={{
@@ -2304,11 +2301,11 @@ export default function Inicio() {
                   maxWidth: '72%',
                 }}
               >
-                <MapPin size={11.5} style={{ color: 'var(--accent)', flexShrink: 0, opacity: 0.9 }} />
+                <MapPin size={11} style={{ color: 'var(--accent)', flexShrink: 0, opacity: 0.9 }} />
                 <select
                   aria-label="Ciudad del clima"
                   className="unstyled-input west-weather-city-select"
-                  style={{ fontSize: 12, fontWeight: 600, color: 'var(--ink)' }}
+                  style={{ fontSize: 12, fontWeight: 560, color: 'var(--ink-2)' }}
                   value={selectedCityId}
                   onChange={e => handleQuickCityChange(e.target.value)}
                 >
@@ -2318,13 +2315,9 @@ export default function Inicio() {
               <span
                 style={{
                   fontFamily: 'var(--font-mono)',
-                  fontSize: 10.5,
-                  fontWeight: 560,
+                  fontSize: 11,
+                  fontWeight: 520,
                   color: 'var(--ink-3)',
-                  padding: '2px 7px',
-                  borderRadius: 999,
-                  background: 'var(--surface-2)',
-                  border: '1px solid var(--line-soft)',
                   flexShrink: 0,
                   letterSpacing: '0.02em',
                   whiteSpace: 'nowrap',
@@ -2334,42 +2327,36 @@ export default function Inicio() {
               </span>
             </div>
 
-            {/* Center: prominent temperature + clear condition + range pill */}
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, minWidth: 0 }}>
+            {/* Center: clean temperature + weather icon + concise condition & range */}
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, minWidth: 0 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
-                <div
-                  style={{
-                    width: h <= 2 ? 36 : 44,
-                    height: h <= 2 ? 36 : 44,
-                    borderRadius: 12,
-                    background: 'color-mix(in srgb, var(--accent) 10%, var(--surface-2))',
-                    border: '1px solid color-mix(in srgb, var(--accent) 22%, var(--line-soft))',
-                    color: 'var(--ink)',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    flexShrink: 0,
-                  }}
-                >
-                  <CondIcon size={h <= 2 ? 18 : 22} strokeWidth={1.65} />
-                </div>
-                <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 3 }}>
-                  <strong
-                    style={{
-                      fontSize: h <= 2 ? 25 : 32,
-                      fontWeight: 680,
-                      color: 'var(--ink)',
-                      lineHeight: 0.96,
-                      letterSpacing: '-0.035em',
-                      fontVariantNumeric: 'tabular-nums',
-                    }}
-                  >
-                    {weather.temp !== null ? `${weather.temp}°${weatherUnit}` : '—°'}
-                  </strong>
+                <CondIcon
+                  size={h <= 2 ? 22 : 28}
+                  strokeWidth={1.55}
+                  style={{ color: 'var(--accent)', flexShrink: 0 }}
+                />
+                <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
+                    <strong
+                      style={{
+                        fontSize: h <= 2 ? 26 : 34,
+                        fontWeight: 650,
+                        color: 'var(--ink)',
+                        lineHeight: 0.95,
+                        letterSpacing: '-0.04em',
+                        fontVariantNumeric: 'tabular-nums',
+                      }}
+                    >
+                      {weather.temp !== null ? `${weather.temp}°` : '—°'}
+                    </strong>
+                    <span style={{ fontSize: 11, fontFamily: 'var(--font-mono)', color: 'var(--ink-3)' }}>
+                      {weatherUnit}
+                    </span>
+                  </div>
                   <span
                     style={{
                       fontSize: 11.5,
-                      fontWeight: 500,
+                      fontWeight: 480,
                       color: 'var(--ink-2)',
                       overflow: 'hidden',
                       textOverflow: 'ellipsis',
@@ -2387,24 +2374,20 @@ export default function Inicio() {
                     display: 'flex',
                     flexDirection: 'column',
                     alignItems: 'flex-end',
-                    gap: 2,
-                    padding: '4px 8px',
-                    borderRadius: 8,
-                    background: 'var(--surface-2)',
-                    border: '1px solid var(--line-soft)',
+                    gap: 1,
                     fontFamily: 'var(--font-mono)',
-                    fontSize: 10,
+                    fontSize: 10.5,
                     color: 'var(--ink-3)',
                     flexShrink: 0,
                   }}
                 >
-                  <span style={{ color: 'var(--ink)', fontWeight: 620 }}>↑ {todayRange.max}°</span>
-                  <span>↓ {todayRange.min}°</span>
+                  <span style={{ color: 'var(--ink-2)', fontWeight: 560 }}>{todayRange.max}°</span>
+                  <span style={{ opacity: 0.72 }}>{todayRange.min}°</span>
                 </div>
               )}
             </div>
 
-            {/* Bottom telemetry strip (calm single line when h >= 3) */}
+            {/* Subtle single hairline footer when tall (h >= 3) */}
             {h >= 3 && (
               <div
                 style={{
@@ -2412,7 +2395,7 @@ export default function Inicio() {
                   alignItems: 'center',
                   justifyContent: 'space-between',
                   gap: 8,
-                  paddingTop: 8,
+                  paddingTop: 7,
                   borderTop: '1px solid var(--line-soft)',
                   fontFamily: 'var(--font-mono)',
                   fontSize: 10.5,
@@ -2420,12 +2403,12 @@ export default function Inicio() {
                 }}
               >
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }} title="Humedad">
-                  <Droplets size={11} style={{ opacity: 0.8 }} />
+                  <Droplets size={11} style={{ opacity: 0.75 }} />
                   {weather.humidity !== null ? `${weather.humidity}%` : '—%'}
                 </span>
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }} title="Viento">
-                  <Wind size={11} style={{ opacity: 0.8 }} />
-                  {weather.wind !== null ? `${weather.wind} km/h` : '— km/h'}
+                  <Wind size={11} style={{ opacity: 0.75 }} />
+                  {weather.wind !== null ? `${weather.wind} km/h` : '—'}
                 </span>
                 <span title="Sensación térmica">
                   {weather.apparent !== null ? `Sens. ${weather.apparent}°` : activeCity.country || 'Local'}
@@ -2445,33 +2428,18 @@ export default function Inicio() {
             alignItems: 'center',
             justifyContent: 'space-between',
             height: '100%',
-            gap: activeCols <= 6 ? 10 : 18,
+            gap: activeCols <= 6 ? 12 : 20,
             minWidth: 0,
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0, flex: '1 1 auto' }}>
-            <div
-              style={{
-                width: 44,
-                height: 44,
-                borderRadius: 12,
-                background: 'color-mix(in srgb, var(--accent) 10%, var(--surface-2))',
-                border: '1px solid color-mix(in srgb, var(--accent) 22%, var(--line-soft))',
-                color: 'var(--ink)',
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                flexShrink: 0,
-              }}
-            >
-              <CondIcon size={21} strokeWidth={1.65} />
-            </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 14, minWidth: 0, flex: '1 1 auto' }}>
+            <CondIcon size={26} strokeWidth={1.55} style={{ color: 'var(--accent)', flexShrink: 0 }} />
             <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0, flex: '1 1 auto' }}>
               <div style={{ display: 'flex', alignItems: 'baseline', gap: 9, whiteSpace: 'nowrap' }}>
-                <strong style={{ fontSize: 28, fontWeight: 680, color: 'var(--ink)', lineHeight: 0.98, letterSpacing: '-0.03em', fontVariantNumeric: 'tabular-nums' }}>
+                <strong style={{ fontSize: 28, fontWeight: 650, color: 'var(--ink)', lineHeight: 0.98, letterSpacing: '-0.035em', fontVariantNumeric: 'tabular-nums' }}>
                   {weather.temp !== null ? `${weather.temp}°${weatherUnit}` : '—°'}
                 </strong>
-                <span style={{ fontSize: 12, fontWeight: 520, color: 'var(--ink-2)' }}>
+                <span style={{ fontSize: 12, fontWeight: 500, color: 'var(--ink-2)' }}>
                   {weather.offline && weather.temp === null ? 'Sin conexión' : cond.label}
                 </span>
               </div>
@@ -2480,7 +2448,7 @@ export default function Inicio() {
                 <select
                   aria-label="Ciudad del clima"
                   className="unstyled-input west-weather-city-select"
-                  style={{ minWidth: 0, maxWidth: 165, flexShrink: 1, fontWeight: 560 }}
+                  style={{ minWidth: 0, maxWidth: 165, flexShrink: 1, fontWeight: 540, color: 'var(--ink-2)' }}
                   value={selectedCityId}
                   onChange={e => handleQuickCityChange(e.target.value)}
                 >
@@ -2497,7 +2465,7 @@ export default function Inicio() {
             style={{
               display: 'flex',
               alignItems: 'center',
-              gap: activeCols <= 6 ? 8 : 12,
+              gap: activeCols <= 6 ? 10 : 14,
               fontFamily: 'var(--font-mono)',
               fontSize: 11,
               color: 'var(--ink-3)',
@@ -2509,24 +2477,16 @@ export default function Inicio() {
               <Droplets size={11.5} /> {weather.humidity !== null ? `${weather.humidity}%` : '—%'}
             </span>
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-              <Wind size={11.5} /> {weather.wind !== null ? `${weather.wind} km/h` : '— km/h'}
+              <Wind size={11.5} /> {weather.wind !== null ? `${weather.wind} km/h` : '—'}
             </span>
             {forecastDays.map((d, i) => (
               <span
                 key={`${d.label}-${i}`}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 4,
-                  padding: '4px 8px',
-                  borderRadius: 8,
-                  background: 'var(--surface-2)',
-                  border: '1px solid var(--line-soft)',
-                }}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
               >
                 <span>{d.label}</span>
-                <strong style={{ color: 'var(--ink)' }}>{d.max}°</strong>
-                <span>{d.min}°</span>
+                <strong style={{ color: 'var(--ink)', fontWeight: 580 }}>{d.max}°</strong>
+                <span style={{ opacity: 0.7 }}>{d.min}°</span>
               </span>
             ))}
           </div>
@@ -2746,12 +2706,9 @@ export default function Inicio() {
       const fillPct = todayAchieved ? 100 : Math.max(0, Math.min(100, dailyPct));
       const isTiny = w === 1 && h === 1;
       const isRow = h === 1 && w >= 2;
-      const ringSize = isTiny ? 52 : isRow ? 54 : Math.min(92, h >= 3 ? 88 : 74);
-      const strokeW = isTiny ? 3.5 : 4.5;
-      const radius = (ringSize - strokeW * 2) / 2;
-      const circumference = 2 * Math.PI * radius;
-      const dashOffset = circumference * (1 - fillPct / 100);
-      const ringColor = todayAchieved ? '#10B981' : 'var(--accent)';
+      const isWide = w >= 3;
+      const accentTone = todayAchieved ? '#10B981' : 'var(--accent)';
+      const activeStreak = streak > 0 || fillPct > 0;
 
       return (
         <div
@@ -2759,89 +2716,103 @@ export default function Inicio() {
           title={`Racha: ${streak} ${streak === 1 ? 'día' : 'días'} · ${fillPct}% de tu meta hoy`}
           style={{
             height: '100%',
-            padding: isRow ? '8px 14px' : '10px',
+            padding: isTiny ? '4px 6px' : isRow ? '6px 12px' : '10px 12px',
             display: 'flex',
-            flexDirection: isRow || w >= 3 ? 'row' : 'column',
+            flexDirection: isRow || isWide ? 'row' : 'column',
             alignItems: 'center',
-            justifyContent: 'center',
-            gap: isRow ? 12 : w >= 3 ? 14 : 6,
-            textAlign: isRow || w >= 3 ? 'left' : 'center',
+            justifyContent: isWide ? 'space-between' : 'center',
+            gap: isTiny ? 4 : isRow ? 10 : 8,
+            minHeight: 0,
+            minWidth: 0,
           }}
         >
           <div
             style={{
-              position: 'relative',
-              width: ringSize,
-              height: ringSize,
-              display: 'inline-flex',
+              display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              flexShrink: 0,
+              gap: isTiny ? 5 : 8,
+              minWidth: 0,
             }}
           >
-            <svg width={ringSize} height={ringSize} style={{ transform: 'rotate(-90deg)', display: 'block' }}>
-              <circle
-                cx={ringSize / 2}
-                cy={ringSize / 2}
-                r={radius}
-                fill="none"
-                stroke="var(--surface-2)"
-                strokeWidth={strokeW}
-              />
-              <circle
-                cx={ringSize / 2}
-                cy={ringSize / 2}
-                r={radius}
-                fill="none"
-                stroke={ringColor}
-                strokeWidth={strokeW}
-                strokeLinecap="round"
-                strokeDasharray={circumference}
-                strokeDashoffset={dashOffset}
-                style={{ transition: 'stroke-dashoffset 400ms var(--ease)' }}
-              />
-            </svg>
-            <div
+            <span
               style={{
-                position: 'absolute',
-                inset: 0,
-                display: 'flex',
-                flexDirection: 'column',
+                width: isTiny ? 24 : 32,
+                height: isTiny ? 24 : 32,
+                borderRadius: 9,
+                background: activeStreak
+                  ? `color-mix(in srgb, ${accentTone} 14%, var(--surface-2))`
+                  : 'var(--surface-2)',
+                color: activeStreak ? accentTone : 'var(--ink-3)',
+                display: 'inline-flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                gap: 1,
+                flexShrink: 0,
               }}
             >
-              <Flame
-                size={isTiny ? 11 : 13}
-                strokeWidth={2}
-                style={{
-                  color: streak > 0 || fillPct > 0 ? ringColor : 'var(--ink-3)',
-                  opacity: streak > 0 || fillPct > 0 ? 0.95 : 0.45,
-                }}
-              />
+              <Flame size={isTiny ? 13 : 16} strokeWidth={2} />
+            </span>
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: 4, minWidth: 0 }}>
               <strong
                 style={{
-                  fontSize: isTiny ? 15 : isRow ? 17 : 21,
-                  fontWeight: 700,
-                  lineHeight: 1,
+                  fontSize: isTiny ? 18 : isRow ? 22 : 28,
+                  fontWeight: 680,
+                  lineHeight: 0.95,
                   color: 'var(--ink)',
                   fontVariantNumeric: 'tabular-nums',
-                  letterSpacing: '-0.03em',
+                  letterSpacing: '-0.035em',
                 }}
               >
                 {streak}
               </strong>
+              {!isTiny && (
+                <span style={{ fontSize: 11.5, fontWeight: 520, color: 'var(--ink-3)' }}>
+                  {streak === 1 ? 'día' : 'días'}
+                </span>
+              )}
             </div>
           </div>
 
-          {(w >= 3 || isRow) && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
-              <span style={{ fontSize: 12.5, fontWeight: 620, color: 'var(--ink)', lineHeight: 1.2 }}>
-                {streak === 1 ? '1 día seguido' : `${streak} días seguidos`}
-              </span>
-              <span style={{ fontSize: 10.5, fontFamily: 'var(--font-mono)', color: 'var(--ink-3)' }}>
-                {todayAchieved ? 'Meta de hoy cumplida' : `${fillPct}% de hoy`}
+          {!isTiny && (
+            <div
+              style={{
+                width: isRow || isWide ? 'auto' : '100%',
+                minWidth: isWide ? 84 : 0,
+                maxWidth: isWide ? 140 : '100%',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: isWide ? 'flex-end' : 'center',
+                gap: 4,
+              }}
+            >
+              <div
+                style={{
+                  width: '100%',
+                  height: 3.5,
+                  borderRadius: 999,
+                  background: 'var(--surface-2)',
+                  overflow: 'hidden',
+                }}
+              >
+                <div
+                  style={{
+                    width: `${fillPct}%`,
+                    height: '100%',
+                    borderRadius: 999,
+                    background: accentTone,
+                    transition: 'width 320ms var(--ease)',
+                  }}
+                />
+              </div>
+              <span
+                style={{
+                  fontSize: 10,
+                  fontFamily: 'var(--font-mono)',
+                  color: todayAchieved ? '#10B981' : 'var(--ink-3)',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {todayAchieved ? 'Meta hoy ✓' : `${fillPct}% hoy`}
               </span>
             </div>
           )}
@@ -3579,53 +3550,7 @@ export default function Inicio() {
       );
     }
 
-    // ─── 12. NOTA EXPRÉS ───
-    if (id === 'nota_rapida') {
-      const saveQuickNote = () => {
-        const trimmed = quickNoteText.trim();
-        if (!trimmed) return;
-        const lines = trimmed.split(/\r?\n/);
-        const title = lines[0].slice(0, 60) || 'Nota rápida';
-        const html = lines.map(l => `<p>${l.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') || '<br>'}</p>`).join('');
-        addNote({ title, content: html, course: '', courseColor: '#71717A', isPinned: false });
-        setQuickNoteText('');
-        setQuickNoteSaved(true);
-        window.setTimeout(() => setQuickNoteSaved(false), 1800);
-      };
-      return (
-        <div style={{ display: 'flex', flexDirection: 'column', height: '100%', gap: 8 }}>
-          <div className="west-frame-card-head">
-            <span className="west-bento-label" style={{ letterSpacing: '0.07em' }}>
-              NOTA EXPRÉS
-            </span>
-            <button
-              type="button"
-              className="unstyled-btn west-bento-link"
-              disabled={!quickNoteText.trim()}
-              onClick={saveQuickNote}
-              style={{ color: quickNoteSaved ? '#10B981' : quickNoteText.trim() ? 'var(--accent)' : 'var(--ink-3)', opacity: quickNoteText.trim() || quickNoteSaved ? 1 : 0.5 }}
-            >
-              {quickNoteSaved ? <><Check size={11} /> Guardada</> : <><Send size={10.5} /> Guardar</>}
-            </button>
-          </div>
-          <textarea
-            className="west-quick-note-input"
-            value={quickNoteText}
-            onChange={e => setQuickNoteText(e.target.value)}
-            onKeyDown={e => {
-              if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-                e.preventDefault();
-                saveQuickNote();
-              }
-            }}
-            placeholder="Captura una idea rápida… (Ctrl+Enter para guardar)"
-            aria-label="Nota exprés"
-          />
-        </div>
-      );
-    }
-
-    // ─── 13. ACCESOS RÁPIDOS ───
+    // ─── 12. ACCESOS RÁPIDOS ───
     if (id === 'accesos_rapidos') {
       const quickItems = [
         { key: 'estudio', label: 'Estudio', Icon: Timer },

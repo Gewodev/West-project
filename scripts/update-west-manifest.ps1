@@ -1,5 +1,5 @@
 param(
-  [string]$Version = '6.38.0'
+  [string]$Version = '6.39.0'
 )
 
 # Publica el instalador NSIS como release/west_FINAL.exe, release/West_${Version}_x64-setup.exe,
@@ -72,7 +72,7 @@ $updaterUrl = "https://github.com/Gewodev/West-project/releases/download/v${Vers
 $aAcute = [char]0x00E1
 $eAcute = [char]0x00E9
 $nTilde = [char]0x00F1
-$notesText = "West ${Version}: horario desde imagen con IA (Ajustes y Planificador) sincronizado al instante con Inicio; Grabadora con 'Usar audio en app' y 'Orden r${aAcute}pida' por voz (solo crear/editar con confirmaci${oAcute}n, sin borrar datos) y escucha continua mejorada; letras sincronizadas sin desfase inicio-fin y renderizado fluido 60fps; portadas oficiales de ${aAcute}lbumes/listas Spotify aplicadas a todas las canciones, badge 'Disponible' corregido y nueva tarjeta de carpeta de destino con Abrir/Cambiar; buscador musical refinado y modal de Artistas corregido; fix de recorte de texto en Plugins; selector WestColorPicker, Inicio renovado y actualizaciones autom${aAcute}ticas conectadas a Gewodev/West-project."
+$notesText = "West ${Version}: ruta de instalaci${oAcute}n corregida a AppData\Local\Programs\West; men${uAcute} Ajustar Pomodoro sin recortes; selectores WestDatePicker y WestColorPicker en toda la app; carga de imagen de horario nativa y Orden r${aAcute}pida por audio directo en Grabadora; visualizador musical, Complementos y Apariencia redise${nTilde}ados con fondo transl${uAcute}cido coherente en todas las vistas; Inicio depurado (Racha compacta sin anillo, Clima minimalista, sin Nota expr${eAcute}s); biblioteca musical sin vista extra; portada a pantalla completa fluida y letras con precisi${oAcute}n r${iAcute}tmica."
 $platformEntry = [ordered]@{
   signature = $sig
   url       = $updaterUrl

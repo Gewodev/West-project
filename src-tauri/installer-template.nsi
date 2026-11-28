@@ -560,7 +560,7 @@ Function .onInit
         StrCpy $INSTDIR "$PROGRAMFILES\${PRODUCTNAME}"
       ${EndIf}
     !else if "${INSTALLMODE}" == "currentUser"
-      StrCpy $INSTDIR "$LOCALAPPDATA\${PRODUCTNAME}"
+      StrCpy $INSTDIR "$LOCALAPPDATA\Programs\${PRODUCTNAME}"
     !endif
 
     ; No se restaura la ubicación de una instalación anterior (APHEKA/POHU/…).
@@ -958,17 +958,31 @@ Section Uninstall
 SectionEnd
 
 Function RestorePreviousInstallLocation
-  ; West first, then the previous product. The legacy uninstaller keeps the
-  ; install location because it is always called with /UPDATE.
+  ; Always default CurrentUser installs to %LOCALAPPDATA%\Programs\West
+  ; (e.g. C:\Users\<user>\AppData\Local\Programs\West) and never inherit
+  ; legacy APHEKA/POHU/POUH folders.
+  ${If} $MultiUser.InstallMode == "CurrentUser"
+    StrCpy $INSTDIR "$LOCALAPPDATA\Programs\${PRODUCTNAME}"
+  ${EndIf}
+
   ReadRegStr $4 SHCTX "${MANUPRODUCTKEY}" ""
-  ${If} $4 == ""
-    ReadRegStr $4 SHCTX "${LEGACYPRODUCTKEY}" ""
-  ${EndIf}
-  ${If} $4 == ""
-    ReadRegStr $4 SHCTX "${LEGACYUNINSTKEY}" "InstallLocation"
-  ${EndIf}
   ${If} $4 != ""
-    StrCpy $INSTDIR $4
+    ${StrCase} $5 $4 "L"
+    ${StrLoc} $6 $5 "apheka" ">"
+    ${If} $6 == ""
+      ${StrLoc} $6 $5 "pohu" ">"
+    ${EndIf}
+    ${If} $6 == ""
+      ${StrLoc} $6 $5 "pouh" ">"
+    ${EndIf}
+    ${If} $6 == ""
+      ${StrLoc} $6 $5 "owa" ">"
+    ${EndIf}
+    ; Migrate old %LOCALAPPDATA%\West into %LOCALAPPDATA%\Programs\West
+    ${If} $6 == ""
+    ${AndIf} $4 != "$LOCALAPPDATA\${PRODUCTNAME}"
+      StrCpy $INSTDIR $4
+    ${EndIf}
   ${EndIf}
 FunctionEnd
 

@@ -919,9 +919,9 @@ export default function Estudio() {
           aria-label="Duración del pomodoro"
           style={{
             position: 'fixed',
-            left: Math.max(12, Math.min(headerMenu.x, innerWidth - 292)),
-            top: Math.max(12, Math.min(headerMenu.y, innerHeight - 256)),
-            width: 276,
+            left: Math.max(12, Math.min(headerMenu.x, innerWidth - 332)),
+            top: Math.max(12, Math.min(headerMenu.y, innerHeight - 310)),
+            width: 316,
             zIndex: 100050,
           }}
           onClick={e => e.stopPropagation()}

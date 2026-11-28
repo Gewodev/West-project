@@ -952,7 +952,7 @@ fn main() {
             app_update::update_state, app_update::relaunch_app, app_update::apply_update, app_update::check_github_release, app_update::download_and_apply_release,
             asr_setup::asr_status, asr_setup::asr_prepare,
             whisper_asr::whisper_asr_status, whisper_asr::whisper_asr_prepare, whisper_asr::whisper_local_transcribe, whisper_asr::whisper_asr_cancel,
-            west_ai::west_ai_parse_schedule_image, west_ai::west_ai_plan_voice_actions,
+            west_ai::west_ai_parse_schedule_image, west_ai::west_ai_plan_voice_actions, west_ai::west_ai_plan_voice_audio,
             rendering::graphics_status, rendering::graphics_set_mode,
             download_yt_dlp,
         ])

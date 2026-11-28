@@ -732,7 +732,7 @@ export default function AppearanceStudio() {
             max="100"
             value={Math.round((settings.uiOpacity ?? 0.92) * 100)}
             onChange={e => updateSettings({ uiOpacity: Number(e.target.value) / 100 })}
-            style={{ width: 160 }}
+            style={{ width: 168, accentColor: 'var(--accent)', cursor: 'pointer' }}
           />
         </div>
 
@@ -968,8 +968,13 @@ export default function AppearanceStudio() {
                   <option value="tile">Mosaico</option>
                 </select>
               </label>
-              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
-                <span>Brillo ({settings.backgroundBrightness ?? 100}%)</span>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12, color: 'var(--ink-2)' }}>
+                <span style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span>Brillo</span>
+                  <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--ink-3)' }}>
+                    {settings.backgroundBrightness ?? 100}%
+                  </span>
+                </span>
                 <input
                   aria-label="Brillo del fondo"
                   type="range"
@@ -977,10 +982,16 @@ export default function AppearanceStudio() {
                   max="150"
                   value={settings.backgroundBrightness ?? 100}
                   onChange={e => updateSettings({ backgroundBrightness: Number(e.target.value) })}
+                  style={{ width: '100%', accentColor: 'var(--accent)', cursor: 'pointer' }}
                 />
               </label>
-              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
-                <span>Desenfoque ({settings.backgroundBlur ?? 0}px)</span>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12, color: 'var(--ink-2)' }}>
+                <span style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span>Desenfoque</span>
+                  <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--ink-3)' }}>
+                    {settings.backgroundBlur ?? 0}px
+                  </span>
+                </span>
                 <input
                   aria-label="Suavizado del fondo"
                   type="range"
@@ -988,15 +999,24 @@ export default function AppearanceStudio() {
                   max="20"
                   value={settings.backgroundBlur ?? 0}
                   onChange={e => updateSettings({ backgroundBlur: Number(e.target.value) })}
+                  style={{ width: '100%', accentColor: 'var(--accent)', cursor: 'pointer' }}
                 />
               </label>
             </div>
 
-            <details style={{ marginTop: 4 }}>
-              <summary style={{ fontSize: 12.5, fontWeight: 560, cursor: 'pointer', color: 'var(--ink-2)' }}>
-                Fondo animado / video en movimiento
+            <details
+              style={{
+                marginTop: 6,
+                padding: '10px 12px',
+                borderRadius: 10,
+                border: '1px solid var(--line-soft)',
+                background: 'var(--surface-1)',
+              }}
+            >
+              <summary style={{ fontSize: 12.5, fontWeight: 560, cursor: 'pointer', color: 'var(--ink)' }}>
+                Fondo animado / vídeo en movimiento
               </summary>
-              <div style={{ marginTop: 10 }}>
+              <div style={{ marginTop: 12 }}>
                 <BackgroundMotionControls />
               </div>
             </details>

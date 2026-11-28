@@ -5,6 +5,7 @@ import { Calendar, ChevronLeft, ChevronRight, X } from 'lucide-react';
 export interface WestDatePickerProps {
   value: string; // 'YYYY-MM-DD' or ''
   onChange: (next: string) => void;
+  min?: string;
   placeholder?: string;
   allowClear?: boolean;
   compact?: boolean;
@@ -53,6 +54,7 @@ function formatDisplayDate(s?: string): string {
 export default function WestDatePicker({
   value,
   onChange,
+  min,
   placeholder = 'Sin fecha',
   allowClear = true,
   compact = false,
@@ -347,11 +349,14 @@ export default function WestDatePicker({
               {calendarCells.map(cell => {
                 const isSel = cell.iso === selectedIso;
                 const isToday = cell.iso === todayIso;
+                const isBeforeMin = Boolean(min && /^\d{4}-\d{2}-\d{2}/.test(min) && cell.iso < min.slice(0, 10));
                 return (
                   <button
                     key={cell.iso}
                     type="button"
+                    disabled={isBeforeMin}
                     onClick={() => {
+                      if (isBeforeMin) return;
                       onChange(cell.iso);
                       setOpen(false);
                     }}
@@ -365,10 +370,10 @@ export default function WestDatePicker({
                         : cell.inMonth
                           ? 'var(--ink)'
                           : 'var(--ink-3)',
-                      opacity: cell.inMonth || isSel ? 1 : 0.42,
+                      opacity: isBeforeMin ? 0.24 : cell.inMonth || isSel ? 1 : 0.42,
                       fontSize: 12,
                       fontWeight: isSel || isToday ? 650 : 480,
-                      cursor: 'pointer',
+                      cursor: isBeforeMin ? 'not-allowed' : 'pointer',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',

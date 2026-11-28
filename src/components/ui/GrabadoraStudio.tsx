@@ -3218,6 +3218,9 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
               ? (alignedSegments.map(s => s.text).join('\n').trim() || selectedClip?.transcriptText || '')
               : ''
           }
+          initialAudioDataUrl={
+            voiceAgentMode === 'audio_analysis' ? selectedClip?.dataUrl : undefined
+          }
           sourceTitle={selectedClip?.title}
           onClose={() => setVoiceAgentMode(null)}
         />

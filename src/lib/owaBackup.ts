@@ -93,7 +93,7 @@ export async function collectBackup(): Promise<OwaBackupFile> {
     format: 'owa-studio-backup',
     version: 2,
     exportedAt: new Date().toISOString(),
-    appVersion: '6.38.0',
+    appVersion: '6.39.0',
     localStorage: localEntries,
     idb: idbValue !== null && idbValue !== undefined ? { key: STATE_KEY, value: idbValue } : null,
     plannerV3,

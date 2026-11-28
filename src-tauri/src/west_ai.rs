@@ -1,4 +1,6 @@
+use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use serde_json::{json, Value};
+use std::path::Path;
 use std::time::Duration;
 
 const GEMINI_MODEL: &str = "gemini-2.5-flash-lite";
@@ -28,6 +30,22 @@ fn resolve_api_key(override_key: Option<&str>) -> Result<String, String> {
         }
     }
     Err("No hay clave de asistente configurada en esta compilación.".into())
+}
+
+fn infer_image_mime_from_path(path: &Path) -> &'static str {
+    match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("png") => "image/png",
+        Some("webp") => "image/webp",
+        Some("gif") => "image/gif",
+        Some("bmp") => "image/bmp",
+        Some("heic") | Some("heif") => "image/heic",
+        _ => "image/jpeg",
+    }
 }
 
 fn strip_data_url_prefix(raw: &str, fallback_mime: &str) -> (String, String) {
@@ -74,10 +92,48 @@ fn extract_json_payload(raw: &str) -> Result<Value, String> {
             }
         }
     }
+    // Locate first balanced JSON array
+    if let (Some(start), Some(end)) = (stripped.find('['), stripped.rfind(']')) {
+        if end > start {
+            if let Ok(v) = serde_json::from_str::<Value>(&stripped[start..=end]) {
+                return Ok(v);
+            }
+        }
+    }
     Err("La respuesta estructurada no contenía un JSON válido.".into())
 }
 
+fn collect_candidate_text(payload: &Value) -> Option<String> {
+    let parts = payload.pointer("/candidates/0/content/parts")?.as_array()?;
+    let mut out = String::new();
+    for part in parts {
+        if part.get("thought").and_then(|v| v.as_bool()) == Some(true) {
+            continue;
+        }
+        if let Some(t) = part.get("text").and_then(|v| v.as_str()) {
+            if !t.is_empty() {
+                if !out.is_empty() {
+                    out.push('\n');
+                }
+                out.push_str(t);
+            }
+        }
+    }
+    if out.trim().is_empty() {
+        None
+    } else {
+        Some(out)
+    }
+}
+
 fn sanitize_voice_plan(mut parsed: Value) -> Value {
+    let transcript = parsed
+        .get("transcript")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
     let summary = parsed
         .get("summary")
         .and_then(|v| v.as_str())
@@ -111,12 +167,19 @@ fn sanitize_voice_plan(mut parsed: Value) -> Value {
     if let Some(obj) = parsed.as_object_mut() {
         obj.insert("summary".into(), Value::String(summary));
         obj.insert("actions".into(), Value::Array(clean_actions));
+        if let Some(t) = transcript {
+            obj.insert("transcript".into(), Value::String(t));
+        }
         parsed
     } else {
-        json!({
+        let mut out = json!({
             "summary": summary,
             "actions": clean_actions,
-        })
+        });
+        if let (Some(t), Some(obj)) = (transcript, out.as_object_mut()) {
+            obj.insert("transcript".into(), Value::String(t));
+        }
+        out
     }
 }
 
@@ -126,8 +189,8 @@ async fn call_gemini_json(api_key: &str, body: Value) -> Result<Value, String> {
     );
     let client = reqwest::Client::builder()
         .https_only(true)
-        .timeout(Duration::from_secs(45))
-        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(60))
+        .connect_timeout(Duration::from_secs(12))
         .build()
         .map_err(|_| "No se pudo inicializar el cliente de red.")?;
 
@@ -154,34 +217,69 @@ async fn call_gemini_json(api_key: &str, body: Value) -> Result<Value, String> {
         return Err(format!("Servicio no disponible (HTTP {}): {}", status.as_u16(), msg));
     }
 
-    let text = payload
-        .pointer("/candidates/0/content/parts/0/text")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| "El análisis no devolvió contenido utilizable.".to_string())?;
+    let text = collect_candidate_text(&payload).ok_or_else(|| {
+        let reason = payload
+            .pointer("/candidates/0/finishReason")
+            .or_else(|| payload.pointer("/promptFeedback/blockReason"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("sin contenido");
+        format!("El análisis no devolvió contenido utilizable ({reason}).")
+    })?;
 
-    extract_json_payload(text)
+    extract_json_payload(&text)
 }
 
 #[tauri::command]
 pub async fn west_ai_parse_schedule_image(
     window: tauri::WebviewWindow,
-    image_base64: String,
-    mime_type: String,
+    image_base64: Option<String>,
+    image_path: Option<String>,
+    mime_type: Option<String>,
     existing_courses: Vec<String>,
     api_key_override: Option<String>,
 ) -> Result<Value, String> {
     if window.label() != "main" {
         return Err("Ventana no permitida.".into());
     }
-    if image_base64.trim().is_empty() {
-        return Err("Selecciona una imagen de horario válida.".into());
-    }
-    if image_base64.len() > 14 * 1024 * 1024 {
-        return Err("La imagen es demasiado grande. Usa una imagen menor a 10 MB.".into());
-    }
+
+    let fallback_mime = mime_type.as_deref().unwrap_or("image/jpeg");
+    let (clean_mime, clean_b64) = if let Some(path_str) = image_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+    {
+        let path = Path::new(path_str);
+        let bytes = std::fs::read(path)
+            .map_err(|_| "No se pudo leer el archivo de imagen seleccionado.".to_string())?;
+        if bytes.is_empty() {
+            return Err("El archivo de imagen está vacío.".into());
+        }
+        if bytes.len() > 12 * 1024 * 1024 {
+            return Err("La imagen es demasiado grande. Usa una imagen menor a 12 MB.".into());
+        }
+        let mime = if mime_type
+            .as_deref()
+            .map(str::trim)
+            .filter(|m| !m.is_empty())
+            .is_some()
+        {
+            fallback_mime.to_string()
+        } else {
+            infer_image_mime_from_path(path).to_string()
+        };
+        (mime, BASE64_STANDARD.encode(&bytes))
+    } else {
+        let raw_b64 = image_base64.unwrap_or_default();
+        if raw_b64.trim().is_empty() {
+            return Err("Selecciona una imagen de horario válida.".into());
+        }
+        if raw_b64.len() > 16 * 1024 * 1024 {
+            return Err("La imagen es demasiado grande. Usa una imagen menor a 12 MB.".into());
+        }
+        strip_data_url_prefix(&raw_b64, fallback_mime)
+    };
 
     let api_key = resolve_api_key(api_key_override.as_deref())?;
-    let (clean_mime, clean_b64) = strip_data_url_prefix(&image_base64, &mime_type);
     let courses_hint = if existing_courses.is_empty() {
         "Sin cursos previos".to_string()
     } else {
@@ -224,16 +322,55 @@ pub async fn west_ai_parse_schedule_image(
         }],
         "generationConfig": {
             "temperature": 0.1,
-            "maxOutputTokens": 4096,
+            "maxOutputTokens": 8192,
             "responseMimeType": "application/json"
         }
     });
 
     let parsed = call_gemini_json(&api_key, body).await?;
-    if !parsed.get("blocks").and_then(|v| v.as_array()).is_some() {
-        return Err("No se detectaron bloques de horario válidos en la imagen.".into());
+    if parsed.get("blocks").and_then(|v| v.as_array()).is_some() {
+        return Ok(parsed);
     }
-    Ok(parsed)
+    if let Some(arr) = parsed.as_array() {
+        return Ok(json!({
+            "name": "Horario importado",
+            "blocks": arr,
+        }));
+    }
+    Err("No se detectaron bloques de horario válidos en la imagen.".into())
+}
+
+fn build_voice_prompt(mode_hint: &str, today_iso: &str, bounded_context: &str, include_transcript_field: bool) -> String {
+    let transcript_field = if include_transcript_field {
+        "  \"transcript\": \"Transcripción literal y limpia en español de lo que dijo el usuario\",\n"
+    } else {
+        ""
+    };
+    format!(
+        "Eres el planificador estructurado interno de la aplicación académica West.\n\
+         {mode_hint}\n\
+         Fecha actual de referencia: {today_iso}.\n\
+         Contexto real actual del usuario (cursos, carpetas, tareas recientes, eventos próximos):\n\
+         {bounded_context}\n\n\
+         REGLAS DE SEGURIDAD ABSOLUTAS:\n\
+         - NUNCA propongas eliminar, borrar ni limpiar ningún elemento.\n\
+         - Solo puedes proponer acciones de creación o actualización usando EXCLUSIVAMENTE estos 6 tipos:\n\
+           1) \"create_task\": {{\"type\":\"create_task\",\"title\":\"...\",\"description\":\"...\",\"dueDate\":\"YYYY-MM-DD\",\"priority\":\"low|medium|high\",\"courseId\":\"id si coincide\",\"courseName\":\"nombre del curso\"}}\n\
+           2) \"update_task\": {{\"type\":\"update_task\",\"taskId\":\"id real del contexto\",\"title\":\"...\",\"description\":\"...\",\"dueDate\":\"YYYY-MM-DD\",\"priority\":\"low|medium|high\",\"completed\":false}}\n\
+           3) \"create_note\": {{\"type\":\"create_note\",\"title\":\"...\",\"content\":\"Texto estructurado claro en párrafos o viñetas\",\"courseName\":\"General o nombre del curso\",\"folderId\":\"id real si coincide\",\"folderName\":\"nombre de carpeta\",\"tags\":[\"etiqueta\"]}}\n\
+           4) \"create_course_note\": {{\"type\":\"create_course_note\",\"courseId\":\"id real si coincide\",\"courseName\":\"nombre del curso\",\"title\":\"...\",\"content\":\"Apunte limpio y útil del curso\"}}\n\
+           5) \"create_event\": {{\"type\":\"create_event\",\"title\":\"...\",\"date\":\"YYYY-MM-DD\",\"startTime\":\"HH:MM\",\"endTime\":\"HH:MM\",\"description\":\"...\",\"courseId\":\"id real si coincide\",\"courseName\":\"nombre del curso\",\"eventType\":\"event|exam|deadline|study\"}}\n\
+           6) \"create_folder\": {{\"type\":\"create_folder\",\"name\":\"Nombre de nueva carpeta\",\"color\":\"#5468d4\"}}\n\
+         - Vincula siempre courseId o folderId exactos del contexto cuando el curso o carpeta mencionados coincidan (aunque el usuario lo pronuncie abreviado, ej. 'mate' -> 'Matemáticas').\n\
+         - Resuelve fechas relativas ('hoy', 'mañana', 'el viernes', 'próxima semana') usando {today_iso}.\n\
+         - Si el usuario habla de un examen, entrega o reunión con fecha/hora, crea evento y/o tarea según corresponda sin duplicar innecesariamente.\n\
+         - Devuelve ÚNICAMENTE JSON válido con esta forma:\n\
+         {{\n\
+         {transcript_field}\
+           \"summary\": \"Resumen breve en 1 frase de lo que se detectó\",\n\
+           \"actions\": [ ... ]\n\
+         }}"
+    )
 }
 
 #[tauri::command]
@@ -263,32 +400,8 @@ pub async fn west_ai_plan_voice_actions(
         "El usuario grabó un audio o clase (posiblemente indicaciones de un profesor o notas habladas). Extrae TODAS las tareas, entregas, fechas de examen/eventos, apuntes de cursos, notas generales o carpetas nuevas que se mencionen o convenga organizar."
     };
 
-    let prompt = format!(
-        "Eres el planificador estructurado interno de la aplicación académica West.\n\
-         {mode_hint}\n\
-         Fecha actual de referencia: {today_iso}.\n\
-         Contexto real actual del usuario (cursos, carpetas, tareas recientes, eventos próximos):\n\
-         {bounded_context}\n\n\
-         REGLAS DE SEGURIDAD ABSOLUTAS:\n\
-         - NUNCA propongas eliminar, borrar ni limpiar ningún elemento.\n\
-         - Solo puedes proponer acciones de creación o actualización usando EXCLUSIVAMENTE estos 6 tipos:\n\
-           1) \"create_task\": {{\"type\":\"create_task\",\"title\":\"...\",\"description\":\"...\",\"dueDate\":\"YYYY-MM-DD\",\"priority\":\"low|medium|high\",\"courseId\":\"id si coincide\",\"courseName\":\"nombre del curso\"}}\n\
-           2) \"update_task\": {{\"type\":\"update_task\",\"taskId\":\"id real del contexto\",\"title\":\"...\",\"description\":\"...\",\"dueDate\":\"YYYY-MM-DD\",\"priority\":\"low|medium|high\",\"completed\":false}}\n\
-           3) \"create_note\": {{\"type\":\"create_note\",\"title\":\"...\",\"content\":\"Texto estructurado claro en párrafos o viñetas\",\"courseName\":\"General o nombre del curso\",\"folderId\":\"id real si coincide\",\"folderName\":\"nombre de carpeta\",\"tags\":[\"etiqueta\"]}}\n\
-           4) \"create_course_note\": {{\"type\":\"create_course_note\",\"courseId\":\"id real si coincide\",\"courseName\":\"nombre del curso\",\"title\":\"...\",\"content\":\"Apunte limpio y útil del curso\"}}\n\
-           5) \"create_event\": {{\"type\":\"create_event\",\"title\":\"...\",\"date\":\"YYYY-MM-DD\",\"startTime\":\"HH:MM\",\"endTime\":\"HH:MM\",\"description\":\"...\",\"courseId\":\"id real si coincide\",\"courseName\":\"nombre del curso\",\"eventType\":\"event|exam|deadline|study\"}}\n\
-           6) \"create_folder\": {{\"type\":\"create_folder\",\"name\":\"Nombre de nueva carpeta\",\"color\":\"#5468d4\"}}\n\
-         - Vincula siempre courseId o folderId exactos del contexto cuando el curso o carpeta mencionados coincidan (aunque el usuario lo pronuncie abreviado, ej. 'mate' -> 'Matemáticas').\n\
-         - Resuelve fechas relativas ('hoy', 'mañana', 'el viernes', 'próxima semana') usando {today_iso}.\n\
-         - Si el usuario habla de un examen, entrega o reunión con fecha/hora, crea evento y/o tarea según corresponda sin duplicar innecesariamente.\n\
-         - Devuelve ÚNICAMENTE JSON válido con esta forma:\n\
-         {{\n\
-           \"summary\": \"Resumen breve en 1 frase de lo que se detectó\",\n\
-           \"actions\": [ ... ]\n\
-         }}\n\n\
-         Transcripción:\n\
-         \"\"\"{bounded_transcript}\"\"\""
-    );
+    let base_prompt = build_voice_prompt(mode_hint, &today_iso, &bounded_context, false);
+    let prompt = format!("{base_prompt}\n\nTranscripción:\n\"\"\"{bounded_transcript}\"\"\"");
 
     let body = json!({
         "contents": [{
@@ -306,22 +419,98 @@ pub async fn west_ai_plan_voice_actions(
     Ok(sanitize_voice_plan(parsed))
 }
 
+#[tauri::command]
+pub async fn west_ai_plan_voice_audio(
+    window: tauri::WebviewWindow,
+    audio_base64: String,
+    mime_type: String,
+    context_json: String,
+    today_iso: String,
+    mode: String,
+    api_key_override: Option<String>,
+) -> Result<Value, String> {
+    if window.label() != "main" {
+        return Err("Ventana no permitida.".into());
+    }
+    if audio_base64.trim().is_empty() {
+        return Err("No se recibió audio para analizar.".into());
+    }
+    if audio_base64.len() > 20 * 1024 * 1024 {
+        return Err("El audio supera el límite de 15 MB para análisis directo.".into());
+    }
+
+    let api_key = resolve_api_key(api_key_override.as_deref())?;
+    let (clean_mime, clean_b64) = strip_data_url_prefix(&audio_base64, &mime_type);
+    let normalized_mime = if clean_mime.starts_with("audio/") {
+        clean_mime
+    } else {
+        "audio/webm".to_string()
+    };
+    let bounded_context: String = context_json.chars().take(12_000).collect();
+
+    let mode_hint = if mode == "quick_order" {
+        "Escucha con atención esta ORDEN RÁPIDA de voz del usuario. Transcríbela fielmente en el campo \"transcript\" y genera las acciones exactas para crear o actualizar lo que pidió en West."
+    } else {
+        "Escucha con atención este audio o grabación académica. Transcribe lo esencial en el campo \"transcript\" y extrae TODAS las tareas, entregas, exámenes, eventos, apuntes de curso, notas o carpetas mencionados."
+    };
+
+    let prompt = build_voice_prompt(mode_hint, &today_iso, &bounded_context, true);
+
+    let body = json!({
+        "contents": [{
+            "role": "user",
+            "parts": [
+                { "text": prompt },
+                { "inline_data": { "mime_type": normalized_mime, "data": clean_b64 } }
+            ]
+        }],
+        "generationConfig": {
+            "temperature": 0.15,
+            "maxOutputTokens": 4096,
+            "responseMimeType": "application/json"
+        }
+    });
+
+    let parsed = call_gemini_json(&api_key, body).await?;
+    Ok(sanitize_voice_plan(parsed))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn extracts_raw_and_fenced_json() {
+    fn extracts_raw_fenced_and_array_json() {
         let raw = r#"{"name":"Horario","blocks":[]}"#;
         assert_eq!(extract_json_payload(raw).unwrap()["name"], "Horario");
 
         let fenced = "```json\n{\"summary\":\"Ok\",\"actions\":[]}\n```";
         assert_eq!(extract_json_payload(fenced).unwrap()["summary"], "Ok");
+
+        let arr = "```json\n[{\"title\":\"Cálculo\",\"day\":0,\"startTime\":\"08:00\",\"endTime\":\"09:30\"}]\n```";
+        assert_eq!(extract_json_payload(arr).unwrap().as_array().unwrap().len(), 1);
     }
 
     #[test]
-    fn strips_destructive_actions_strictly() {
+    fn collects_non_thought_candidate_parts() {
+        let payload = json!({
+            "candidates": [{
+                "content": {
+                    "parts": [
+                        { "thought": true, "text": "razonamiento interno" },
+                        { "text": "{\"summary\":\"Listo\",\"actions\":[]}" }
+                    ]
+                }
+            }]
+        });
+        let text = collect_candidate_text(&payload).unwrap();
+        assert_eq!(extract_json_payload(&text).unwrap()["summary"], "Listo");
+    }
+
+    #[test]
+    fn strips_destructive_actions_and_keeps_transcript() {
         let raw = json!({
+            "transcript": "Crea una tarea de cálculo para mañana",
             "summary": "Plan",
             "actions": [
                 {"type": "create_task", "title": "Estudiar cálculo"},
@@ -331,6 +520,7 @@ mod tests {
             ]
         });
         let clean = sanitize_voice_plan(raw);
+        assert_eq!(clean["transcript"], "Crea una tarea de cálculo para mañana");
         let arr = clean["actions"].as_array().unwrap();
         assert_eq!(arr.len(), 2);
         assert_eq!(arr[0]["type"], "create_task");

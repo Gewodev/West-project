@@ -562,7 +562,7 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
   // Cargar información real de la app (no del equipo)
   useEffect(() => {
     if (!isTauri()) {
-      setAppInfo({ name: 'West', version: '6.38.0', tauriVersion: '—' });
+      setAppInfo({ name: 'West', version: '6.39.0', tauriVersion: '—' });
       return;
     }
     (async () => {
@@ -826,7 +826,7 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '2px 8px 12px' }}>
           <span style={{ fontSize: 15.5, fontWeight: 680, color: 'var(--ink)', letterSpacing: '-0.022em' }}>Ajustes</span>
           <span style={{ fontSize: 10.5, fontFamily: 'var(--font-mono)', color: 'var(--ink-3)', padding: '2px 6px', borderRadius: 5, border: '1px solid var(--line-soft)', background: 'var(--surface-1)' }}>
-            v{appInfo?.version || '6.38.0'}
+            v{appInfo?.version || '6.39.0'}
           </span>
         </div>
 
@@ -1092,7 +1092,7 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
             {activeTab === 'atajos' && <CommandsSettings />}
 
             {/* Actualizaciones (ANGU Update Dynamics) */}
-            {activeTab === 'actualizaciones' && <AnguUpdatesSettings appVersion={appInfo?.version || '6.38.0'} />}
+            {activeTab === 'actualizaciones' && <AnguUpdatesSettings appVersion={appInfo?.version || '6.39.0'} />}
 
             {/* Complementos y Bloques (Plugins in Settings) */}
             {activeTab === 'complementos' && <AnguPluginsSettings />}
@@ -1979,7 +1979,7 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 16 }}>
                     <InfoRow label="Nombre" value={appInfo?.name || 'West'} mono />
-                    <InfoRow label="Versión" value={appInfo?.version || '6.38.0'} mono />
+                    <InfoRow label="Versión" value={appInfo?.version || '6.39.0'} mono />
                     <InfoRow label="Tauri" value={appInfo?.tauriVersion || '2.10.2'} mono />
                     <InfoRow label="Entorno" value={isTauri() ? 'Tauri 2 · Windows x64' : 'Navegador web'} mono />
                   </div>

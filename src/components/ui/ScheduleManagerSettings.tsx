@@ -15,8 +15,10 @@ import {
   X,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { isTauri } from '@tauri-apps/api/core';
+import { open as openFileDialog } from '@tauri-apps/plugin-dialog';
 import { useApp } from '../../store/AppContext';
-import { parseScheduleImageWithAi } from '../../lib/westAi';
+import { parseScheduleImagePathWithAi, parseScheduleImageWithAi } from '../../lib/westAi';
 import {
   DAY_LABELS_FULL,
   DAY_LABELS_SHORT,
@@ -244,6 +246,66 @@ export default function ScheduleManagerSettings() {
     toast.success(`Horario importado (${res.blocks.length} bloques)`);
   };
 
+  const applyParsedScheduleResult = (parsed: unknown, toastId: string) => {
+    const res = parseScheduleJsonImport(JSON.stringify(parsed));
+    if (!res.ok) {
+      setPasteDraft(JSON.stringify(parsed, null, 2));
+      setPasteOpen(true);
+      setPasteError(res.error);
+      toast.error(res.error, { id: toastId });
+      return;
+    }
+    const normalizedBlocks: ScheduleBlock[] = res.blocks.map(blk => {
+      const lowerTitle = blk.title.trim().toLowerCase();
+      const matched = courses.find(
+        c =>
+          c.name.trim().toLowerCase() === lowerTitle ||
+          lowerTitle.includes(c.name.trim().toLowerCase()) ||
+          c.name.trim().toLowerCase().includes(lowerTitle),
+      );
+      return matched
+        ? { ...blk, courseId: matched.id, color: matched.color || blk.color }
+        : blk;
+    });
+    updateActiveProfile(p => ({
+      ...p,
+      name: res.name || p.name,
+      blocks: normalizedBlocks,
+      temporalities: res.temporalities || p.temporalities || { ...DEFAULT_TEMPORALITIES },
+    }));
+    toast.success(`Horario generado (${normalizedBlocks.length} bloques sincronizados)`, { id: toastId });
+  };
+
+  const handlePickScheduleImage = async () => {
+    if (extractingImage) return;
+    if (!isTauri()) {
+      scheduleImageInputRef.current?.click();
+      return;
+    }
+    try {
+      const picked = await openFileDialog({
+        multiple: false,
+        title: 'Elegir imagen de horario',
+        filters: [{ name: 'Imágenes', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp'] }],
+      });
+      if (typeof picked !== 'string' || !picked.trim()) return;
+      setExtractingImage(true);
+      setPasteError(null);
+      const toastId = toast.loading('Analizando imagen de horario…');
+      try {
+        const parsed = await parseScheduleImagePathWithAi(picked, courses);
+        applyParsedScheduleResult(parsed, toastId);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        toast.error(msg || 'No se pudo analizar la imagen del horario.', { id: toastId });
+      } finally {
+        setExtractingImage(false);
+      }
+    } catch {
+      scheduleImageInputRef.current?.click();
+    }
+  };
+
   const handleExtractScheduleImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -254,33 +316,7 @@ export default function ScheduleManagerSettings() {
     try {
       const dataUrl = await compressImageToDataUrl(file, 1400);
       const parsed = await parseScheduleImageWithAi(dataUrl, courses);
-      const res = parseScheduleJsonImport(JSON.stringify(parsed));
-      if (!res.ok) {
-        setPasteDraft(JSON.stringify(parsed, null, 2));
-        setPasteOpen(true);
-        setPasteError(res.error);
-        toast.error(res.error, { id: toastId });
-        return;
-      }
-      const normalizedBlocks: ScheduleBlock[] = res.blocks.map(blk => {
-        const lowerTitle = blk.title.trim().toLowerCase();
-        const matched = courses.find(
-          c =>
-            c.name.trim().toLowerCase() === lowerTitle ||
-            lowerTitle.includes(c.name.trim().toLowerCase()) ||
-            c.name.trim().toLowerCase().includes(lowerTitle),
-        );
-        return matched
-          ? { ...blk, courseId: matched.id, color: matched.color || blk.color }
-          : blk;
-      });
-      updateActiveProfile(p => ({
-        ...p,
-        name: res.name || p.name,
-        blocks: normalizedBlocks,
-        temporalities: res.temporalities || p.temporalities || { ...DEFAULT_TEMPORALITIES },
-      }));
-      toast.success(`Horario generado (${normalizedBlocks.length} bloques sincronizados)`, { id: toastId });
+      applyParsedScheduleResult(parsed, toastId);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       toast.error(msg || 'No se pudo analizar la imagen del horario.', { id: toastId });
@@ -504,7 +540,7 @@ export default function ScheduleManagerSettings() {
             className="btn-primary"
             disabled={extractingImage}
             style={{ height: 30, padding: '0 11px', fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 5 }}
-            onClick={() => scheduleImageInputRef.current?.click()}
+            onClick={() => void handlePickScheduleImage()}
             title="Sube una foto o captura de tu horario y West extraerá tus bloques automáticamente"
           >
             {extractingImage ? (

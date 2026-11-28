@@ -6,7 +6,7 @@ import {useLocalDay} from '../../hooks/useLocalDay';
 import MusicTrackDialog from './MusicTrackDialog';
 import {isLibraryTrack} from '../../lib/musicRadio';
 import {memo,useMemo,useState,useEffect,useRef} from 'react';
-import { Play, Pause, Heart, Search, Music, MoreHorizontal, ChevronLeft, ChevronRight, ChevronDown, Check, LayoutGrid, List, GalleryHorizontalEnd, FolderOpen, Upload, SlidersHorizontal, ArrowUpDown, User, X } from 'lucide-react';
+import { Play, Pause, Heart, Search, Music, MoreHorizontal, ChevronLeft, ChevronRight, ChevronDown, Check, LayoutGrid, List, FolderOpen, Upload, SlidersHorizontal, ArrowUpDown, User, X } from 'lucide-react';
 import { open } from '@tauri-apps/plugin-dialog';
 import { isTauri } from '@tauri-apps/api/core';
 import toast from 'react-hot-toast';
@@ -14,7 +14,7 @@ import { useAppSlice, type Track } from '../../store/AppContext';
 import { canPlayOffline,canPlayTrack } from '../../lib/musicAvailability';
 
 type MusicSortMode = 'recent' | 'title' | 'artist' | 'duration' | 'daily';
-type MusicViewMode = 'list' | 'grid' | 'showcase';
+type MusicViewMode = 'list' | 'grid';
 
 interface DropdownOption {
   value: string;
@@ -149,101 +149,6 @@ const LibraryRow = memo(function LibraryRow({track,current,playing,hydrated,onPl
   </article>;
 },(prev,next)=>prev.track===next.track&&prev.current===next.current&&prev.playing===next.playing&&prev.hydrated===next.hydrated);
 
-const ShowcaseRail = memo(function ShowcaseRail({
-  title,
-  subtitle,
-  items,
-  currentTrackId,
-  playing,
-  hydrated,
-  onPlay,
-  onMore,
-  onFavorite,
-}: {
-  title: string;
-  subtitle?: string;
-  items: Track[];
-  currentTrackId: string | null;
-  playing: boolean;
-  hydrated: boolean;
-  onPlay: (track: Track) => void;
-  onMore: (track: Track) => void;
-  onFavorite: (id: string) => void;
-}) {
-  const railRef = useRef<HTMLDivElement>(null);
-  const scrollByCards = (dir: -1 | 1) => {
-    const el = railRef.current;
-    if (!el) return;
-    el.scrollBy({ left: dir * Math.max(260, el.clientWidth * 0.72), behavior: 'smooth' });
-  };
-  if (!items.length) return null;
-  return (
-    <div className="music-showcase-block">
-      <div className="music-showcase-block-head">
-        <div>
-          <h4>{title}</h4>
-          {subtitle && <span>{subtitle}</span>}
-        </div>
-        <div className="music-showcase-nav">
-          <button type="button" aria-label={`Desplazar ${title} a la izquierda`} onClick={() => scrollByCards(-1)}>
-            <ChevronLeft size={15} />
-          </button>
-          <button type="button" aria-label={`Desplazar ${title} a la derecha`} onClick={() => scrollByCards(1)}>
-            <ChevronRight size={15} />
-          </button>
-        </div>
-      </div>
-      <div ref={railRef} className="music-showcase-rail">
-        {items.map(track => {
-          const isCurrent = track.id === currentTrackId;
-          const dur = Math.max(0, Math.floor((track.duration || 0) / 60)) + ':' + String(Math.floor((track.duration || 0) % 60)).padStart(2, '0');
-          return (
-            <article key={track.id} className="music-showcase-card" data-current={isCurrent}>
-              <button
-                type="button"
-                className="music-showcase-cover"
-                aria-label={'Reproducir ' + track.title}
-                disabled={!hydrated}
-                onClick={() => onPlay(track)}
-              >
-                <SongArtwork track={track} />
-                <span className="music-showcase-play">
-                  {isCurrent && playing ? <Pause size={18} /> : <Play size={18} />}
-                </span>
-                <span className="music-showcase-dur">{dur}</span>
-              </button>
-              <div className="music-showcase-meta">
-                <button type="button" className="music-showcase-title" onClick={() => onPlay(track)}>
-                  <strong>{track.title}</strong>
-                  <small>{track.artist || 'Sin artista'}</small>
-                </button>
-                <div className="music-showcase-actions">
-                  <button
-                    type="button"
-                    className="music-song-favorite"
-                    aria-label={(track.isFavorite ? 'Quitar favorita: ' : 'Guardar favorita: ') + track.title}
-                    aria-pressed={track.isFavorite}
-                    onClick={() => onFavorite(track.id)}
-                  >
-                    <Heart size={14} fill={track.isFavorite ? 'currentColor' : 'none'} />
-                  </button>
-                  <button
-                    type="button"
-                    className="music-song-more"
-                    aria-label={'Opciones de ' + track.title}
-                    onClick={() => onMore(track)}
-                  >
-                    <MoreHorizontal size={15} />
-                  </button>
-                </div>
-              </div>
-            </article>
-          );
-        })}
-      </div>
-    </div>
-  );
-});
 
 export default function MusicLibrary({ workspaceId = 'default',favoritesOnly=false }: {
     workspaceId?: string;favoritesOnly?:boolean;
@@ -262,7 +167,7 @@ export default function MusicLibrary({ workspaceId = 'default',favoritesOnly=fal
       [artist, setArtist] = useState<string>(typeof saved.artist === 'string' ? saved.artist : ''),
       [sortMode, setSortMode] = useState<MusicSortMode>(['recent', 'title', 'artist', 'duration', 'daily'].includes(saved.sortMode) ? saved.sortMode : 'recent'),
       [viewMode, setViewMode] = useState<MusicViewMode>(
-        saved.viewMode === 'list' || saved.viewMode === 'grid' || saved.viewMode === 'showcase'
+        saved.viewMode === 'list' || saved.viewMode === 'grid'
           ? saved.viewMode
           : saved.grid ? 'grid' : 'list'
       ),
@@ -325,41 +230,8 @@ export default function MusicLibrary({ workspaceId = 'default',favoritesOnly=fal
         }
     };
 
-    const pageSize=viewMode==='grid'?10:viewMode==='showcase'?36:9,pageCount=Math.max(1,Math.ceil(tracks.length/pageSize)),currentPage=Math.min(page,pageCount),pageStart=(currentPage-1)*pageSize;
+    const pageSize=viewMode==='grid'?10:9,pageCount=Math.max(1,Math.ceil(tracks.length/pageSize)),currentPage=Math.min(page,pageCount),pageStart=(currentPage-1)*pageSize;
     const visible=useMemo(()=>tracks.slice(pageStart,pageStart+pageSize),[tracks,pageStart,pageSize]);
-
-    const showcaseBlocks = useMemo(() => {
-      if (viewMode !== 'showcase' || !tracks.length) return [];
-      const blocks: { id: string; title: string; subtitle: string; items: Track[] }[] = [];
-      const favs = tracks.filter(t => t.isFavorite);
-      if (!favoritesOnly && favs.length >= 2) {
-        blocks.push({
-          id: 'favs',
-          title: 'Destacadas y favoritas',
-          subtitle: `${favs.length} guardadas`,
-          items: favs.slice(0, 18),
-        });
-      }
-      // Group visible tracks into balanced visual showcase blocks of 12
-      const chunkSize = 12;
-      for (let i = 0; i < visible.length; i += chunkSize) {
-        const slice = visible.slice(i, i + chunkSize);
-        const idx = Math.floor(i / chunkSize) + 1;
-        const firstArtist = slice[0]?.artist;
-        const allSameArtist = firstArtist && slice.every(t => t.artist === firstArtist);
-        blocks.push({
-          id: `block-${currentPage}-${idx}`,
-          title: allSameArtist
-            ? firstArtist
-            : idx === 1
-              ? (hasActiveFilters ? 'Resultados en pasarela' : 'Selección principal')
-              : `Pasarela · Bloque ${idx}`,
-          subtitle: `${slice.length} ${slice.length === 1 ? 'canción' : 'canciones'}`,
-          items: slice,
-        });
-      }
-      return blocks;
-    }, [viewMode, tracks, visible, favoritesOnly, hasActiveFilters, currentPage]);
 
     const startPlayback = (startTrack: Track | null) => {
         const eligible = tracks.filter(track => canPlayTrack(track, a.settings.musicOffline));
@@ -473,31 +345,11 @@ export default function MusicLibrary({ workspaceId = 'default',favoritesOnly=fal
         <div className="music-view-toggle" role="group" aria-label="Vista de mis canciones">
           <button type="button" aria-label="Vista de lista musical" title="Lista" aria-pressed={viewMode==='list'} onClick={() => {setViewMode('list');setPage(1);}}><List size={16}/></button>
           <button type="button" aria-label="Vista de portadas" title="Cuadrícula" aria-pressed={viewMode==='grid'} onClick={() => {setViewMode('grid');setPage(1);}}><LayoutGrid size={16}/></button>
-          <button type="button" aria-label="Vista pasarela" title="Pasarela" aria-pressed={viewMode==='showcase'} onClick={() => {setViewMode('showcase');setPage(1);}}><GalleryHorizontalEnd size={16}/></button>
         </div>
       </div>
-      {viewMode === 'showcase' ? (
-        <div className="music-showcase-stack">
-          {showcaseBlocks.map(block => (
-            <ShowcaseRail
-              key={block.id}
-              title={block.title}
-              subtitle={block.subtitle}
-              items={block.items}
-              currentTrackId={a.currentTrackId}
-              playing={a.isPlayingMusic}
-              hydrated={a.hydrated}
-              onPlay={play}
-              onMore={onMore}
-              onFavorite={onFavorite}
-            />
-          ))}
-        </div>
-      ) : (
-        <div className={viewMode === 'grid' ? 'music-songs-grid' : 'music-songs-list'}>
-          {visible.map(track => <LibraryRow key={track.id} track={track} current={track.id===a.currentTrackId} playing={a.isPlayingMusic} hydrated={a.hydrated} onPlay={play} onMore={onMore} onFavorite={onFavorite}/>)}
-        </div>
-      )}
+      <div className={viewMode === 'grid' ? 'music-songs-grid' : 'music-songs-list'}>
+        {visible.map(track => <LibraryRow key={track.id} track={track} current={track.id===a.currentTrackId} playing={a.isPlayingMusic} hydrated={a.hydrated} onPlay={play} onMore={onMore} onFavorite={onFavorite}/>)}
+      </div>
       {!tracks.length && <div className="music-empty"><Music size={34} strokeWidth={1.1}/><h3>{hasActiveFilters ? 'No hay coincidencias.' : 'Un espacio para tu música.'}</h3><p>{hasActiveFilters ? 'Prueba otro título, artista o limpia los filtros.' : 'Importa archivos o guarda canciones desde Descubrir.'}</p>{hasActiveFilters && <button type="button" className="btn-secondary" onClick={clearAllFilters}>Restablecer filtros</button>}</div>}
       {pageCount>1&&<nav className="music-pagination" aria-label="Páginas de mis canciones"><span>{pageStart+1}–{Math.min(pageStart+pageSize,tracks.length)} de {tracks.length}</span><button aria-label="Página anterior de canciones" disabled={currentPage===1} onClick={()=>setPage(currentPage-1)}><ChevronLeft size={17}/></button><span>{currentPage} / {pageCount}</span><button aria-label="Página siguiente de canciones" disabled={currentPage===pageCount} onClick={()=>setPage(currentPage+1)}><ChevronRight size={17}/></button></nav>}
       {selected && <MusicTrackDialog key={selected.id} trackId={selected.id} onClose={()=>setSelected(null)}/>}

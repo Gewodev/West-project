@@ -108,7 +108,8 @@ export default function SessionFinishControl({
     <div
       className="session-finish-control"
       style={{
-        width: 284,
+        width: '100%',
+        boxSizing: 'border-box',
         padding: 16,
         borderRadius: 16,
         background: 'var(--bg-elevated, #141417)',

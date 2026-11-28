@@ -84,10 +84,13 @@ export default function LyricsPlaybackClock({lines,duration,recordingDuration: _
       return Math.max(0,progress.current*duration);
     };
 
+    const VISUAL_LEAD_SECONDS = 0.055;
+
     const update=()=>{
       const rawSeconds=readPlaybackSeconds();
-      // Exact 1:1 playback clock (no artificial linear tempo scaling that drifts start/middle/end)
-      const adjusted=Math.max(0,rawSeconds-offset);
+      const activelyPlaying=enabled&&(youtube||(!globalAudio.paused&&!globalAudio.ended));
+      // Exact 1:1 playback clock with subtle 55ms visual lead compensation when actively playing
+      const adjusted=Math.max(0,rawSeconds+(activelyPlaying?VISUAL_LEAD_SECONDS:0)-offset);
       const nextIdx=lyricIndex(lines,adjusted);
       // Small backward hysteresis (75ms) prevents flicker at line boundaries when YT ticks jitter.
       let index=nextIdx;
