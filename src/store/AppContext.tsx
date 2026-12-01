@@ -3730,7 +3730,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       for (const live of tracksRef.current) {
         const repair = updatedMap.get(live.id);
         if (!repair) continue;
-        const next = { ...repair, coverImage: live.coverImage || repair.coverImage, coverUrl: live.coverUrl || repair.coverUrl, coverSource: live.coverSource || repair.coverSource };
+        const next = { ...repair, coverImage: live.coverImage || repair.coverImage, coverUrl: live.coverUrl || repair.coverUrl,
+          coverSource: live.coverSource || repair.coverSource, lyricsOffsetSeconds: live.lyricsOffsetSeconds ?? repair.lyricsOffsetSeconds };
         updated.set(live.id, next);
         void saveTrackMetadata(next).catch(() => {});
       }

@@ -1874,7 +1874,7 @@ export default function Inicio() {
           <header className="west-home-weather-place">
             <MapPin size={13} aria-hidden="true"/>
             <WestSelect compact ariaLabel="Ciudad del clima" value={selectedCityId} options={options}
-              style={{ flex: '0 1 auto', minWidth: 0, maxWidth: '100%', height: 24, minHeight: 24, paddingInline: 4, background: 'transparent', borderColor: 'transparent' }}
+              style={{ minWidth: 0, maxWidth: '100%', height: 24, minHeight: 24, paddingInline: 4, background: 'transparent', borderColor: 'transparent' }}
               onChange={value => {
                 if (value !== 'custom') commitBento({ ...bento, weatherCityId: value, customWeatherCity: null });
               }} />

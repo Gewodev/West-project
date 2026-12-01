@@ -269,7 +269,8 @@
 .west-home-weather-forecast > span { display:grid; justify-items:center; flex:1; min-width:0; border-top:1px solid var(--line-soft); padding-top:3px; }
 .west-home-weather-forecast strong { color:var(--ink); }
 [data-widget-h="1"] .west-home-weather { grid-template-columns: minmax(0,1fr) auto; align-items:center; }
-[data-widget-h="1"] :is(.west-home-weather-label,.west-home-weather-place > time) { display:none; }
+[data-widget-h="1"] :is(.west-home-weather-label,.west-home-weather-place > time,.west-home-weather-place > svg) { display:none; }
+[data-widget-h="1"] .west-home-weather-place > button { flex:1 1 auto; }
 [data-widget-h="1"] .west-home-weather-value strong { font-size:19px; }
 [data-widget-h="1"] .west-home-weather-value svg { width:15px; height:15px; }
 .west-home-goal { display:grid; align-content:center; gap:5px; width:100%; height:100%; text-align:start; min-width:0; --goal-color:var(--accent); --progress-tone:var(--goal-color); color:var(--ink); }
