@@ -55,12 +55,12 @@ async function main() {
       await import('/src/components/music/music-studio.css');
       await import('/src/components/music/music-services.css');
       const { saveTrackLyricsOverride } = await import('/src/lib/lyrics.ts');
-      const setItem = Storage.prototype.setItem;
+      const put = IDBObjectStore.prototype.put;
       window.boardWrites = 0;
       window.boardRenders = 0;
-      Storage.prototype.setItem = function (key, value) {
-        if (key === 'west_angu_excalidraw_v1') window.boardWrites++;
-        return setItem.call(this, key, value);
+      IDBObjectStore.prototype.put = function (...args) {
+        if (this.name === 'projects') window.boardWrites++;
+        return put.apply(this, args);
       };
       const h = React.createElement;
       const id = 'qa-track';
@@ -125,28 +125,32 @@ async function main() {
     for (let step = 1; step <= 24; step++) {
       await board.dispatchEvent('pointermove', { clientX: x + 240 + step * 5, clientY: y + 200, pointerId: 1, buttons: 0 });
     }
-    assert.match(await page.locator('.wb-cursor-coordinates').textContent(), /^-?\d+, -?\d+$/);
+    await page.waitForFunction(() => /^-?\d+, -?\d+$/.test(document.querySelector('.wb-cursor-coordinates')?.textContent));
     const idleRenders = await page.evaluate(before => window.boardRenders - before, beforeHover);
     assert.equal(idleRenders, 0, 'El puntero inactivo conserva las coordenadas sin volver a renderizar el tablero');
     await page.keyboard.press('2');
     await page.waitForFunction(() => document.querySelector('.wb-canvas')?.dataset.wbTool === 'rectangle');
-    await board.dispatchEvent('pointerdown', { clientX: x + 250, clientY: y + 200, pointerId: 1, buttons: 1 });
+    assert.ok(await page.evaluate(([px, py]) =>
+      document.elementFromPoint(px, py)?.closest('.wb-canvas') !== null, [x + 390, y + 245]));
+    await page.mouse.move(x + 390, y + 245);
+    await page.mouse.down();
     const beforeDrag = await page.evaluate(() => window.boardWrites);
     for (let step = 1; step <= 28; step++) {
-      await board.dispatchEvent('pointermove', { clientX: x + 250 + step * 8, clientY: y + 200 + step * 5, pointerId: 1, buttons: 1 });
+      await page.mouse.move(x + 390 + step * 8, y + 245 + step * 5);
     }
-    await board.dispatchEvent('pointerup', { pointerId: 1 });
     const writesDuringDrag = await page.evaluate(before => window.boardWrites - before, beforeDrag);
+    await page.mouse.up();
+    await page.waitForFunction(before => window.boardWrites > before, beforeDrag);
     await page.evaluate(() => window.renderFixture('list'));
     await page.getByRole('button', { name: /Lista de prueba/ }).click();
     const row = page.getByRole('button', { name: /Reproducir Canción de prueba/ });
     await row.waitFor();
     await row.locator('img').evaluate(image => image.decode()).catch(() => {});
     const artwork = await row.locator('img').getAttribute('src');
-    const storedBoard = await page.evaluate(() => JSON.parse(localStorage.getItem('west_angu_excalidraw_v1')));
+    const storedBoard = await page.evaluate(async () => (await import('/src/lib/boardProjects.ts')).loadBoardProjects());
     assert.deepEqual(errors, []);
     assert.ok(storedBoard.some(board => board.elements.some(element => element.width >= 190)), 'Persiste el final del trazo al salir');
-    assert.ok(writesDuringDrag < 5, `Demasiadas escrituras durante un arrastre: ${writesDuringDrag}`);
+    assert.equal(writesDuringDrag, 0, 'Arrastrar no escribe en el almacenamiento');
     assert.match(artwork, /\/vi\/abcdefghijk\/hqdefault\.jpg$/, 'Recupera la imagen de la grabación exacta');
     await page.evaluate(() => window.renderFixture('picker'));
     const picker = page.getByRole('button', { name: 'Formato QA' });

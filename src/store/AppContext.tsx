@@ -346,6 +346,7 @@ export interface DownloadItem {
   status: 'queued' | 'downloading' | 'completed' | 'error' | 'cancelled';
   totalItems: number;
   completedItems: number;
+  outputFile?: string;
   thumbnail?: string;
   duration?: number;
   errorMessage?: string;
@@ -718,6 +719,7 @@ export interface AppContextType extends AppState {
   setDailyPerformances: Dispatch<SetStateAction<DailyPerformance[]>>;
   addToDownloadQueue: (item: Omit<DownloadItem, 'id' | 'progress' | 'status' | 'completedItems'>) => string;
   updateDownloadProgress: (id: string, progress: number) => void;
+  recordDownloadFile: (id: string, path: string) => void;
   updateDownloadStatus: (id: string, status: DownloadItem['status'], errorMessage?: string) => void;
   removeFromDownloadQueue: (id: string) => void;
   clearCompletedDownloads: () => void;
@@ -3870,8 +3872,24 @@ export function AppProvider({ children }: { children: ReactNode }) {
       track?.localAudioPath ||
       track?.filePath ||
       '';
-    if (!track || (!effectiveUrl && !track.localAudioPath && !track.filePath)) {
+    const playbackFailed = (message: string) => {
+      if (activePlaySessionIdRef.current !== playSessionId) return;
+      loadingTrackIdRef.current = null;
+      loadedTrackIdRef.current = null;
+      resumeStayPausedRef.current = false;
+      autoPlayRef.current = false;
+      if (globalAudio.getAttribute('src')) {
+        globalAudio.removeAttribute('src');
+        globalAudio.load();
+      }
+      setCurrentTrackStartTime(null);
+      setIsAudioLoading(false);
+      setIsPlayingMusic(false);
+      addNotification(message, 'error');
+    };
+    if (!track || (!effectiveUrl && track.source !== 'local')) {
       setYoutubeVideoUrl(null);
+      playbackFailed('Esta canción no tiene un archivo o enlace disponible.');
       return;
     }
 
@@ -4042,7 +4060,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           }
 
           // Strategy 4: if managed file was moved/missing, fall back to remote URL when available
-          if (!srcUrl && isHttpUrl) {
+          if (!srcUrl && isHttpUrl && (!settings.musicOffline || track.source === 'local')) {
             if (effectiveUrl.includes('youtube.com/') || effectiveUrl.includes('youtu.be/')) {
               const resolvedUrl = resolvedYouTubeUrl(effectiveUrl);
               setYoutubeVideoUrl(resolvedUrl);
@@ -4057,7 +4075,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
             srcUrl = effectiveUrl;
           }
 
-          if (!srcUrl) return;
+          if (!srcUrl) {
+            playbackFailed('No se encontró el archivo de audio. Vuelve a importarlo o descargarlo.');
+            return;
+          }
 
           if (loadingTrackIdRef.current !== id) {
             if (srcUrl.startsWith('blob:')) URL.revokeObjectURL(srcUrl);
@@ -4111,6 +4132,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         }
       } catch (e) {
         console.warn('Playback setup failed:', e);
+        playbackFailed('No se pudo abrir esta canción. Comprueba el archivo o el enlace y vuelve a intentarlo.');
       }
     };
     setupAudio();
@@ -4841,7 +4863,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const updateDownloadProgress = useCallback((id: string, progress: number) => {
-    setDownloadQueue(prev => prev.map(d => d.id === id ? { ...d, progress } : d));
+    setDownloadQueue(prev => {
+      const current = prev.find(job => job.id === id);
+      if (current?.status !== 'downloading' || Math.round(current.progress * 100) === Math.round(progress * 100)) return prev;
+      return prev.map(job => job.id === id ? { ...job, progress } : job);
+    });
+  }, []);
+
+  const recordDownloadFile = useCallback((id: string, path: string) => {
+    setDownloadQueue(prev => prev.map(job => job.id === id ? { ...job, outputFile: path } : job));
   }, []);
 
   const updateDownloadStatus = useCallback((id: string, status: DownloadItem['status'], errorMessage?: string) => {
@@ -5269,7 +5299,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     deletePlaylist: useCallback((id: string) => {
       setPlaylists(prev => prev.filter(p => p.id !== id));
     }, []),
-    addToDownloadQueue, updateDownloadProgress, updateDownloadStatus,
+    addToDownloadQueue, updateDownloadProgress, recordDownloadFile, updateDownloadStatus,
     removeFromDownloadQueue, clearCompletedDownloads, downloadPath, setDownloadPathCtx: setDownloadPathCb,
     addStudySession, updateStudySession, deleteStudySession, incrementSessionTime, incrementDailyStudyTime,
     addPlannedSession, updatePlannedSession, deletePlannedSession, reorderPlannedSessions,

@@ -39,8 +39,8 @@ export function useYouTubeRecovery(options:Options){
   const controller=new AbortController();job.current=controller;
   void (async()=>{
    try{
-    // 1. In Tauri desktop, bypass embed restrictions (101/150/153/5) cleanly via direct audio stream!
-    if(isTauri()&&current.current.onDirectStream&&!directTried.current.has(id)&&config.url){
+    // Retry transient player errors through the native transport.
+    if((code===5||code===153)&&isTauri()&&current.current.onDirectStream&&!directTried.current.has(id)&&config.url){
      directTried.current.add(id);
      try{
       const net=musicConnection.getTransportOptions();

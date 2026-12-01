@@ -148,3 +148,5 @@
 .music-studio-inspector .lyrics-pane .lyrics-col-translation{padding-left:12px}
 .music-studio-inspector .lyrics-pane .lyrics-split-header{gap:12px}
 .music-studio-inspector .lyrics-pane .lyrics-split-header-right{padding-left:12px}
+.catalog-song-open { display:block; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:start; }
+.catalog-song-open:hover, .catalog-song-open:focus-visible { color:var(--accent); }

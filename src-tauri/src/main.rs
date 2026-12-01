@@ -405,6 +405,10 @@ async fn start_download(
                 let trimmed = text.trim();
                 if let Some(final_path) = trimmed.strip_prefix("APHEKA_FILE:") {
                     record_download_file(&emit_stdout,&dl_id_stdout,final_path,&output_root,&workspace_root,&output_paths,&output_count);
+                } else if let Some(progress) = parse_progress(trimmed) {
+                    let _ = emit_stdout.emit("download:progress", serde_json::json!({
+                        "downloadId": dl_id_stdout, "progress": progress * 0.8,
+                    }));
                 }
             }
         }

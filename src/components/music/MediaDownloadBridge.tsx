@@ -1,18 +1,121 @@
-import {youtubeLink} from '../../lib/mediaSource';
-import {useEffect,useRef,useLayoutEffect} from 'react';
-import {isTauri} from '@tauri-apps/api/core';
-import {useAppSlice} from '../../store/AppContext';
-import {onDownloadProgress,onDownloadComplete,onDownloadFile,startDownload,getDownloadPath} from '../../lib/musicApi';
+import { useEffect, useRef, useState } from 'react';
+import { isTauri } from '@tauri-apps/api/core';
+import { useAppSlice, useAppSnapshot, type DownloadItem } from '../../store/AppContext';
+import { onDownloadProgress, onDownloadComplete, onDownloadFile, startDownload, getDownloadPath } from '../../lib/musicApi';
+import { youtubeLink } from '../../lib/mediaSource';
+import { extractYouTubeId } from '../../lib/ytEngine';
+import { findPublicYouTubeCopy } from '../../lib/youtubePlayback';
 import toast from 'react-hot-toast';
-export default function MediaDownloadBridge(){
- const a=useAppSlice(['hydrated','downloadQueue','settings','downloadPath','updateDownloadProgress','updateDownloadStatus','tracks','addTrack','updateTrack']),latest=useRef(a),starting=useRef(false);
- useLayoutEffect(()=>{latest.current=a;});
- useEffect(()=>{if(!isTauri())return;let disposed=false;const pending=[
- onDownloadProgress(data=>latest.current.updateDownloadProgress(data.downloadId,data.progress)),
- onDownloadFile(data=>{if(data.type!=='completed')return;const app=latest.current,job=app.downloadQueue.find(j=>j.id===data.downloadId);if(!job||(job.format||app.settings.downloadFormat)==='mp4')return;const existing=app.tracks.find(t=>t.url===job.url);if(existing)void app.updateTrack(existing.id,{localAudioPath:data.file,librarySaved:true},true);else app.addTrack({title:job.title,artist:job.artist,duration:job.duration||0,source:youtubeLink(job.url)?'youtube':'local',url:youtubeLink(job.url)?job.url:data.file,localAudioPath:data.file,coverUrl:job.thumbnail,isFavorite:false,listenedTime:0});}),
- onDownloadComplete(data=>{latest.current.updateDownloadStatus(data.downloadId,data.success?'completed':'error',data.errorMessage);const remaining=latest.current.downloadQueue.filter(j=>j.id!==data.downloadId&&['queued','downloading'].includes(j.status)).length;if(data.success&&remaining===0)toast.success('Descarga completada');})];
- pending.forEach(p=>void p.then(stop=>{if(disposed)stop();}));return()=>{disposed=true;pending.forEach(p=>void p.then(stop=>stop()));};},[]);
- useEffect(()=>{if(!a.hydrated||starting.current||a.downloadQueue.some(j=>j.status==='downloading'))return;const job=a.downloadQueue.find(j=>j.status==='queued');if(!job)return;starting.current=true;a.updateDownloadStatus(job.id,'downloading');
- void(async()=>{if(!isTauri())throw Error('Descarga disponible en West de escritorio.');const base=a.downloadPath||await getDownloadPath();const safeFolder=job.subfolder?job.subfolder.replace(/[<>:"/\\|?*]+/g,' ').replace(/\s+/g,' ').trim():'';const sep=base.includes('\\')?'\\':'/';const path=safeFolder?`${base.replace(/[\\/]+$/,'')}${sep}${safeFolder}`:base;await startDownload(job.url,job.id,path,job.format||a.settings.downloadFormat||'mp3',a.settings.includeCover!==false,a.settings.audioQuality||'3',job.videoQuality||a.settings.downloadVideoQuality||'1080');})().catch(error=>a.updateDownloadStatus(job.id,'error',String(error).slice(0,300))).finally(()=>{starting.current=false;});
- },[a.hydrated,a.downloadQueue,a.settings,a.downloadPath]);return null;
+
+const unavailableSource = /(?:video (?:is )?(?:unavailable|private|removed)|private video|this video has been removed)/i;
+
+export default function MediaDownloadBridge() {
+  const snapshot = useAppSnapshot();
+  const { hydrated, downloadQueue } = useAppSlice(['hydrated', 'downloadQueue']);
+  const [listening, setListening] = useState<'waiting' | 'ready' | 'failed'>('waiting');
+  const started = useRef<string | null>(null);
+  const retried = useRef(new Set<string>());
+  const retrySearch = useRef<AbortController | null>(null);
+
+  const start = async (job: DownloadItem, url = job.url) => {
+    const state = snapshot();
+    const base = state.downloadPath || await getDownloadPath();
+    const folder = job.subfolder?.replace(/[<>:"/\\|?*]+/g, ' ').replace(/\s+/g, ' ').trim();
+    const separator = base.includes('\\') ? '\\' : '/';
+    const path = folder ? `${base.replace(/[\\/]+$/, '')}${separator}${folder}` : base;
+    if (!snapshot().downloadQueue.some(item => item.id === job.id && item.status === 'downloading')) return;
+    await startDownload(url, job.id, path, job.format || 'mp3', state.settings.includeCover !== false,
+      state.settings.audioQuality || '3', job.videoQuality || '1080');
+  };
+
+  useEffect(() => {
+    if (!isTauri()) { setListening('failed'); return; }
+    let disposed = false;
+    const listeners = [
+      onDownloadProgress(({ downloadId, progress }) => snapshot().updateDownloadProgress(downloadId, progress)),
+      onDownloadFile(data => {
+        const state = snapshot();
+        const job = state.downloadQueue.find(item => item.id === data.downloadId && item.status === 'downloading');
+        if (data.type !== 'completed' || !job) return;
+        state.recordDownloadFile(job.id, data.file);
+        if (job.format === 'mp4') return;
+        const existing = state.tracks.find(track => track.url === job.url || track.localAudioPath === data.file);
+        if (existing) void state.updateTrack(existing.id, { localAudioPath: data.file, librarySaved: true }, true);
+        else state.addTrack({
+          title: job.title, artist: job.artist, duration: job.duration || 0,
+          source: youtubeLink(job.url) ? 'youtube' : 'local', url: youtubeLink(job.url) ? job.url : data.file,
+          localAudioPath: data.file, coverUrl: job.thumbnail, isFavorite: false, listenedTime: 0,
+        });
+      }),
+      onDownloadComplete(data => {
+        const state = snapshot();
+        const job = state.downloadQueue.find(item => item.id === data.downloadId && item.status === 'downloading');
+        if (!job) return;
+        const finish = () => {
+          const current = snapshot();
+          if (!current.downloadQueue.some(item => item.id === job.id && item.status === 'downloading')) return;
+          current.updateDownloadStatus(job.id, data.success ? 'completed' : 'error', data.errorMessage);
+          if (data.success && !current.downloadQueue.some(item => item.id !== job.id && item.status === 'queued')) {
+            toast.success('Descarga completada');
+          }
+        };
+        if (data.success || job.type !== 'video' || job.outputFile || !youtubeLink(job.url) ||
+          !unavailableSource.test(data.errorMessage || '') || retried.current.has(job.id)) {
+          finish();
+          return;
+        }
+        const original = extractYouTubeId(job.url);
+        if (!original || !job.title || !job.artist) { finish(); return; }
+        retried.current.add(job.id);
+        const controller = new AbortController();
+        retrySearch.current?.abort();
+        retrySearch.current = controller;
+        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(6500)]);
+        void findPublicYouTubeCopy(job, new Set([original]), signal).then(async copy => {
+          if (disposed || controller.signal.aborted) return;
+          if (!copy) { finish(); return; }
+          await start(job, `https://www.youtube.com/watch?v=${copy.id}`);
+        }).catch(() => { if (!disposed) finish(); }).finally(() => {
+          if (retrySearch.current === controller) retrySearch.current = null;
+        });
+      }),
+    ];
+    void Promise.all(listeners).then(() => { if (!disposed) setListening('ready'); })
+      .catch(() => { if (!disposed) setListening('failed'); });
+    return () => {
+      disposed = true;
+      retrySearch.current?.abort();
+      for (const listener of listeners) void listener.then(stop => stop()).catch(() => {});
+    };
+  }, [snapshot]);
+
+  useEffect(() => {
+    if (!hydrated || listening === 'waiting') return;
+    const active = downloadQueue.find(job => job.status === 'downloading');
+    if (active) {
+      if (started.current !== active.id) {
+        started.current = active.id;
+        retried.current.clear();
+        void start(active).catch(error => {
+          const state = snapshot();
+          if (state.downloadQueue.some(job => job.id === active.id && job.status === 'downloading')) {
+            state.updateDownloadStatus(active.id, 'error', String(error).slice(0, 300));
+          }
+        });
+      }
+      return;
+    }
+    started.current = null;
+    const job = downloadQueue.find(item => item.status === 'queued');
+    if (!job) return;
+    const state = snapshot();
+    if (listening === 'failed') {
+      state.updateDownloadStatus(job.id, 'error', isTauri()
+        ? 'No se pudo conectar con el motor de descargas.'
+        : 'Disponible en West de escritorio.');
+      return;
+    }
+    state.updateDownloadStatus(job.id, 'downloading');
+  }, [hydrated, listening, downloadQueue, snapshot]);
+  return null;
 }

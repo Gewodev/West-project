@@ -127,8 +127,22 @@ async function run() {
     await repeat.click();
     await page.evaluate(() => window.audio.dispatchEvent(new Event('ended')));
     await page.waitForFunction(() => window.playerState().currentTrackId === 'a');
+    const missing = await page.evaluate(() => window.playerState().addTrack({
+      title: 'Archivo movido QA', artist: 'QA', source: 'local', url: '',
+      duration: 12, isFavorite: false, listenedTime: 0,
+    }));
+    await page.waitForFunction(id => window.playerState().tracks.some(track => track.id === id), missing);
+    await page.evaluate(id => window.playerState().playTrack(id, true), missing);
+    await page.waitForFunction(id => window.playerState().currentTrackId === id &&
+      !window.playerState().isPlayingMusic && !window.audio.getAttribute('src'), missing);
+    await page.evaluate(async id => {
+      await window.playerState().updateTrack(id, { url: location.origin + '/qa-repeat.wav' }, true);
+      window.playerState().playTrack(id, true);
+    }, missing);
+    await page.waitForFunction(id => window.playerState().currentTrackId === id &&
+      window.playerState().isPlayingMusic && !window.audio.paused, missing);
     assert.deepEqual(errors, []);
-    console.log('PASS fin de colección, repetición única y continua, orden diario, cola aleatoria y desfase de letra tras recarga.');
+    console.log('PASS orden diario, desfase persistente, ambos bucles y reproducción recuperada tras corregir un archivo movido.');
   } finally { await browser.close(); }
 }
 
