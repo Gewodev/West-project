@@ -8,4 +8,4 @@ export function matchesPlaylistSong(expected:Pick<YouTubeMetadata,'title'|'chann
  return !expected.duration||!candidate.duration||Math.abs(expected.duration-candidate.duration)<=Math.max(5,expected.duration*.06);
 }
 export function playlistLibraryMatch(item:YouTubeMetadata,tracks:Track[]){return tracks.find(t=>matchesPlaylistSong(item,t));}
-export const isExternalPlaylist=(url:string)=>{try{return ['open.spotify.com','deezer.com','www.deezer.com'].includes(new URL(url).hostname);}catch{return false;}};
+export const isExternalPlaylist=(url:string)=>{try{return ['open.spotify.com','spotify.link','deezer.com','www.deezer.com'].includes(new URL(url).hostname);}catch{return false;}};

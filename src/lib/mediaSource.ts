@@ -1,7 +1,11 @@
 export function mediaLink(value:string):URL|null{
- const text=value.trim();if(!/^(?:https?:\/\/|(?:www\.|music\.|m\.)?youtube\.com\/|youtu\.be\/)/i.test(text))return null;
- const url=new URL(/^https?:\/\//i.test(text)?text:'https://'+text);
- if(url.protocol!=='https:'||url.username||url.password)throw Error('Usa un enlace HTTPS sin credenciales.');
+ const text = value.trim();
+ const spotifyUri = /^spotify:track:([A-Za-z0-9]{22})$/.exec(text);
+ const host = /^(?:https?:\/\/)?(?:((?:www\.|music\.|m\.)?youtube\.com|youtu\.be|open\.spotify\.com|spotify\.link|(?:www\.)?deezer\.com))\//i;
+ if (!spotifyUri && !host.test(text)) return null;
+ const url = new URL(spotifyUri ? `https://open.spotify.com/track/${spotifyUri[1]}` : /^https?:\/\//i.test(text) ? text : 'https://' + text);
+ if (url.protocol !== 'https:' || url.username || url.password || url.port) throw Error('Usa un enlace HTTPS oficial sin credenciales.');
  return url;
 }
 export const youtubeLink=(value:string)=>{try{return ['youtube.com','www.youtube.com','music.youtube.com','m.youtube.com','youtu.be'].includes(new URL(value).hostname);}catch{return false;}};
+export const spotifyTrackLink = (value: string) => /^https:\/\/open\.spotify\.com\/track\/[A-Za-z0-9]{22}$/.test(value);

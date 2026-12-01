@@ -1,6 +1,6 @@
 import { FLOATING_FONTS } from '../lib/floatingFonts';
 import './floating-timer.css';
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, type CSSProperties } from 'react';
 import { listen, emit } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { invoke } from '@tauri-apps/api/core';
@@ -8,6 +8,12 @@ import { ANIMATIONS } from './FloatingAnimations';
 import { StudyClockFace, ClockVisualStyle } from './ui/StudyClockFace';
 
 const FONTS = FLOATING_FONTS;
+function timerForeground(background: string) {
+  const hex = /^#([\da-f]{6})$/i.exec(background)?.[1];
+  if (!hex) return '#f0f1f4';
+  const [r,g,b] = [0,2,4].map(index => Number.parseInt(hex.slice(index,index+2),16));
+  return r*.2126+g*.7152+b*.0722>148 ? '#22242a' : '#f0f1f4';
+}
 
 interface TimerSync {
   sessionTime: number;
@@ -39,8 +45,8 @@ interface SettingsSync {
 }
 
 export default function FloatingTimer() {
-  const [time, setTime] = useState('00:00');
-  const [displaySecs, setDisplaySecs] = useState(0);
+  const [time, setTime] = useState('25:00');
+  const [displaySecs, setDisplaySecs] = useState(1500);
   const [color, setColor] = useState('#E11D48');
   const [label, setLabel] = useState('Pausado');
   const [bgColor, setBgColor] = useState('#020203');
@@ -262,18 +268,19 @@ export default function FloatingTimer() {
   const totalSeconds = s.isRest
     ? (isLongBreak && s.longBreakTime ? s.longBreakTime : (s.shortBreakTime || 300))
     : isPomodoro ? (s.pomodoroTime || 1500) : 60;
+  const foreground = timerForeground(bgColor);
 
   return (
     <div
       className="floating-timer-surface"
       onMouseDown={startDrag}
       style={{
-        width: '100vw', height: '100vh', borderRadius: 12, overflow: 'hidden',
-        background: bgColor, display: 'flex', flexDirection: 'column',
+        width: '100vw', height: '100vh', overflow: 'hidden',
+        background: bgColor, color: foreground, '--floating-contrast': foreground, display: 'flex', flexDirection: 'column',
         alignItems: 'center', justifyContent: 'center',
         cursor: 'grab', userSelect: 'none', WebkitUserSelect: 'none',
-        position: 'relative', gap: 6, padding: '16px 20px 14px', boxSizing: 'border-box',
-      }}
+        position: 'relative', gap: 3, padding: '8px 14px', boxSizing: 'border-box',
+      } as CSSProperties}
     >
       {!pomodoroComplete && (
         <button
@@ -284,10 +291,10 @@ export default function FloatingTimer() {
           onMouseDown={e => e.stopPropagation()}
           onClick={handleToggleActive}
           style={{
-            position: 'absolute', top: 9, left: 9, zIndex: 20,
+            position: 'absolute', top: 6, left: 6, zIndex: 20,
             width: 24, height: 24, borderRadius: 7,
             display: 'flex', alignItems: 'center', justifyContent: 'center',
-            color: 'rgba(255,255,255,0.64)', cursor: 'pointer', lineHeight: 1,
+            color: foreground, cursor: 'pointer', lineHeight: 1,
             background: 'transparent', border: 'none', padding: 0,
           }}
         >
@@ -311,10 +318,10 @@ export default function FloatingTimer() {
         onClick={(e) => { e.stopPropagation(); void closeTimer(); }}
         title={closeError || 'Cerrar timer'}
         style={{
-          position: 'absolute', top: 9, right: 9, zIndex: 20,
+          position: 'absolute', top: 6, right: 6, zIndex: 20,
           width: 24, height: 24, borderRadius: 7,
           display: 'flex', alignItems: 'center', justifyContent: 'center',
-          color: 'rgba(255,255,255,0.56)', cursor: 'pointer', lineHeight: 1,
+          color: foreground, cursor: 'pointer', lineHeight: 1,
           background: 'transparent',
           border: 'none',
           padding: 0,
@@ -332,7 +339,7 @@ export default function FloatingTimer() {
         {!showAnimation && !pomodoroComplete && (
           <span style={{
             fontFamily: 'var(--font-primary)', fontWeight: 600, fontSize: 9.2,
-            color, letterSpacing: '0.11em', textTransform: 'uppercase',
+            color: foreground, letterSpacing: '0.09em', textTransform: 'uppercase',
             opacity: hideTime ? 0 : 0.82, lineHeight: 1,
             transition: 'opacity 300ms',
             whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
@@ -377,9 +384,10 @@ export default function FloatingTimer() {
             isPomodoro={isPomodoro}
             isBreak={!!s.isRest}
             isActive={!!isActive}
-            color={color}
+            color={`color-mix(in srgb, ${color} 72%, ${foreground})`}
             fontKey={fontKey}
             compact
+            compactSize={clockStyle === 'wall' ? 48 : 66}
           />
         )}
       </div>

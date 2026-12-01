@@ -1,6 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import { Minus, Plus, X, Clock, CalendarClock } from 'lucide-react';
 import { finishForMinutes, finishForTime, shortClock } from '../../lib/sessionFinish';
+import { fmtClock, useAppSlice } from '../../store/AppContext';
+import WestTimePicker from './WestTimePicker';
 
 type Timing = { seconds: number; deadline: number; fixedEnd?: boolean };
 
@@ -63,6 +65,8 @@ export default function SessionFinishControl({
   onApply: (timing: Timing) => void;
   onClose: () => void;
 }) {
+  const { settings } = useAppSlice(['settings']);
+  const tf = settings?.timeFormat || '24h';
   const [mode, setMode] = useState<'duration' | 'until'>('duration');
   const [timing, setTiming] = useState<Timing>(() => finishForMinutes(Math.round(seconds / 60)));
   const [targetTime, setTargetTime] = useState<string>(() => defaultTargetClock(Date.now(), seconds));
@@ -111,10 +115,10 @@ export default function SessionFinishControl({
         width: '100%',
         boxSizing: 'border-box',
         padding: 16,
-        borderRadius: 16,
+        borderRadius: 12,
         background: 'var(--bg-elevated, #141417)',
         border: '1px solid var(--border-strong, rgba(255,255,255,0.12))',
-        boxShadow: '0 22px 54px rgba(0,0,0,0.52), 0 0 0 1px rgba(255,255,255,0.03)',
+        boxShadow: '0 8px 22px rgb(0 0 0 / 16%)',
         display: 'flex',
         flexDirection: 'column',
         gap: 13,
@@ -224,7 +228,10 @@ export default function SessionFinishControl({
                   aria-pressed={active}
                   onClick={() => changeMinutes(preset)}
                   style={{
+                    width: '100%',
+                    minWidth: 0,
                     height: 30,
+                    padding: '0 4px',
                     borderRadius: 8,
                     border: active ? '1px solid var(--accent)' : '1px solid var(--border-subtle)',
                     background: active ? 'color-mix(in srgb, var(--accent) 16%, transparent)' : 'var(--bg-surface)',
@@ -232,6 +239,7 @@ export default function SessionFinishControl({
                     fontSize: 11.5,
                     fontWeight: 600,
                     fontFamily: 'var(--font-mono)',
+                    whiteSpace: 'nowrap',
                     cursor: 'pointer',
                   }}
                 >
@@ -247,6 +255,7 @@ export default function SessionFinishControl({
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
+              gap: 10,
               padding: '8px 10px',
               borderRadius: 11,
               background: 'var(--bg-surface)',
@@ -261,6 +270,7 @@ export default function SessionFinishControl({
               style={{
                 width: 30,
                 height: 30,
+                flexShrink: 0,
                 borderRadius: 8,
                 border: '1px solid var(--border-subtle)',
                 background: 'var(--bg-elevated)',
@@ -273,9 +283,10 @@ export default function SessionFinishControl({
             >
               <Minus size={14} />
             </button>
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: 5 }}>
+            <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'center', gap: 6, flex: 1, minWidth: 0 }}>
               <input
                 type="number"
+                className="unstyled-input session-minutes-input"
                 aria-label="Minutos del pomodoro"
                 min="1"
                 max="180"
@@ -283,18 +294,24 @@ export default function SessionFinishControl({
                 value={minutes}
                 onChange={(e) => changeMinutes(Number(e.target.value))}
                 style={{
-                  width: 60,
+                  width: 78,
+                  minWidth: 72,
+                  padding: '0 2px',
                   textAlign: 'center',
                   fontSize: 22,
                   fontWeight: 700,
                   fontFamily: 'var(--font-mono)',
+                  fontVariantNumeric: 'tabular-nums',
                   background: 'transparent',
                   border: 'none',
                   color: 'var(--text-primary)',
                   outline: 'none',
+                  boxShadow: 'none',
+                  appearance: 'textfield',
+                  MozAppearance: 'textfield',
                 }}
               />
-              <span style={{ fontSize: 12, color: 'var(--text-tertiary)', fontWeight: 500 }}>min</span>
+              <span style={{ fontSize: 12, color: 'var(--text-tertiary)', fontWeight: 500, flexShrink: 0 }}>min</span>
             </div>
             <button
               type="button"
@@ -304,6 +321,7 @@ export default function SessionFinishControl({
               style={{
                 width: 30,
                 height: 30,
+                flexShrink: 0,
                 borderRadius: 8,
                 border: '1px solid var(--border-subtle)',
                 background: 'var(--bg-elevated)',
@@ -332,7 +350,7 @@ export default function SessionFinishControl({
 
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11, color: 'var(--text-tertiary)', fontFamily: 'var(--font-mono)' }}>
             <span>Termina aprox.</span>
-            <strong style={{ color: 'var(--text-secondary)', fontWeight: 600 }}>{shortClock(Date.now() + minutes * 60_000)}</strong>
+            <strong style={{ color: 'var(--text-secondary)', fontWeight: 600 }}>{fmtClock(shortClock(Date.now() + minutes * 60_000), tf)}</strong>
           </div>
         </>
       ) : (
@@ -354,45 +372,44 @@ export default function SessionFinishControl({
             >
               Hora de finalización
             </label>
-            <input
+            <WestTimePicker
               id="west-pomodoro-until-time"
-              type="time"
-              aria-label="Hora en que termina el pomodoro"
+              ariaLabel="Hora en que termina el pomodoro"
               value={targetTime}
-              onChange={(e) => {
-                setTargetTime(e.target.value);
+              onChange={(val) => {
+                setTargetTime(val);
                 setTimeError('');
               }}
               style={{
                 width: '100%',
                 height: 40,
+                minHeight: 40,
                 padding: '0 12px',
                 borderRadius: 9,
-                border: '1px solid var(--border-default)',
-                background: 'var(--bg-elevated)',
-                color: 'var(--text-primary)',
-                fontSize: 18,
+                fontSize: 17,
                 fontWeight: 700,
-                fontFamily: 'var(--font-mono)',
                 letterSpacing: '0.04em',
-                boxSizing: 'border-box',
               }}
             />
           </div>
 
-          <div role="group" aria-label="Horas sugeridas" style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 5 }}>
+          <div className="session-quick-targets" role="group" aria-label="Horas sugeridas" style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 6 }}>
             {quickTargets.map((q) => {
               const active = targetTime === q.time;
               return (
                 <button
                   key={q.time}
                   type="button"
+                  className={`session-preset-pill${active ? ' active' : ''}`}
                   onClick={() => {
                     setTargetTime(q.time);
                     setTimeError('');
                   }}
                   style={{
-                    height: 30,
+                    width: '100%',
+                    minWidth: 0,
+                    height: 31,
+                    padding: '0 6px',
                     borderRadius: 8,
                     border: active ? '1px solid var(--accent)' : '1px solid var(--border-subtle)',
                     background: active ? 'color-mix(in srgb, var(--accent) 16%, transparent)' : 'var(--bg-surface)',
@@ -400,10 +417,11 @@ export default function SessionFinishControl({
                     fontSize: 11,
                     fontWeight: 600,
                     fontFamily: 'var(--font-mono)',
+                    whiteSpace: 'nowrap',
                     cursor: 'pointer',
                   }}
                 >
-                  {q.label}
+                  {q.label.startsWith('+') ? q.label : fmtClock(q.time, tf)}
                 </button>
               );
             })}
@@ -415,7 +433,7 @@ export default function SessionFinishControl({
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11.5, color: 'var(--text-tertiary)' }}>
               <span>Duración calculada</span>
               <strong style={{ color: 'var(--accent)', fontFamily: 'var(--font-mono)', fontWeight: 650 }}>
-                {formatDurationLabel(untilTiming.seconds)} · {shortClock(untilTiming.deadline)}
+                {formatDurationLabel(untilTiming.seconds)} · {fmtClock(shortClock(untilTiming.deadline), tf)}
               </strong>
             </div>
           ) : null}
@@ -439,7 +457,7 @@ export default function SessionFinishControl({
       >
         {mode === 'until'
           ? untilTiming
-            ? `Terminar a las ${shortClock(untilTiming.deadline)} (${formatDurationLabel(untilTiming.seconds)})`
+            ? `Terminar a las ${fmtClock(shortClock(untilTiming.deadline), tf)} (${formatDurationLabel(untilTiming.seconds)})`
             : 'Elige una hora válida'
           : `Aplicar ${formatDurationLabel(minutes * 60)}`}
       </button>

@@ -1,15 +1,19 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
+import './recorder-studio.css';
 import {
   AudioLines, Mic, Square, Play, Pause, Trash2, Download, RefreshCw,
   Check, FileCheck, AlertCircle, FileText, Sliders, X,
   Bookmark, AlignLeft, ListOrdered, Search, NotebookPen, Subtitles,
   Pencil, RotateCcw, RotateCw, Layers,
 } from 'lucide-react';
-import { get as idbGet, set as idbSet } from 'idb-keyval';
-import { useApp } from '../../store/AppContext';
+import {
+  deleteVoiceClip, loadVoiceClipAudio, loadVoiceClips, saveVoiceClip, updateVoiceClips, type VoiceClipMeta,
+} from '../../lib/voiceClipStore';
+import { fmtClock, useApp } from '../../store/AppContext';
 import { usePluginsStore } from '../../lib/pluginsStore';
 import VoiceActionAgentModal from './VoiceActionAgentModal';
+import WestSelect from './WestSelect';
 import {
   alignAllSegments,
   analyzeDecodedBuffer,
@@ -26,24 +30,6 @@ import toast from 'react-hot-toast';
 
 type TranscriptViewMode = 'timestamps' | 'flow';
 
-export interface VoiceClipMeta {
-  id: string;
-  title: string;
-  createdAt: string;
-  durationSec: number;
-  dataUrl: string;
-  transcriptText?: string;
-  transcriptSegments?: TranscriptSegment[];
-  transcriptUpdatedAt?: string;
-  transcriptLanguage?: string;
-  transcriptEngine?: string;
-  waveformPeaks?: number[];
-  waveformMaxPeaks?: number[];
-  speechRegions?: SpeechRegion[];
-  bookmarks?: AudioBookmark[];
-}
-
-const VOICE_CLIPS_KEY = 'west_voice_clips_v1';
 const VOICE_VIEW_MODE_KEY = 'west_recorder_view_mode_v1';
 const VOICE_WHISPER_MODEL_KEY = 'west_grabadora_whisper_model_v1';
 
@@ -224,7 +210,7 @@ function triggerBlobDownload(blob: Blob, filename: string) {
 }
 
 export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => void }) {
-  const { addNote } = useApp();
+  const { addNote, settings } = useApp();
   const { getPluginConfig } = usePluginsStore();
   const cfg = getPluginConfig('plugin_grabadora');
   const maxMinutes = Math.max(1, Math.min(120, Number(cfg.maxMinutes) || 30));
@@ -232,6 +218,7 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
 
   const [clips, setClips] = useState<VoiceClipMeta[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [loadedAudio, setLoadedAudio] = useState<{ id: string; dataUrl: string } | null>(null);
 
   // Capture state
   const [recording, setRecording] = useState(false);
@@ -412,6 +399,8 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
     [clips, selectedId]
   );
 
+  const selectedAudio = loadedAudio && loadedAudio.id === selectedClip?.id ? loadedAudio.dataUrl : undefined;
+
   const revokeAudioObjectUrl = useCallback(() => {
     if (audioObjectUrlRef.current) {
       try { URL.revokeObjectURL(audioObjectUrlRef.current); } catch {}
@@ -439,32 +428,14 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
 
   useEffect(() => {
     void refreshAudioDevices();
-    void idbGet<VoiceClipMeta[]>(VOICE_CLIPS_KEY)
-      .then(saved => {
-        if (Array.isArray(saved) && saved.length > 0) {
-          const valid = saved
-            .filter(
-              c =>
-                c &&
-                typeof c === 'object' &&
-                typeof c.id === 'string' &&
-                c.id.length > 0 &&
-                typeof c.dataUrl === 'string' &&
-                c.dataUrl.length > 0
-            )
-            .map(c => ({
-              ...c,
-              title: typeof c.title === 'string' && c.title.trim() ? c.title : 'Grabación',
-              createdAt: typeof c.createdAt === 'string' ? c.createdAt : new Date().toISOString(),
-              durationSec: Number.isFinite(Number(c.durationSec)) && Number(c.durationSec) > 0 ? Number(c.durationSec) : 1,
-            }));
-          if (valid.length > 0) {
-            setClips(valid);
-            setSelectedId(prev => prev || valid[0].id);
-          }
-        }
-      })
-      .catch(() => {});
+    let active = true;
+    void loadVoiceClips().then(saved => {
+      if (!active) return;
+      setClips(saved);
+    }).catch(() => {
+      if (active) toast.error('No se pudo abrir el historial de Grabadora. Tus audios guardados se conservan.');
+    });
+    return () => { active = false; };
   }, [refreshAudioDevices]);
 
   useEffect(() => {
@@ -479,18 +450,10 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
     elapsedSecRef.current = elapsedSec;
   }, [elapsedSec]);
 
-  // Decode selected clip waveform dual-envelope & speech regions
   useEffect(() => {
-    if (!selectedClip) {
-      setTitleDraft('');
-      setPlayerOpen(false);
-      setPlaybackPeaks([]);
-      setPlaybackMaxPeaks([]);
-      setSpeechRegions([]);
-      return;
-    }
-    setTitleDraft(selectedClip.title);
-    setAudioDuration(Number.isFinite(selectedClip.durationSec) && selectedClip.durationSec > 0 ? selectedClip.durationSec : 0);
+    setLoadedAudio(null);
+    setTitleDraft(selectedClip?.title || '');
+    setAudioDuration(selectedClip?.durationSec || 0);
     setCurrentTime(0);
     setIsPlaying(false);
     setTranscribeError(null);
@@ -500,7 +463,29 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
       audioRef.current = null;
     }
     revokeAudioObjectUrl();
+    if (!selectedClip) {
+      setPlayerOpen(false);
+      return;
+    }
+    const { id } = selectedClip;
+    let active = true;
+    void loadVoiceClipAudio(id).then(dataUrl => {
+      if (!active) return;
+      if (!dataUrl) throw new Error('Audio ausente');
+      setLoadedAudio({ id, dataUrl });
+    }).catch(() => {
+      if (active) toast.error('No se pudo leer el audio de esta grabación.');
+    });
+    return () => { active = false; };
+  }, [selectedClip?.id, revokeAudioObjectUrl]);
 
+  useEffect(() => {
+    if (!selectedClip) {
+      setPlaybackPeaks([]);
+      setPlaybackMaxPeaks([]);
+      setSpeechRegions([]);
+      return;
+    }
     const cached = analysisCacheRef.current.get(selectedClip.id);
     if (cached) {
       setPlaybackPeaks(cached.rmsPeaks);
@@ -523,12 +508,13 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
       setSpeechRegions([]);
     }
 
+    if (!selectedAudio) return;
     let cancelled = false;
     (async () => {
       let ctx: AudioContext | null = null;
       try {
-        const commaIdx = selectedClip.dataUrl.indexOf(',');
-        const b64 = commaIdx >= 0 ? selectedClip.dataUrl.slice(commaIdx + 1) : '';
+        const commaIdx = selectedAudio.indexOf(',');
+        const b64 = commaIdx >= 0 ? selectedAudio.slice(commaIdx + 1) : '';
         if (!b64 || b64.length < 32) return;
         const AudioCtx =
           window.AudioContext ||
@@ -564,9 +550,9 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
     return () => {
       cancelled = true;
     };
-  }, [selectedClip?.id, revokeAudioObjectUrl]);
+  }, [selectedClip?.id, selectedAudio]);
 
-  // 60 fps requestAnimationFrame playback clock for buttery karaoke sync
+  // Keep audio timing precise without repainting the recorder at monitor refresh rate.
   useEffect(() => {
     if (!isPlaying) {
       if (playbackRafRef.current != null) {
@@ -575,10 +561,14 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
       }
       return;
     }
-    const tick = () => {
+    let lastPaint = -Infinity;
+    const tick = (now: number) => {
       const audio = audioRef.current;
       if (audio && !audio.paused) {
-        setCurrentTime(audio.currentTime || 0);
+        if (now - lastPaint >= 80) {
+          lastPaint = now;
+          setCurrentTime(audio.currentTime || 0);
+        }
         playbackRafRef.current = requestAnimationFrame(tick);
       } else {
         playbackRafRef.current = null;
@@ -831,23 +821,33 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
   }, [recording, recordingPaused, maxMinutes]);
 
   const persistClips = useCallback((updater: (prev: VoiceClipMeta[]) => VoiceClipMeta[]) => {
-    setClips(prev => {
-      const next = updater(prev);
-      void idbSet(VOICE_CLIPS_KEY, next).catch(() => {});
-      return next;
+    void updateVoiceClips(updater).then(setClips).catch(() => {
+      toast.error('No se pudo guardar el cambio de la grabación.');
     });
   }, []);
 
-  const startCaptureLoop = (chain: StudioCaptureChain) => {
-    peakHistoryRef.current = Array.from({ length: 112 }, () => ({ amp: 0.03, speaking: false }));
-    peakHoldRef.current = Array.from({ length: 64 }, () => 0);
+  const startCaptureLoop = (chain: StudioCaptureChain, resume = false) => {
+    if (!resume) {
+      peakHistoryRef.current = Array.from({ length: 112 }, () => ({ amp: 0.03, speaking: false }));
+      peakHoldRef.current = Array.from({ length: 64 }, () => 0);
+    }
+    if (captureRafRef.current != null) cancelAnimationFrame(captureRafRef.current);
+    const canvas = waveCanvasRef.current;
+    const ctx = canvas?.getContext('2d');
+    if (!canvas || !ctx) {
+      captureRafRef.current = null;
+      return;
+    }
     let frameTick = 0;
+    const frameInterval = 1000 / 24;
+    let nextPaint = 0;
 
-    const render = () => {
-      const canvas = waveCanvasRef.current;
-      if (!canvas || !captureChainRef.current) return;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
+    const render = (now: number) => {
+      captureRafRef.current = null;
+      if (recordingPausedRef.current || captureChainRef.current !== chain) return;
+      captureRafRef.current = requestAnimationFrame(render);
+      if (now < nextPaint) return;
+      nextPaint = Math.max(nextPaint + frameInterval, now + frameInterval * 0.9);
 
       const dpr = window.devicePixelRatio || 1;
       const rect = canvas.getBoundingClientRect();
@@ -875,7 +875,7 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
           }
         }
 
-        if (frameTick % 5 === 0) {
+        if (frameTick % 3 === 0) {
           setLiveDb(recordingPausedRef.current ? -60 : frame.db);
           setLiveSpeaking(!recordingPausedRef.current && frame.isSpeaking);
         }
@@ -968,7 +968,6 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
         ctx.globalAlpha = 1;
       }
 
-      captureRafRef.current = requestAnimationFrame(render);
     };
 
     captureRafRef.current = requestAnimationFrame(render);
@@ -1140,18 +1139,17 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
         reader.onerror = () => {
           toast.error('No se pudo guardar el audio grabado. Intenta nuevamente.');
         };
-        reader.onloadend = () => {
+        reader.onload = () => {
           const dataUrl = String(reader.result || '');
           if (!dataUrl) {
             toast.error('El audio grabado quedó vacío.');
             return;
           }
           const clip: VoiceClipMeta = {
-            id: 'voice-' + Date.now(),
-            title: `Grabación ${new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })}`,
+            id: 'voice-' + crypto.randomUUID(),
+            title: `Grabación ${fmtClock(`${String(new Date().getHours()).padStart(2, '0')}:${String(new Date().getMinutes()).padStart(2, '0')}`, settings?.timeFormat)}`,
             createdAt: new Date().toISOString(),
             durationSec: finalDuration,
-            dataUrl,
             waveformPeaks: capturedWave,
             bookmarks: capturedBookmarks,
             ...(liveParagraphs.length > 0
@@ -1164,13 +1162,11 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
                 }
               : {}),
           };
-          persistClips(prev => [clip, ...prev]);
-          setSelectedId(clip.id);
-          toast.success(
-            liveParagraphs.length > 0
-              ? 'Grabación y transcripción directa guardadas'
-              : 'Grabación guardada en Grabadora'
-          );
+          void saveVoiceClip(clip, dataUrl).then(saved => {
+            setClips(saved);
+            setSelectedId(clip.id);
+            toast.success(liveParagraphs.length > 0 ? 'Grabación y transcripción directa guardadas' : 'Grabación guardada en Grabadora');
+          }).catch(() => toast.error('No se pudo guardar la grabación. Comprueba el espacio disponible.'));
         };
         reader.readAsDataURL(blob);
       };
@@ -1193,10 +1189,24 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
     try {
       if (mr.state === 'recording') {
         mr.pause();
+        recordingPausedRef.current = true;
+        if (captureRafRef.current != null) {
+          cancelAnimationFrame(captureRafRef.current);
+          captureRafRef.current = null;
+        }
+        void captureChainRef.current?.audioCtx.suspend().catch(() => {});
+        setLiveDb(-60);
+        setLiveSpeaking(false);
         setRecordingPaused(true);
       } else if (mr.state === 'paused') {
         mr.resume();
+        recordingPausedRef.current = false;
         setRecordingPaused(false);
+        const chain = captureChainRef.current;
+        if (chain) {
+          void chain.audioCtx.resume().catch(() => {});
+          startCaptureLoop(chain, true);
+        }
       }
     } catch {}
   };
@@ -1233,7 +1243,7 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
     }
   };
 
-  const ensureAudioElement = (clip: VoiceClipMeta): HTMLAudioElement => {
+  const ensureAudioElement = (clip: VoiceClipMeta, dataUrl: string): HTMLAudioElement => {
     if (audioRef.current && audioRef.current.dataset.clipId === clip.id) {
       return audioRef.current;
     }
@@ -1242,11 +1252,11 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
       audioRef.current = null;
     }
     revokeAudioObjectUrl();
-    const blobUrl = dataUrlToBlobUrl(clip.dataUrl);
+    const blobUrl = dataUrlToBlobUrl(dataUrl);
     if (blobUrl) {
       audioObjectUrlRef.current = blobUrl;
     }
-    const audio = new Audio(blobUrl || clip.dataUrl);
+    const audio = new Audio(blobUrl || dataUrl);
     audio.dataset.clipId = clip.id;
     audio.playbackRate = playbackRate;
     audio.onloadedmetadata = () => {
@@ -1257,7 +1267,7 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
       }
     };
     audio.ontimeupdate = () => {
-      if (Number.isFinite(audio.currentTime)) {
+      if (audio.paused && Number.isFinite(audio.currentTime)) {
         setCurrentTime(audio.currentTime);
       }
     };
@@ -1271,16 +1281,19 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
             : clip.durationSec || 0;
       setCurrentTime(safeEnd);
     };
-    audio.onpause = () => setIsPlaying(false);
+    audio.onpause = () => {
+      setCurrentTime(audio.currentTime || 0);
+      setIsPlaying(false);
+    };
     audio.onplay = () => setIsPlaying(true);
     audioRef.current = audio;
     return audio;
   };
 
   const handleTogglePlay = () => {
-    if (!selectedClip) return;
+    if (!selectedClip || !selectedAudio) return;
     setPlayerOpen(true);
-    const audio = ensureAudioElement(selectedClip);
+    const audio = ensureAudioElement(selectedClip, selectedAudio);
     if (isPlaying) {
       audio.pause();
     } else {
@@ -1296,9 +1309,9 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
   };
 
   const handleSeekTo = (sec: number, autoPlay = false) => {
-    if (!selectedClip) return;
+    if (!selectedClip || !selectedAudio) return;
     setPlayerOpen(true);
-    const audio = ensureAudioElement(selectedClip);
+    const audio = ensureAudioElement(selectedClip, selectedAudio);
     const maxDur = audioDuration || selectedClip.durationSec || sec;
     const clamped = Math.max(0, Math.min(sec, maxDur));
     try {
@@ -1460,9 +1473,6 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
     persistClips(prev => prev.map(c => (c.id === selectedClip.id ? { ...c, title: trimmed } : c)));
   };
 
-  const clipsRef = useRef<VoiceClipMeta[]>(clips);
-  clipsRef.current = clips;
-
   useEffect(() => {
     if (!confirmDeleteClipId) return;
     const onKey = (e: KeyboardEvent) => {
@@ -1478,6 +1488,7 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
   const deleteClip = async (id: string) => {
     setDeletingClip(true);
     try {
+      const next = await deleteVoiceClip(id);
       if (selectedId === id || selectedClip?.id === id) {
         if (audioRef.current) {
           audioRef.current.pause();
@@ -1493,11 +1504,8 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
         setCurrentTime(0);
       }
       analysisCacheRef.current.delete(id);
-      const next = clipsRef.current.filter(c => c.id !== id);
-      clipsRef.current = next;
       setClips(next);
       if (selectedId === id) setSelectedId(next[0]?.id || null);
-      await idbSet(VOICE_CLIPS_KEY, next);
       toast.success('Grabación eliminada');
     } catch {
       toast.error('No se pudo eliminar la grabación');
@@ -1508,7 +1516,7 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
   };
 
   const handleTranscribeDetailed = async (clip: VoiceClipMeta) => {
-    if (transcribingId) return;
+    if (transcribingId || !selectedAudio) return;
     setTranscribingId(clip.id);
     setTranscribeError(null);
     try {
@@ -1516,8 +1524,8 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
       if (!hasTauri) {
         throw new Error('La transcripción local requiere la aplicación de escritorio West.');
       }
-      const commaIdx = clip.dataUrl.indexOf(',');
-      const audioBase64 = commaIdx >= 0 ? clip.dataUrl.slice(commaIdx + 1) : clip.dataUrl;
+      const commaIdx = selectedAudio.indexOf(',');
+      const audioBase64 = commaIdx >= 0 ? selectedAudio.slice(commaIdx + 1) : selectedAudio;
       if (!audioBase64) throw new Error('Audio vacío o corrupto.');
 
       const makeReqId = () =>
@@ -1732,11 +1740,11 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
   };
 
   const handleExportWav = async () => {
-    if (!selectedClip || exportingWav) return;
+    if (!selectedClip || !selectedAudio || exportingWav) return;
     setExportingWav(true);
     try {
-      const commaIdx = selectedClip.dataUrl.indexOf(',');
-      const b64 = commaIdx >= 0 ? selectedClip.dataUrl.slice(commaIdx + 1) : '';
+      const commaIdx = selectedAudio.indexOf(',');
+      const b64 = commaIdx >= 0 ? selectedAudio.slice(commaIdx + 1) : '';
       if (!b64) throw new Error('Audio vacío');
       const AudioCtx =
         window.AudioContext ||
@@ -1765,7 +1773,6 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
       style={{
         height: '100%',
         display: 'grid',
-        gridTemplateColumns: 'minmax(296px, 360px) minmax(0, 1fr)',
         background: 'var(--canvas)',
         color: 'var(--ink)',
         overflow: 'hidden',
@@ -1773,6 +1780,7 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
     >
       {/* ─── Left Column: Studio DSP Capture + Saved Recordings ─── */}
       <aside
+        className="west-recorder-sidebar"
         style={{
           borderRight: '1px solid var(--line)',
           background: 'var(--surface-1)',
@@ -1782,9 +1790,9 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
           overflow: 'hidden',
         }}
       >
-        <div style={{ padding: '18px 18px 16px', borderBottom: '1px solid var(--line)', display: 'flex', flexDirection: 'column', gap: 11 }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+        <div className="west-recorder-capture">
+          <div className="west-recorder-caption">
+            <div className="west-recorder-status">
               <span
                 style={{
                   width: 8,
@@ -1824,13 +1832,14 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
                 </span>
               )}
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <div className="west-recorder-tools">
               <button
                 type="button"
                 className="btn-secondary"
                 data-grabadora-engine-btn=""
                 onClick={() => setShowEnginePanel(v => !v)}
                 aria-expanded={showEnginePanel}
+                aria-label="Motor local"
                 title="Micrófono y motor de transcripción local en español"
                 style={{
                   height: 28,
@@ -1911,7 +1920,7 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
 
           {/* Primary Capture Controls */}
           {recording ? (
-            <div style={{ display: 'flex', gap: 6 }}>
+            <div className="west-recorder-capture-actions">
               <button
                 type="button"
                 className="btn-secondary"
@@ -2025,19 +2034,20 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
             {audioDevices.length > 0 && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
                 <label style={{ fontSize: 10.5, fontWeight: 600, color: 'var(--ink-3)' }}>Micrófono</label>
-                <select
+                <WestSelect
+                  ariaLabel="Seleccionar micrófono"
+                  compact
                   value={selectedDeviceId}
-                  onChange={e => setSelectedDeviceId(e.target.value)}
-                  aria-label="Seleccionar micrófono"
-                  style={{ height: 30, borderRadius: 7, border: '1px solid var(--line)', background: 'var(--surface-1)', color: 'var(--ink)', fontSize: 11.5, padding: '0 8px' }}
-                >
-                  <option value="default">Predeterminado del sistema</option>
-                  {audioDevices.map((d, i) => (
-                    <option key={d.deviceId || i} value={d.deviceId}>
-                      {d.label || `Micrófono ${i + 1}`}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setSelectedDeviceId}
+                  options={[
+                    { value: 'default', label: 'Predeterminado del sistema' },
+                    ...audioDevices.map((d, i) => ({
+                      value: d.deviceId,
+                      label: d.label || `Micrófono ${i + 1}`,
+                    })),
+                  ]}
+                  style={{ width: '100%' }}
+                />
               </div>
             )}
 
@@ -2261,19 +2271,19 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
             }}>
               <AudioLines size={26} strokeWidth={1.75} />
             </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxWidth: 440 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxWidth: 420 }}>
               <div style={{ fontSize: 18, fontWeight: 650, letterSpacing: '-0.02em', color: 'var(--ink)' }}>
-                Estudio de grabación local
+                Estudio de grabación
               </div>
-              <p style={{ margin: 0, fontSize: 12.5, color: 'var(--ink-3)', lineHeight: 1.65 }}>
-                Captura voz limpia en tu equipo con filtro pasa-altos 85 Hz, compresor dinámico y detector de banda vocal (300–3400 Hz). Añade marcas en tiempo real y transcribe sin conexión.
+              <p style={{ margin: 0, fontSize: 12.5, color: 'var(--ink-3)', lineHeight: 1.6 }}>
+                Graba clases, ideas o notas de voz con audio limpio en tu equipo, añade marcas en vivo y transcribe cuando lo necesites.
               </p>
             </div>
-            <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 6, maxWidth: 460 }}>
-              {['DSP pasa-altos 85 Hz', 'VAD vocal 300–3400 Hz', 'Marcadores en vivo (M)', 'Exportación WAV 16 kHz / SRT'].map(tag => (
+            <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 6, maxWidth: 420 }}>
+              {['Audio limpio', 'Marcadores en vivo (M)', 'Transcripción local', 'Exportar WAV / WebM'].map(tag => (
                 <span key={tag} style={{
-                  fontSize: 10.5, fontFamily: 'var(--font-mono)', fontWeight: 540,
-                  padding: '4px 9px', borderRadius: 999,
+                  fontSize: 11, fontWeight: 520,
+                  padding: '4px 10px', borderRadius: 999,
                   background: 'var(--surface-1)', border: '1px solid var(--line-soft)',
                   color: 'var(--ink-2)',
                 }}>
@@ -2301,7 +2311,7 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
             {/* Top Bar + Studio Dual-Envelope Interactive Scrubber */}
             <header
               style={{
-                padding: '18px 26px 14px',
+                padding: '16px 24px 14px',
                 borderBottom: '1px solid var(--line)',
                 display: 'flex',
                 flexDirection: 'column',
@@ -2355,23 +2365,13 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
                   </div>
                 </div>
 
-                <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    onClick={handleAddPlaybackBookmark}
-                    title="Marcar el instante actual"
-                    style={{ height: 32, minHeight: 32, padding: '0 10px', fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 5 }}
-                  >
-                    <Bookmark size={12.5} /> Marca
-                  </button>
-
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                   <button
                     type="button"
                     className="btn-primary"
-                    disabled={transcribingId === selectedClip.id}
+                    disabled={!selectedAudio || transcribingId === selectedClip.id}
                     onClick={() => void handleTranscribeDetailed(selectedClip)}
-                    style={{ height: 32, minHeight: 32, padding: '0 13px', fontSize: 12.5, display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                    style={{ height: 32, minHeight: 32, padding: '0 13px', fontSize: 12, fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 6 }}
                   >
                     {transcribingId === selectedClip.id ? (
                       <>
@@ -2387,24 +2387,12 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
                   <button
                     type="button"
                     className="btn-secondary"
-                    disabled={exportingWav}
-                    onClick={() => void handleExportWav()}
-                    title="Exportar audio WAV 16 kHz mono"
-                    style={{ height: 32, minHeight: 32, padding: '0 9px', fontSize: 11, fontFamily: 'var(--font-mono)', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                    onClick={handleAddPlaybackBookmark}
+                    title="Marcar el instante actual"
+                    style={{ height: 32, minHeight: 32, padding: '0 10px', fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 5 }}
                   >
-                    <Download size={12} /> {exportingWav ? '…' : 'WAV'}
+                    <Bookmark size={12.5} /> Marca
                   </button>
-
-                  <a
-                    href={selectedClip.dataUrl}
-                    download={`${selectedClip.title.replace(/[^\w\-]+/g, '_')}.webm`}
-                    className="btn-secondary"
-                    title="Descargar audio WebM original"
-                    aria-label="Descargar audio WebM"
-                    style={{ height: 32, minHeight: 32, padding: '0 9px', fontSize: 11, fontFamily: 'var(--font-mono)', display: 'inline-flex', alignItems: 'center', gap: 4, textDecoration: 'none' }}
-                  >
-                    <Download size={12} /> WebM
-                  </a>
 
                   <button
                     type="button"
@@ -2428,6 +2416,61 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
                     <AudioLines size={13} style={{ color: 'var(--accent)' }} />
                     <span>Orden rápida</span>
                   </button>
+
+                  <div
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      border: '1px solid var(--line)',
+                      borderRadius: 8,
+                      overflow: 'hidden',
+                      background: 'var(--surface-1)',
+                    }}
+                  >
+                    <button
+                      type="button"
+                      disabled={!selectedAudio || exportingWav}
+                      onClick={() => void handleExportWav()}
+                      title="Exportar audio WAV 16 kHz mono"
+                      style={{
+                        height: 30,
+                        padding: '0 9px',
+                        fontSize: 11,
+                        fontFamily: 'var(--font-mono)',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 4,
+                        background: 'transparent',
+                        border: 'none',
+                        borderRight: '1px solid var(--line)',
+                        color: 'var(--ink-2)',
+                        cursor: exportingWav ? 'wait' : 'pointer',
+                      }}
+                    >
+                      <Download size={11.5} /> {exportingWav ? '…' : 'WAV'}
+                    </button>
+
+                    <a
+                      href={selectedAudio}
+                      aria-disabled={!selectedAudio}
+                      download={`${selectedClip.title.replace(/[^\w\-]+/g, '_')}.webm`}
+                      title="Descargar audio WebM original"
+                      aria-label="Descargar audio WebM"
+                      style={{
+                        height: 30,
+                        padding: '0 9px',
+                        fontSize: 11,
+                        fontFamily: 'var(--font-mono)',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 4,
+                        color: 'var(--ink-2)',
+                        textDecoration: 'none',
+                      }}
+                    >
+                      <Download size={11.5} /> WebM
+                    </a>
+                  </div>
                 </div>
               </div>
 
@@ -2457,6 +2500,7 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
                   <button
                     type="button"
                     className="btn-primary"
+                    disabled={!selectedAudio}
                     onClick={handleTogglePlay}
                     title={isPlaying ? 'Pausar (Espacio)' : 'Reproducir (Espacio)'}
                     aria-label={isPlaying ? 'Pausar' : 'Reproducir'}
@@ -3219,7 +3263,7 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
               : ''
           }
           initialAudioDataUrl={
-            voiceAgentMode === 'audio_analysis' ? selectedClip?.dataUrl : undefined
+            voiceAgentMode === 'audio_analysis' ? selectedAudio : undefined
           }
           sourceTitle={selectedClip?.title}
           onClose={() => setVoiceAgentMode(null)}

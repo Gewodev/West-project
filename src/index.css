@@ -544,14 +544,14 @@ body {
   z-index: 0;
 }
 
-/* Dark overlay for readability */
+/* Dark overlay for wallpaper readability — only active under [data-has-bg] */
 .app-layout::after {
   content: '';
   position: absolute;
   inset: 0;
-  background: rgba(0, 0, 0, var(--bg-overlay, 0));
+  background: transparent;
   pointer-events: none;
-  z-index: 1;
+  z-index: 0;
 }
 
 .sidebar, .main-area {

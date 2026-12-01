@@ -14,6 +14,7 @@ import BannerField from '../ui/BannerField';
 import PlanSelectDropdown from '../ui/PlanSelectDropdown';
 import WestColorPicker from '../ui/WestColorPicker';
 import WestDatePicker from '../ui/WestDatePicker';
+import WestSelect from '../ui/WestSelect';
 import CourseSessionDialog from './cursos/CourseSessionDialog';
 import CourseSessionPreview from './cursos/CourseSessionPreview';
 import { sessionLinkUnavailable } from '../../lib/linkEligibility';
@@ -686,8 +687,8 @@ function ToolPracticeModal({ mat, topicMaterials, onClose }: { mat: SubjectMater
   const recCount = origWords.filter(w => userSet.has(normWord(w))).length;
 
   const wrap = (children: React.ReactNode) => (
-    <div style={{ position: 'fixed', inset: 0, zIndex: 2003, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.55)', backdropFilter: 'blur(12px)' }} onClick={onClose}>
-      <div className="bento-card" style={{ width: 560, padding: 0, borderRadius: 18, background: 'var(--bg-surface)', border: '1px solid var(--border-default)', maxHeight: '86vh', overflowY: 'auto', boxShadow: `0 24px 80px rgba(0,0,0,0.35), 0 0 0 1px ${accent}08`, animation: 'fadeInScale 220ms cubic-bezier(0.16,1,0.3,1)' }} onClick={e => e.stopPropagation()}>
+    <div style={{ position: 'fixed', inset: 0, zIndex: 9650, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.55)', backdropFilter: 'blur(12px)', padding: 16 }} onClick={onClose}>
+      <div className="bento-card" style={{ width: 'min(560px, 100%)', padding: 0, borderRadius: 18, background: 'var(--bg-surface)', border: '1px solid var(--border-default)', maxHeight: '86vh', overflowY: 'auto', boxShadow: `0 24px 80px rgba(0,0,0,0.35), 0 0 0 1px ${accent}08`, animation: 'fadeInScale 220ms cubic-bezier(0.16,1,0.3,1)' }} onClick={e => e.stopPropagation()}>
         {/* Header strip */}
         <div style={{ height: 4, borderRadius: '18px 18px 0 0', background: `linear-gradient(90deg, ${accent}, ${accent}60)` }} />
         <div style={{ padding: '20px 26px 24px' }}>
@@ -2835,6 +2836,21 @@ const saveCourseNoteContent = (id: string, html: string) => {
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>, overrideTopicId?: string) => {
     const file = e.target.files?.[0]; if (!file) { generalOnlyRef.current = false; return; }
+    if (isTauri()) {
+      // En escritorio los recursos SIEMPRE se vinculan por ruta (sin duplicar ni base64)
+      if (e.target) e.target.value = '';
+      void handleAddFileBtn(overrideTopicId);
+      return;
+    }
+    const MAX_WEB_EMBED_BYTES = 4 * 1024 * 1024;
+    if (file.size > MAX_WEB_EMBED_BYTES) {
+      generalOnlyRef.current = false;
+      topicOnlyRef.current = false;
+      pendingGroupNameRef.current = undefined;
+      if (e.target) e.target.value = '';
+      toast.error('Archivo demasiado grande para incrustar en navegador (máx. 4 MB). En la app de escritorio se vincula directo por ruta.');
+      return;
+    }
     // En vista general (generalOnlyRef) se IGNORA el tema activo aunque exista
     // (puede ser obsoleto): el material va al apartado general, no a un tema.
     const tid = generalOnlyRef.current ? undefined : (overrideTopicId || activeTopic?.id);
@@ -6416,10 +6432,14 @@ const saveCourseNoteContent = (id: string, html: string) => {
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 10px', borderRadius: 8, background: 'var(--bg-deep)', border: '1px solid var(--border-subtle)' }}>
                       <Layers size={12} style={{ color: 'var(--text-muted)', flexShrink: 0 }} />
                       <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-tertiary)', textTransform: 'uppercase', letterSpacing: '0.06em', flexShrink: 0 }}>Destino:</span>
-                      <select value={importTargetGroupId || ''} onChange={e => setImportTargetGroupId(e.target.value)}
-                        style={{ flex: 1, height: 26, borderRadius: 6, border: '1px solid var(--border-subtle)', background: 'var(--bg-elevated)', color: 'var(--text-primary)', fontSize: 11, fontWeight: 500, padding: '0 8px', outline: 'none', cursor: 'pointer' }}>
-                        {groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
-                      </select>
+                      <WestSelect
+                        ariaLabel="Agrupación destino"
+                        compact
+                        value={importTargetGroupId || ''}
+                        onChange={setImportTargetGroupId}
+                        options={groups.map(g => ({ value: g.id, label: g.name }))}
+                        style={{ flex: 1, height: 28, minHeight: 28 }}
+                      />
                     </div>
                   )}
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 320, overflowY: 'auto' }} className="no-scrollbar">

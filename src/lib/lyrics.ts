@@ -3,12 +3,14 @@ import {catalogFetch} from './musicNetwork';
 import {musicText} from './musicSearch';
 import {lookupTrackMetadataOnline,isUnknownArtist} from './trackMetadataEnrich';
 import {readNewestMirroredState,writeMirroredState} from './persistentMirror';
-import {createStore,get,set} from 'idb-keyval';
+import {createStore,get,set,update} from 'idb-keyval';
 
 const store=createStore('apheka-music-services','cache');
 const OVERRIDES_KEY='lyrics_overrides_v1';
 const OFFSETS_STORAGE_KEY='west_lyrics_offsets_v1';
 const CACHE_REVISION=12;
+export const LYRICS_OFFSETS_CHANGED = 'west:lyrics-offsets-changed';
+let offsetMirrorTimer: number | undefined;
 
 type Cached={time:number;revision?:number;value:Lyrics|null};
 let cache:Record<string,Cached>={};let cacheReady:Promise<void>|null=null;
@@ -26,6 +28,7 @@ void readNewestMirroredState<Record<string,number>>('lyrics_offsets',OFFSETS_STO
     const local:Record<string,number>=raw?JSON.parse(raw):{};
     const merged={...diskMap,...local};
     localStorage.setItem(OFFSETS_STORAGE_KEY,JSON.stringify(merged));
+    window.dispatchEvent(new Event(LYRICS_OFFSETS_CHANGED));
   }catch{/* ignore */}
 }).catch(()=>{});
 
@@ -54,19 +57,11 @@ export function savePersistedLyricsOffset(offset:number,trackId?:string,title?:s
     const map:Record<string,number>=raw?JSON.parse(raw):{};
     const clamped=Math.max(-30,Math.min(30,Math.round(offset*10)/10));
     const idKey=offsetIdentityKey(title,artist);
-    if(clamped===0){
-      if(trackId)delete map[trackId];
-      if(idKey)delete map[idKey];
-    }else{
-      if(trackId)map[trackId]=clamped;
-      if(idKey)map[idKey]=clamped;
-    }
-    const keys=Object.keys(map);
-    if(keys.length>400){
-      for(const k of keys.slice(0,keys.length-360))delete map[k];
-    }
+    if(trackId)map[trackId]=clamped;
+    if(idKey)map[idKey]=clamped;
     localStorage.setItem(OFFSETS_STORAGE_KEY,JSON.stringify(map));
-    writeMirroredState('lyrics_offsets',OFFSETS_STORAGE_KEY,map);
+    window.clearTimeout(offsetMirrorTimer);
+    offsetMirrorTimer = window.setTimeout(() => writeMirroredState('lyrics_offsets',OFFSETS_STORAGE_KEY,map), 350);
   }catch{/* ignore */}
 }
 
@@ -153,18 +148,21 @@ export async function getTrackLyricsOverride(trackId:string|null|undefined):Prom
 export async function saveTrackLyricsOverride(trackId:string,value:Lyrics):Promise<Lyrics>{
   await readOverrides();
   const saved:Lyrics={...value,isOverride:true,fetchedAt:Date.now()};
+  await update<Record<string,Lyrics>>(OVERRIDES_KEY, stored => ({...stored,[trackId]:saved}), store);
   overrides={...overrides,[trackId]:saved};
-  await set(OVERRIDES_KEY,overrides,store).catch(()=>{});
   return saved;
 }
 
 export async function clearTrackLyricsOverride(trackId:string):Promise<void>{
   await readOverrides();
-  if(!(trackId in overrides))return;
+  await update<Record<string,Lyrics>>(OVERRIDES_KEY, stored => {
+    const next={...stored};
+    delete next[trackId];
+    return next;
+  }, store);
   const next={...overrides};
   delete next[trackId];
   overrides=next;
-  await set(OVERRIDES_KEY,overrides,store).catch(()=>{});
 }
 
 export function buildLyricsFromCandidate(cand:LyricsSearchCandidate,fallbackDuration?:number):Lyrics{

@@ -1,0 +1,89 @@
+.input-base.west-time-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  line-height: 1.2;
+  text-align: start;
+  min-width: 98px;
+  min-height: 34px;
+  padding: 0 9px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.west-time-trigger[data-compact=true] { min-height: 30px; min-width: 88px; }
+.west-time-trigger > span { display:block; min-width:0; overflow:hidden; text-overflow:ellipsis; }
+.west-time-trigger > svg { flex: none; color: var(--ink-3, var(--text-tertiary)); }
+.west-time-trigger[aria-expanded=true] > svg { color: var(--accent); }
+
+.west-time-panel {
+  position: fixed;
+  inset: auto;
+  top: 8px;
+  left: 8px;
+  z-index: 100090;
+  box-sizing: border-box;
+  width: min(264px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+  margin: 0;
+  padding: 12px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--bg-elevated-raw, var(--canvas));
+  color: var(--ink, var(--text-primary));
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  box-shadow: 0 5px 18px rgb(0 0 0 / 10%);
+  font-variant-numeric: tabular-nums;
+}
+.west-time-entry { display: flex; align-items: center; gap: 8px; }
+.west-time-entry > input {
+  width: 0;
+  flex: 1;
+  height: 34px;
+  padding: 0 9px;
+  background: var(--surface-1);
+  color: inherit;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  font: inherit;
+}
+.west-time-entry > button { flex: none; font-size: 12px; min-height: 34px; }
+.west-time-panel [role=alert] { display: block; margin-top: 5px; font-size: 11px; color: var(--ink-2); }
+.west-time-selection { display:grid; gap:7px; margin-top:10px; }
+.west-time-period { display:flex; justify-self:end; gap:3px; padding:2px; border-radius:6px; background:var(--surface-1); }
+.west-time-period > button { min-height:25px; padding-inline:10px; border:1px solid transparent; border-radius:4px; background:transparent; color:var(--ink-2); font:inherit; font-size:11px; cursor:pointer; }
+.west-time-wheels { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+.west-time-field { display:grid; gap:5px; min-width:0; }
+.west-time-heading { color:var(--ink-2); font-size:11px; text-align:center; }
+.west-time-column {
+  position:relative;
+  display:grid;
+  grid-auto-rows:27px;
+  max-height: min(137px, 33dvh);
+  padding:2px;
+  border:1px solid var(--line-soft);
+  border-radius:6px;
+  overflow:auto;
+  overscroll-behavior:contain;
+  scroll-snap-type:y proximity;
+  background:var(--surface-1);
+}
+.west-time-column > button {
+  padding:0 4px;
+  border:1px solid transparent;
+  border-radius:4px;
+  background:transparent;
+  color:var(--ink-2);
+  scroll-snap-align:center;
+  cursor:pointer;
+  font:600 12px/1.2 var(--font-mono, monospace);
+}
+.west-time-column > button[aria-pressed=true], .west-time-period > button[aria-pressed=true] {
+  background:color-mix(in srgb,var(--accent) 16%,var(--surface-2));
+  border-color:color-mix(in srgb,var(--accent) 38%,var(--line));
+  color:var(--ink);
+}
+.west-time-column > button:not([aria-pressed=true]):hover, .west-time-period > button:not([aria-pressed=true]):hover { background:var(--surface-2); color:var(--ink); }
+.west-time-panel :is(button, input):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.west-time-clear { margin-top: 8px; min-height: 30px; }

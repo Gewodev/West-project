@@ -34,6 +34,7 @@ import {
 
 import EventModal, { PlanEvent } from './planificacion/EventModal';
 import ScheduleBuilder, { ScheduleClass } from './planificacion/ScheduleBuilder';
+import { SCHEDULE_EDITOR_EVENT } from '../../lib/scheduleShortcut';
 import HabitsView from './planificacion/HabitsView';
 import LateralPanel, { SelectedItem } from './planificacion/LateralPanel';
 import { fuzzyMatch } from '../../lib/fuzzy';
@@ -268,7 +269,11 @@ export default function Planificacion() {
 
   try { useEffect(() => { localStorage.setItem('owa_planner_view', planView); }, [planView]); } catch { /* cuota */ }
   useEffect(() => { localStorage.setItem('owa_show_schedule', String(showScheduleBuilder)); }, [showScheduleBuilder]);
-  useEffect(()=>{const open=()=>setShowScheduleBuilder(true);window.addEventListener('apheka:open-schedule',open);return()=>window.removeEventListener('apheka:open-schedule',open);},[]);
+  useEffect(() => {
+    const open = () => { setShowScheduleBuilder(true); setShowHabits(false); };
+    window.addEventListener(SCHEDULE_EDITOR_EVENT, open);
+    return () => window.removeEventListener(SCHEDULE_EDITOR_EVENT, open);
+  }, []);
   useEffect(()=>{const open=()=>{try{sessionStorage.removeItem('apheka_create_event');}catch{}setModalDefaults({date:format(new Date(),'yyyy-MM-dd')});setEditingEvent(null);setOccurrenceDate(null);setShowEventModal(true);};if(sessionStorage.getItem('apheka_create_event')==='1')open();window.addEventListener('apheka:create-event',open);return()=>window.removeEventListener('apheka:create-event',open);},[]);
   useEffect(() => { localStorage.setItem('owa_show_habits', String(showHabits)); }, [showHabits]);
 
@@ -609,11 +614,11 @@ export default function Planificacion() {
       <div className="planner-workspace-toolbar" style={{ display:'flex', justifyContent:'space-between', alignItems:'center', gap:12, marginBottom:14, flexShrink:0 }}>
         <div className="planner-view-controls" style={{ display:'flex', alignItems:'center', gap:10 }}>
           {/* Segmented view tabs — exclusive */}
-          <div className="workspace-segmented planner-view-tabs" style={{ display: 'inline-flex', alignItems: 'center', gap: 2, padding: 3, height: 32, borderRadius: 8, background: 'var(--surface-1)', border: '1px solid var(--line)', opacity: (showScheduleBuilder || showHabits) ? 0.45 : 1, pointerEvents: (showScheduleBuilder || showHabits) ? 'none' : 'auto', transition: 'opacity 160ms' }}>
+          <div className="workspace-segmented planner-view-tabs" role="group" aria-label="Vista del calendario" style={{ display: 'inline-flex', alignItems: 'center', gap: 2, padding: 3, height: 32, borderRadius: 8, background: 'var(--surface-1)', border: '1px solid var(--line)' }}>
             {(['week', 'day', 'month', 'year'] as PlanView[]).map(v => {
-              const active = planView === v;
+              const active = !showScheduleBuilder && !showHabits && planView === v;
               return (
-                <button data-ui-control="" key={v} title={VIEW_LABELS[v]} aria-label={VIEW_LABELS[v]} aria-pressed={active} disabled={showScheduleBuilder || showHabits} onClick={() => setPlanView(v)}
+                <button data-ui-control="" key={v} title={VIEW_LABELS[v]} aria-label={VIEW_LABELS[v]} aria-pressed={active} onClick={() => { setShowScheduleBuilder(false); setShowHabits(false); setPlanView(v); }}
                   style={{ height: 24, minHeight: 24, padding: '0 9px', borderRadius: 6, fontSize: 12, fontWeight: active ? 550 : 500, border: active ? '1px solid var(--line-strong)' : '1px solid transparent', cursor: 'pointer', transition: 'background-color 140ms, border-color 140ms, color 140ms', background: active ? 'var(--canvas)' : 'transparent', color: active ? 'var(--ink)' : 'var(--ink-3)', fontFamily: 'var(--font-primary)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                   {React.createElement(VIEW_ICONS[v],{size:13,strokeWidth:1.7})}
                   <span>{VIEW_LABELS_SHORT[v]}</span>
@@ -713,12 +718,8 @@ export default function Planificacion() {
       {showScheduleBuilder || showHabits ? (
         <div style={{ display:'flex', flex:1, gap:16, minHeight:0, overflow:'hidden' }}>
           {showScheduleBuilder && (
-            <div style={{ flex: showHabits ? '1 1 50%' : 1, minWidth: 0, minHeight: 0, display: 'flex' }}>
-              <ScheduleBuilder
-                scheduleImageUrl={scheduleImageUrl}
-                onSetScheduleImage={setScheduleImageUrl}
-                imgInputRef={imgInputRef}
-              />
+            <div className="west-planner-schedule">
+              <ScheduleBuilder scheduleImageUrl={scheduleImageUrl} onSetScheduleImage={setScheduleImageUrl} imgInputRef={imgInputRef} />
             </div>
           )}
           {showHabits && (

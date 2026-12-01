@@ -9,6 +9,7 @@ import {
   Minus, ArrowLeft, ArrowRight, Eye, EyeOff, TrendingUp, CheckSquare, Layers, ClipboardList, Mic, ListOrdered, Shapes,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
+import WestSelect from '../../ui/WestSelect';
 
 // ═══════════════ Modelo: cada herramienta es UN bloque del tema ══════════════
 export type ToolDeckMode = 'flashcardsDeck' | 'quizDeck' | 'matchDeck' | 'clozeDeck' | 'feynmanDeck' | 'vfDeck' | 'seqDeck' | 'catDeck';
@@ -180,12 +181,17 @@ function PromptPanel({ mode, accent, defaults, exclude }: { mode: ToolDeckMode; 
       <input value={tema} onChange={e => setTema(e.target.value)} placeholder="Tema a investigar"
         style={{ width: '100%', boxSizing: 'border-box', height: 34, borderRadius: 9, border: '1px solid var(--border-subtle)', background: 'var(--bg-deep)', color: 'var(--text-primary)', fontSize: 12, padding: '0 12px', outline: 'none' }} />
       <div style={{ display: 'flex', gap: 8 }}>
-        <select value={nivel} onChange={e => setNivel(e.target.value)}
-          style={{ flex: 1, height: 34, borderRadius: 9, border: '1px solid var(--border-subtle)', background: 'var(--bg-deep)', color: 'var(--text-primary)', fontSize: 12, padding: '0 10px', outline: 'none', cursor: 'pointer', colorScheme: 'dark' }}>
-          <option value="básico">Básico</option>
-          <option value="intermedio">Intermedio</option>
-          <option value="avanzado">Avanzado</option>
-        </select>
+        <WestSelect
+          ariaLabel="Nivel de dificultad"
+          value={nivel}
+          onChange={setNivel}
+          options={[
+            { value: 'básico', label: 'Básico' },
+            { value: 'intermedio', label: 'Intermedio' },
+            { value: 'avanzado', label: 'Avanzado' },
+          ]}
+          style={{ flex: 1, height: 34, minHeight: 34, borderRadius: 9, background: 'var(--bg-deep)' }}
+        />
         <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 10, fontWeight: 600, color: 'var(--text-tertiary)', cursor: 'pointer', whiteSpace: 'nowrap' }}>
           <input type="checkbox" checked={autoN} onChange={e => setAutoN(e.target.checked)} style={{ accentColor: accent }} />
           Según considere

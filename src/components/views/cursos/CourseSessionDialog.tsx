@@ -7,6 +7,7 @@ import {ChevronUp,ChevronDown,Minus, Plus, X} from 'lucide-react';
 
 import PlanSelectDropdown from '../../ui/PlanSelectDropdown';
 import WestDatePicker from '../../ui/WestDatePicker';
+import WestSelect from '../../ui/WestSelect';
 
 export type CourseSessionDraft = {
   taskId?:string;
@@ -40,7 +41,7 @@ export default function CourseSessionDialog({initialValue,editing,course,groups,
       <div className="course-session-fields">
         <label className="course-session-field">Título<input ref={title} required maxLength={240} value={draft.title} placeholder="Ej: Repasar capítulo 3" onChange={event=>change('title',event.target.value)}/></label>
         <StudySessionControls startTime={draft.startTime} duration={draft.durationMinutes} intensity={draft.intensity} onStart={value=>change('startTime',value)} onDuration={value=>change('durationMinutes',value)} onIntensity={value=>change('intensity',value)}/>
-        <label className="course-session-field">Tarea vinculada<select aria-label="Tarea de la sesión" value={draft.taskId||''} onChange={e=>change('taskId',e.target.value||undefined)}><option value="">Sin tarea vinculada</option>{taskOptions.map(task=><option key={task.id} value={task.id}>{task.title}{taskLinkUnavailable(task)?' · revisar fecha o estado':''}</option>)}</select></label>
+        <div className="course-session-field"><span>Tarea vinculada</span><WestSelect ariaLabel="Tarea de la sesión" value={draft.taskId||''} onChange={val=>change('taskId',val||undefined)} options={[{value:'',label:'Sin tarea vinculada'},...taskOptions.map(task=>({value:task.id,label:`${task.title}${taskLinkUnavailable(task)?' · revisar fecha o estado':''}`}))]} style={{width:'100%'}}/></div>
         <div className="course-session-field"><span>Repetir</span><div className="course-session-presets" role="group" aria-label="Repetir sesión">{([['none','No repite'],['daily','Cada día'],['weekly','Cada semana'],['custom_days','Días propios']] as const).map(([value,label])=><button type="button" key={value} aria-pressed={draft.repeat===value} onClick={()=>change('repeat',value)}>{label}</button>)}</div>
           {draft.repeat==='custom_days'&&<div className="course-session-presets" role="group" aria-label="Días de repetición">{['Lunes','Martes','Miércoles','Jueves','Viernes','Sábado','Domingo'].map((day,index)=><button type="button" key={day} aria-label={day} aria-pressed={draft.repeatDays.includes(index)} onClick={()=>change('repeatDays',draft.repeatDays.includes(index)?draft.repeatDays.filter(value=>value!==index):[...draft.repeatDays,index])}>{['L','M','X','J','V','S','D'][index]}</button>)}</div>}
           {draft.repeat!=='none'&&<div className="course-session-until"><span>Hasta</span><WestDatePicker ariaLabel="Repetir hasta" min={draft.date} value={draft.repeatUntil} placeholder="Sin límite" onChange={next=>change('repeatUntil',next)} style={{width:'100%'}}/></div>}

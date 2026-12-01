@@ -4,7 +4,7 @@ export const canPlayOffline=(track:Track|undefined)=>!!track&&(track.source==='l
 
 /** Only a confirmed provider restriction excludes a recording; network errors do not. */
 export function canPlayTrack(track:Track|undefined,offline=false){
- if(!track)return false;if(canPlayOffline(track))return true;if(offline)return false;
+ if(!track)return false;if(canPlayOffline(track))return true;if(offline||track.source==='spotify')return false;
  if(track.source==='youtube'){const id=(track.catalogId?.replace(/^ytm:/,'')||track.url?.match(/(?:[?&]v=|youtu\.be\/)([\w-]{11})/)?.[1]||'');return /^[\w-]{11}$/.test(id)&&!recordingUnavailable(id);}
  return !!track.url;
 }

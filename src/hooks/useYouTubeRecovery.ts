@@ -5,7 +5,7 @@ import type {Track} from '../store/AppContext';
 import {extractYouTubeId} from '../lib/ytEngine';
 import {recoverYouTubeRecording} from '../lib/youtubePlayback';
 import {musicConnection} from '../lib/musicNetwork';
-type Options={track?:Track;getTrack?:()=>Track|undefined;url:string|null;onUrl:(url:string)=>void;onDirectStream?:(streamUrl:string,track:Track)=>void;onStop:()=>void;onNotice:(text:string)=>void;onFallback?:()=>boolean};
+type Options={track?:Track;getTrack?:()=>Track|undefined;url:string|null;onUrl:(url:string)=>void;onDirectStream?:(streamUrl:string,track:Track)=>Promise<boolean>|boolean|void;onStop:()=>void;onNotice:(text:string)=>void;onFallback?:()=>boolean};
 export function useYouTubeRecovery(options:Options){
  const current=useRef(options);current.current=options;const trackId=options.getTrack?.()?.id ?? options.track?.id;
  const [generation,setGeneration]=useState(0),failed=useRef(new Set<string>()),retried=useRef(new Set<string>()),directTried=useRef(new Set<string>()),job=useRef<AbortController|null>(null),timer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
@@ -17,7 +17,7 @@ export function useYouTubeRecovery(options:Options){
   if(job.current||timer.current)return;
   const liveId=(config.getTrack?.()?.id ?? config.track?.id);
   const stillCurrent=()=>current.current.url===config.url&&(current.current.getTrack?.()?.id ?? current.current.track?.id)===liveId;
-  if((code===5||code===153)&&!retried.current.has(id+':'+code)){
+  if(event.target&&(code===5||code===153)&&!retried.current.has(id+':'+code)){
    retried.current.add(id+':'+code);
    timer.current=setTimeout(()=>{timer.current=undefined;if(!stillCurrent())return;
     if(code===153){setGeneration(value=>value+1);return;}
@@ -39,8 +39,8 @@ export function useYouTubeRecovery(options:Options){
   const controller=new AbortController();job.current=controller;
   void (async()=>{
    try{
-    // 1. In Tauri desktop, bypass embed restrictions (101/150/153/5) cleanly via direct audio stream!
-    if(isTauri()&&current.current.onDirectStream&&!directTried.current.has(id)&&config.url){
+    // Retry transient player errors through the native transport.
+    if((code===5||code===153)&&isTauri()&&current.current.onDirectStream&&!directTried.current.has(id)&&config.url){
      directTried.current.add(id);
      try{
       const net=musicConnection.getTransportOptions();
@@ -51,13 +51,13 @@ export function useYouTubeRecovery(options:Options){
       });
       if(controller.signal.aborted||!stillCurrent())return;
       if(streamUrl&&/^https?:\/\//i.test(streamUrl)){
-       current.current.onDirectStream(streamUrl,liveTrack);
-       return;
+       const played = await current.current.onDirectStream(streamUrl,liveTrack);
+       if(played !== false) return;
       }
      }catch{/* fall through to alternative YouTube copy */}
     }
     // 2. Try an alternative public YouTube recording of the same song
-    if([100,101,150,153,5].includes(code)&&failed.current.size<3){
+    if([2,5,100,101,150,153].includes(code)&&failed.current.size<4){
      const altUrl=await recoverYouTubeRecording(liveTrack,failed.current,controller.signal);
      if(controller.signal.aborted||!stillCurrent())return;
      if(altUrl){current.current.onUrl(altUrl);return;}

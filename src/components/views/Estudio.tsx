@@ -1,4 +1,4 @@
-import {playStudyAlarm} from '../../lib/studyAlarm';
+import {ViewActivity} from '../../lib/viewActivity';
 import {useAppSlice} from "../../store/AppContext";
 import SessionFinishControl from '../ui/SessionFinishControl';
 import {clockValue} from '../../lib/analogClock';
@@ -8,7 +8,8 @@ import DurationControl from '../ui/DurationControl';
 import { taskLinkUnavailable } from '../../lib/linkEligibility';
 import { calculateStreak, getGoalForDay } from '../../lib/studyStreak';
 import { seconds } from '../../lib/studyAnalytics';
-import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback, useContext } from 'react';
+import { createPortal } from 'react-dom';
 import toast from 'react-hot-toast';
 import {
   Play, Pause, RotateCcw, Zap, Clock,
@@ -20,9 +21,10 @@ import {
 import { invoke } from '@tauri-apps/api/core';
 import { useApp, StudySession } from '../../store/AppContext';
 import { useTimer } from '../../hooks/useTimer';
+import { useDialogFocus } from '../../hooks/useDialogFocus';
 import { format, subDays } from 'date-fns';
 import { es } from 'date-fns/locale';
-import { notifySessionComplete, notifyBreakOver, sendNativeNotification, STUDY_NOTICE_KEY, STUDY_NOTICE_PENDING } from '../../lib/notifications';
+import { sendNativeNotification, STUDY_NOTICE_KEY, STUDY_NOTICE_PENDING } from '../../lib/notifications';
 import NotificationBell from '../ui/NotificationBell';
 import AnalyticsDrawer from '../ui/AnalyticsDrawer';
 import PlanSelectDropdown from '../ui/PlanSelectDropdown';
@@ -76,6 +78,34 @@ interface ActivityEntry {
   plannedSessionId?: string;
 }
 
+const StudyActivityRows = React.memo(function StudyActivityRows({entries, showDate = false}: {entries: ActivityEntry[]; showDate?: boolean}) {
+  return (
+    <ul className="study-activity-list">
+      {entries.map(entry => {
+        const Icon = entry.type === 'pomodoro' ? TomatoIcon : entry.type === 'chrono' ? Timer : Coffee;
+        const score = Math.max(0, Math.min(100, entry.sessionIre ?? entry.sessionEff ?? 100));
+        const scale = entry.plannedSessionId ? 10 : 20;
+        const rawRating = entry.volmeter;
+        const rating = rawRating == null ? Math.round(score * scale / 100) :
+          scale === 20 && rawRating <= 10 ? rawRating * 2 : rawRating;
+        const minutes = Math.floor(entry.duration / 60);
+        const day = new Date(entry.startedAt);
+        return (
+          <li data-study-activity-row key={entry.id}>
+            <Icon size={14} aria-hidden="true" />
+            <div className="study-activity-label">
+              <strong title={entry.label}>{entry.label}</strong>
+              {showDate && Number.isFinite(day.getTime()) && <time dateTime={entry.startedAt}>{format(day, 'd MMM · HH:mm', {locale: es})}</time>}
+            </div>
+            <span>{minutes ? `${minutes} min` : `${entry.duration % 60} s`}</span>
+            <meter min={0} max={100} value={score} aria-label={"Rendimiento de " + entry.label} />
+            <small title={`${score}% de rendimiento`}>{Math.min(scale, Math.max(0, rating))}/{scale}</small>
+          </li>
+        );
+      })}
+    </ul>
+  );
+});
 function detectPerformanceSuggestion(opts: {
   sessionType: string;
   durationSec: number;
@@ -111,6 +141,7 @@ function detectPerformanceSuggestion(opts: {
 
 
 export default function Estudio() {
+  const pageActive = useContext(ViewActivity);
   const {
     tasks, hydrated, courses, addSubTask, settings, updateSettings, dailyStudyTime, activeTaskId, activeSubtaskId, linkTaskToTimer,
     pomodoroSessions, incrementPomodoroSessions, studySessions,
@@ -119,11 +150,11 @@ export default function Estudio() {
     focusPomodoroTime, focusChronoTime, breakTime, dailyBreakTime, dailyFocusPomodoro, dailyFocusChrono,
     accumulatedPauseTime, distractionCount,
     addNotification, updateTask, setAccumulatedPauseTime, setIsTimerActive,
-    setDistractionCount, setShowRestPrompt,
+    setDistractionCount, showRestPrompt, setShowRestPrompt,
     plannedSessions, updatePlannedSession,
     activePlannedSessionId, linkPlannedSessionToTimer, unlinkPlannedSessionFromTimer, unlinkTaskFromTimer,
     navigateToCourse, setNavigateTo,
-  } = useAppSlice(["tasks","hydrated","courses","addSubTask","settings","updateSettings","dailyStudyTime","activeTaskId","activeSubtaskId","linkTaskToTimer","pomodoroSessions","incrementPomodoroSessions","studySessions","addStudySession","updateStudySession","weeklyStudyTime","dailyPerformances","focusPomodoroTime","focusChronoTime","breakTime","dailyBreakTime","dailyFocusPomodoro","dailyFocusChrono","accumulatedPauseTime","distractionCount","addNotification","updateTask","setAccumulatedPauseTime","setIsTimerActive","setDistractionCount","setShowRestPrompt","plannedSessions","updatePlannedSession","activePlannedSessionId","linkPlannedSessionToTimer","unlinkPlannedSessionFromTimer","unlinkTaskFromTimer","navigateToCourse","setNavigateTo"]);
+  } = useAppSlice(["tasks","hydrated","courses","addSubTask","settings","updateSettings","dailyStudyTime","activeTaskId","activeSubtaskId","linkTaskToTimer","pomodoroSessions","incrementPomodoroSessions","studySessions","addStudySession","updateStudySession","weeklyStudyTime","dailyPerformances","focusPomodoroTime","focusChronoTime","breakTime","dailyBreakTime","dailyFocusPomodoro","dailyFocusChrono","accumulatedPauseTime","distractionCount","addNotification","updateTask","setAccumulatedPauseTime","setIsTimerActive","setDistractionCount","showRestPrompt","setShowRestPrompt","plannedSessions","updatePlannedSession","activePlannedSessionId","linkPlannedSessionToTimer","unlinkPlannedSessionFromTimer","unlinkTaskFromTimer","navigateToCourse","setNavigateTo"]);
 
   const {
     sessionType, setSessionType, chronoRounds, setChronoRounds, chronoGoal,
@@ -133,6 +164,8 @@ export default function Estudio() {
   } = useTimer();
 
   const [showAllActivity, setShowAllActivity] = useState(false);
+  const activityDialog = useRef<HTMLDivElement>(null);
+  useDialogFocus(activityDialog, showAllActivity, () => setShowAllActivity(false));
   const [showAnalytics, setShowAnalytics] = useState(false);
   const [hoveredChartIdx, setHoveredChartIdx] = useState<number | null>(null);
   const statsChartRef = useRef<HTMLDivElement | null>(null);
@@ -164,8 +197,12 @@ export default function Estudio() {
     window.addEventListener('keydown',escape);
     const close = () => setHeaderMenu(null);
     window.addEventListener('click', close);
-    window.addEventListener('wheel', close, { passive: true });
-    return () => { window.removeEventListener('click', close); window.removeEventListener('wheel', close); window.removeEventListener('keydown',escape); };
+    const closeOnOutsideWheel = (event: WheelEvent) => {
+      if (event.target instanceof Element && event.target.closest('.pomodoro-options-menu, [data-west-picker]')) return;
+      close();
+    };
+    window.addEventListener('wheel', closeOnOutsideWheel, { passive: true });
+    return () => { window.removeEventListener('click', close); window.removeEventListener('wheel', closeOnOutsideWheel); window.removeEventListener('keydown',escape); };
   }, [headerMenu]);
   const [evalSessionId, setEvalSessionId] = useState<string | null>(null);
   const [showSessionDetail, setShowSessionDetail] = useState(false);
@@ -200,7 +237,6 @@ export default function Estudio() {
   const resetIcon = isNarrow ? 15 : 16;
 
   const hasTriggeredRef = useRef(false);
-  const breakNotifiedRef = useRef(false);
 
   const handleEvalAndStartRest = useCallback((saveData?: Partial<StudySession>) => {
     if (saveData) {
@@ -304,9 +340,10 @@ export default function Estudio() {
   [studySessions, weekStartStr]);
 
   // Sessiones de la ultima semana para el feed (reseteo semanal visual)
-  const recentSessions = useMemo(() => 
-    studySessions.filter(s => toLocalDate(s.startedAt) >= weekAgoStr),
-  [studySessions, weekAgoStr]);
+  const recentSessions = useMemo(() => studySessions.filter(session => {
+    const date = toLocalDate(session.startedAt);
+    return date >= weekAgoStr && date <= todayStr;
+  }), [studySessions, weekAgoStr, todayStr]);
 
   const streak = useMemo(() => calculateStreak(weeklyStudyTime, settings?.dailyGoal ?? 240, settings?.dailyGoalHistory, settings?.initialDailyGoal), [weeklyStudyTime, settings?.dailyGoal, settings?.dailyGoalHistory, settings?.initialDailyGoal, format(new Date(), 'yyyy-MM-dd')]);
 
@@ -356,13 +393,8 @@ export default function Estudio() {
   const computedDisplay = sessionType === 'pomodoro' ? Math.max(0, (settings.pomodoroTime || 1500) - sessionTime) : sessionTime;
 
   useEffect(() => {
-    if (isTimerActive && !isRest && sessionTime >= settings.pomodoroTime && !hasTriggeredRef.current && sessionType === 'pomodoro') {
+    if (pageActive && showRestPrompt && !isRest && sessionTime >= settings.pomodoroTime && !hasTriggeredRef.current && sessionType === 'pomodoro') {
       hasTriggeredRef.current = true;
-      if(settings.soundEffects)playStudyAlarm('focus');
-      setIsTimerActive(false);
-      if (settings.notifications !== false && (settings as any).event_pomodoro !== false) {
-        notifySessionComplete(settings.pomodoroTime / 60);
-      }
       pendingSessionRef.current = {
         type: 'pomodoro',
         startedAt: new Date(Date.now() - sessionTime * 1000).toISOString(),
@@ -419,8 +451,8 @@ export default function Estudio() {
       setShowRestPrompt(false);
       lastPauseTimeRef.current = accumulatedPauseTime;
     }
-    if (isRest || sessionType !== 'pomodoro') hasTriggeredRef.current = false;
-  }, [sessionTime, isTimerActive, sessionType, isRest, settings.pomodoroTime, distractionCount, activeTaskId, tasks, updateTask]);
+    if (isRest || sessionType !== 'pomodoro' || sessionTime < settings.pomodoroTime) hasTriggeredRef.current = false;
+  }, [pageActive, showRestPrompt, sessionTime, sessionType, isRest, settings.pomodoroTime, distractionCount, activeTaskId, tasks, updateTask]);
 
   useEffect(() => {
     if (isTimerActive && sessionType === 'chrono' && chronoGoal > 0) {
@@ -460,31 +492,6 @@ export default function Estudio() {
       console.error(e);
     }
   }, [hydrated, tasks]);
-
-  useEffect(() => {
-    if (isRest && restElapsed >= currentBreakLimit && !breakNotifiedRef.current) {
-      breakNotifiedRef.current = true;
-      addStudySession({
-        type: 'break',
-        startedAt: new Date(Date.now() - restElapsed * 1000).toISOString(),
-        endedAt: new Date().toISOString(),
-        duration: restElapsed,
-        taskId: undefined,
-        courseId: undefined,
-        pauseCount: 0,
-        pauseDuration: 0,
-      });
-      setIsRest(false);
-      setSessionTime(0);
-      setIsTimerActive(false);
-      if (settings.notifications !== false && (settings as any).event_break !== false) {
-        notifyBreakOver();
-      }
-      if(settings.soundEffects)playStudyAlarm('break');
-      addNotification(isLongBreak ? 'Descanso largo completado' : 'Descanso completado', 'success');
-    }
-    if (!isRest) breakNotifiedRef.current = false;
-  }, [sessionTime, isRest, currentBreakLimit, isLongBreak, addStudySession]);
 
   const unlinkTask = () => { 
     if (isTimerActive) return;
@@ -724,12 +731,15 @@ export default function Estudio() {
       });
     }
     return entries;
-  }, [studySessions, settings.pomodoroTime]);
+  }, [recentSessions, settings.pomodoroTime]);
+
+  const todayActivity = useMemo(() => activityFeed.filter(entry => toLocalDate(entry.startedAt) === todayStr), [activityFeed, todayStr]);
 
   const todayForestSessions = useMemo(
     () => (studySessions || []).filter(s => s && toLocalDate(s.startedAt) === todayStr),
     [studySessions, todayStr]
   );
+  const todayActivityCount = todayForestSessions.filter(session => !session.isDistraction).length;
 
   const [minuteTick, setMinuteTick] = useState(() => Math.floor(Date.now() / 60000));
   useEffect(() => {
@@ -912,18 +922,21 @@ export default function Estudio() {
     <div className="page-container h-full flex flex-col study-workspace custom-scroll" style={{ position: 'relative', overflowY: 'auto', overflowX: 'hidden', minHeight: 0 }}>
       <div className="no-scrollbar" style={{ flex: 1, overflowY: 'auto', gap: 0, padding: '6px 0 16px 0' }}>
 
-      {headerMenu && (
+      {headerMenu && typeof document !== 'undefined' && createPortal(
         <div
           className="pomodoro-options-menu"
           role="dialog"
           aria-label="Duración del pomodoro"
           style={{
             position: 'fixed',
-            left: Math.max(12, Math.min(headerMenu.x, innerWidth - 332)),
-            top: Math.max(12, Math.min(headerMenu.y, innerHeight - 310)),
-            width: 316,
-            zIndex: 100050,
+            left: Math.max(12, Math.min(headerMenu.x, window.innerWidth - 340)),
+            top: Math.max(12, Math.min(headerMenu.y, window.innerHeight - 360)),
+            width: 'min(328px, calc(100vw - 24px))',
+            maxHeight: 'calc(100dvh - 24px)',
+            overflowY: 'auto',
+            zIndex: 100080,
           }}
+          onMouseDown={e => e.stopPropagation()}
           onClick={e => e.stopPropagation()}
         >
           <SessionFinishControl
@@ -935,7 +948,8 @@ export default function Estudio() {
               setHeaderMenu(null);
             }}
           />
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* MAIN TWO-COLUMN DASHBOARD LAYOUT */}
@@ -1556,93 +1570,25 @@ export default function Estudio() {
                 </span>
               </div>
 
-              <div className="no-scrollbar" style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 158, overflowY: 'auto' }}>
+              <div className="study-upcoming-list">
                 {upcomingLinkables.length > 0 ? upcomingLinkables.map(item => {
                   const isCurrent = item.kind === 'session'
                     ? activePlannedSessionId === item.id
                     : activeTaskId === item.id;
-                  const itemAccent = item.color || statusColor;
                   return (
-                    <div
-                      key={`${item.kind}-${item.id}`}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 8,
-                        padding: '7px 9px',
-                        borderRadius: 8,
-                        border: isCurrent
-                          ? `1px solid color-mix(in srgb, ${itemAccent} 55%, var(--line))`
-                          : item.isNow
-                            ? `1px solid color-mix(in srgb, ${itemAccent} 45%, var(--line))`
-                            : '1px solid var(--line-soft)',
-                        background: isCurrent
-                          ? `color-mix(in srgb, ${itemAccent} 10%, var(--surface-1))`
-                          : item.isNow
-                            ? `color-mix(in srgb, ${itemAccent} 6%, var(--surface-1))`
-                            : 'var(--surface-1)',
-                        boxShadow: item.isNow && !item.completed
-                          ? `0 0 0 1px color-mix(in srgb, ${itemAccent} 22%, transparent), 0 0 14px color-mix(in srgb, ${itemAccent} 16%, transparent)`
-                          : 'none',
-                        opacity: item.completed ? 0.68 : 1,
-                        transition: 'border-color 140ms ease, box-shadow 180ms ease',
-                      }}
-                    >
-                      <span style={{
-                        width: 6, height: 6, borderRadius: item.kind === 'session' ? '50%' : 2,
-                        background: itemAccent, flexShrink: 0,
-                        boxShadow: item.isNow ? `0 0 8px ${itemAccent}` : 'none',
-                      }} />
-                      <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 5, minWidth: 0 }}>
-                          <span style={{
-                            fontSize: 9, fontWeight: 650, textTransform: 'uppercase', letterSpacing: '0.05em',
-                            fontFamily: 'var(--font-mono)',
-                            padding: '1px 5px', borderRadius: 4, flexShrink: 0,
-                            background: item.kind === 'session'
-                              ? `color-mix(in srgb, ${itemAccent} 14%, transparent)`
-                              : 'var(--surface-2)',
-                            color: item.kind === 'session' ? itemAccent : 'var(--ink-2)',
-                          }}>
-                            {item.kind === 'session' ? 'Sesión' : 'Tarea'}
-                          </span>
-                          <span style={{
-                            fontSize: 11.5, fontWeight: 540, color: 'var(--ink)',
-                            overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                            textDecoration: item.completed ? 'line-through' : 'none',
-                          }}>
-                            {item.title}
-                          </span>
-                        </div>
-                        <span style={{ fontSize: 10, color: item.isNow ? itemAccent : 'var(--ink-3)', fontFamily: 'var(--font-mono)' }}>
-                          {item.meta}{item.isNow ? ' · En horario' : ''}
-                        </span>
+                    <div className="study-upcoming-row" key={item.kind + '-' + item.id}
+                      data-current={isCurrent} style={{ '--block-color': item.color || statusColor } as React.CSSProperties}>
+                      <div>
+                        <strong title={item.title}>{item.title}</strong>
+                        <small>{item.kind === 'session' ? 'Sesión' : 'Tarea'} · {item.meta}{item.completed ? ' · Completada' : item.kind === 'session' && item.isNow ? ' · En horario' : ''}</small>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => handleUpcomingLinkAction(item)}
-                        style={{
-                          height: 25, padding: '0 8px', borderRadius: 6, flexShrink: 0,
-                          fontSize: 10.5, fontWeight: 580, cursor: 'pointer',
-                          border: isCurrent
-                            ? `1px solid color-mix(in srgb, ${itemAccent} 48%, var(--line))`
-                            : '1px solid var(--line)',
-                          background: 'var(--canvas)',
-                          color: isCurrent ? itemAccent : 'var(--ink-2)',
-                          display: 'inline-flex', alignItems: 'center', gap: 4,
-                          transition: 'all 130ms ease',
-                        }}
-                        title={
-                          isCurrent
-                            ? 'Desvincular del contador'
-                            : item.completed
-                              ? 'Ya completada — reabre para vincular'
-                              : 'Vincular al contador'
-                        }
-                      >
-                        {isCurrent ? <Check size={11} /> : <Link2 size={11} />}
-                        <span>{isCurrent ? 'Activa' : item.completed ? 'Lista' : 'Vincular'}</span>
-                      </button>
+                      {(!item.completed || isCurrent) && (
+                        <button type="button" className="btn-secondary"
+                          aria-label={(isCurrent ? 'Desvincular ' : 'Vincular ') + item.title}
+                          onClick={() => handleUpcomingLinkAction(item)}>
+                          {isCurrent ? 'Desvincular' : 'Vincular'}
+                        </button>
+                      )}
                     </div>
                   );
                 }) : (
@@ -1655,24 +1601,30 @@ export default function Estudio() {
             </div>
           </div>
 
-          {/* COMPACT ACTIVITY HISTORY CARD */}
-          <div className="bento-card" data-estudio-activity="" style={{ flex: '0 0 auto', padding: '16px 18px', display: 'flex', flexDirection: 'column', background: 'var(--canvas)', border: '1px solid var(--line)', borderRadius: 12, width: '100%', boxSizing: 'border-box' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <span style={{ fontSize: 10.5, fontWeight: 620, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.08em', fontFamily: 'var(--font-mono)' }}>
-                  Actividad de hoy
-                </span>
-                <span style={{ fontSize: 10.5, fontFamily: 'var(--font-mono)', color: 'var(--ink-3)' }}>· {activityFeed.length} bloques</span>
+          {/* DETAILED ACTIVITY HISTORY CARD (Max 6) — Professional List */}
+          <div role="region" aria-label="Actividad de hoy" data-estudio-activity className="bento-card" style={{ flex: '0 0 auto', padding: '16px 18px', display: 'flex', flexDirection: 'column', width: '100%', boxSizing: 'border-box' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <div style={{ width: 28, height: 28, borderRadius: 8, background: 'var(--bg-deep)', display: 'flex', alignItems: 'center', justifyContent: 'center', border: '1px solid var(--border-soft)' }}>
+                  <Timer size={13} style={{ color: 'var(--text-secondary)' }} />
+                </div>
+                <div>
+                  <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-primary)', fontFamily: "'Inter Tight', sans-serif" }}>
+                    Actividad de hoy
+                  </span>
+                  <span style={{ fontSize: 11, fontWeight: 500, color: 'var(--text-muted)', marginLeft: 8 }}>{todayActivityCount} {todayActivityCount === 1 ? 'bloque' : 'bloques'}</span>
+                </div>
               </div>
               {activityFeed.length > 0 && (
-                <button type="button" onClick={() => setShowAllActivity(true)} style={{ fontSize: 11, fontWeight: 550, color: 'var(--ink-2)', background: 'var(--surface-1)', border: '1px solid var(--line)', cursor: 'pointer', padding: '4px 10px', borderRadius: 6, transition: 'all 140ms' }}>
+                <button onClick={() => setShowAllActivity(true)} style={{ fontSize: 11, fontWeight: 500, color: 'var(--accent)', background: 'var(--accent-dim)', border: 'none', cursor: 'pointer', padding: '6px 12px', borderRadius: 8, transition: 'all 150ms', fontFamily: "'Inter Tight', sans-serif" }}
+                  className="hover:opacity-80">
                   Ver todo
                 </button>
               )}
             </div>
             
             {activityFeed.length > 0 && (
-              <div className="hidden lg:flex" style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '0 8px 8px', fontSize: 9.5, fontWeight: 600, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.06em', fontFamily: 'var(--font-mono)', borderBottom: '1px solid var(--line-soft)', marginBottom: 4 }}>
+              <div className="hidden lg:flex" style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '0 8px 8px', fontSize: 8, fontWeight: 500, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em', borderBottom: '1px solid var(--border-subtle)', marginBottom: 4 }}>
                 <span style={{ width: 26, flexShrink: 0 }} />
                 <span style={{ width: 58, flexShrink: 0 }}>Tiempo</span>
                 <span style={{ flex: 1 }}>Progreso</span>
@@ -1681,10 +1633,10 @@ export default function Estudio() {
               </div>
             )}
 
-            <div className="no-scrollbar" style={{ maxHeight: 196, overflowY: 'auto' }}>
-              {activityFeed.length > 0 ? (
+            <div className="no-scrollbar" style={{ flex: 1, overflowY: 'auto' }}>
+              {todayActivity.length > 0 ? (
                 <div style={{ display: 'flex', flexDirection: 'column' }}>
-                  {activityFeed.slice(0, 4).map((entry, i) => {
+                  {todayActivity.slice(0, 3).map((entry, i) => {
                     const isPomo = entry.type === 'pomodoro';
                     const isChrono = entry.type === 'chrono';
                     const isBreakEntry = entry.type === 'break';
@@ -1701,53 +1653,55 @@ export default function Estudio() {
                     const planSess = entry.plannedSessionId ? (plannedSessions || []).find(p => p.id === entry.plannedSessionId) : null;
                     const planCol = planSess ? (courses.find(c => c.id === planSess.courseId)?.color || null) : null;
                     const isStudyEntry = !!planSess;
+                    const segCount = isStudyEntry ? 10 : 20;
                     const vmNorm = isStudyEntry ? Math.max(1, Math.min(10, entry.volmeter ?? Math.round(eff / 10))) : vm;
                     return (
-                        <div key={entry.id || i}
+                        <div data-study-activity-row data-activity-title={entry.label} key={entry.id || i}
                         style={{
                           display: 'flex', alignItems: 'center', gap: 8,
-                          padding: '8px 8px',
-                          opacity: isDist ? 0.5 : 1,
-                          borderBottom: i < Math.min(activityFeed.length, 4) - 1 ? '1px solid var(--line-soft)' : 'none',
+                          padding: '10px 8px', borderRadius: 10,
+                          opacity: isDist ? 0.45 : 1,
+                          border: '1px solid transparent',
+                          borderBottom: i < Math.min(todayActivity.length, 3) - 1 ? '1px solid var(--border-subtle)' : 'none',
                         }}>
                         <div style={{ width: 26, height: 26, borderRadius: 7, background: isDist ? 'rgba(245,158,11,0.08)' : `${c}12`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                           {isDist ? <Coffee size={12} color="#F59E0B" /> : <Icon size={12} color={c} />}
                         </div>
-                        <span style={{ fontSize: 11.5, fontWeight: 560, color: isDist ? 'var(--ink-3)' : 'var(--ink)', fontFamily: 'var(--font-mono)', width: 58, textAlign: 'left', flexShrink: 0, fontStyle: isDist ? 'italic' : 'normal' }}>
+                        <span style={{ fontSize: 11, fontWeight: 600, color: isDist ? 'var(--text-muted)' : 'var(--text-primary)', fontFamily: "'Inter Tight', sans-serif", width: 58, textAlign: 'left', flexShrink: 0, fontStyle: isDist ? 'italic' : 'normal' }}>
                           {mins > 0 ? `${mins}m` : `${secs}s`}
                         </span>
                         {isDist ? (
-                          <span style={{ fontSize: 11, fontWeight: 550, color: '#F59E0B', flex: 1, textAlign: 'center', letterSpacing: '0.02em' }}>Distracción</span>
+                          <span style={{ fontSize: 11, fontWeight: 600, color: '#F59E0B', fontFamily: "'Inter Tight', sans-serif", flex: 1, textAlign: 'center', letterSpacing: '0.02em' }}>Distracción</span>
                         ) : (
                           <>
                             <div style={{ display: 'flex', gap: 2, flex: 1, minWidth: 0, alignItems: 'center' }}>
                               {isStudyEntry ? (
                                 REVIEW_LEVEL_COLORS.map((col, j) => (
                                   <div key={j} style={{
-                                    flex: 1, height: 13, borderRadius: 2.5,
-                                    background: j < vmNorm ? col : 'var(--surface-2)',
-                                    flexShrink: 0, opacity: j < vmNorm ? 0.92 : 1,
+                                    flex: 1, height: 18, borderRadius: 3,
+                                    background: j < vmNorm ? col : 'var(--bg-hover)',
+                                    flexShrink: 0, opacity: j < vmNorm ? 0.95 : 1,
                                   }} />
                                 ))
                               ) : (
                                 Array.from({ length: 20 }, (_, j) => (
                                   <div key={j} style={{
-                                    flex: 1, height: 13, borderRadius: 2.5,
+                                    flex: 1, height: 18, borderRadius: 3,
                                     background: j < vm
                                       ? (j < 7 ? '#EF4444' : j < 14 ? '#F59E0B' : '#10B981')
-                                      : 'var(--surface-2)',
+                                      : 'var(--bg-hover)',
                                     flexShrink: 0,
                                   }} />
                                 ))
                               )}
                             </div>
-                            <span style={{ width: 32, textAlign: 'center', fontSize: 11, fontWeight: 600, color: effColor, fontFamily: 'var(--font-mono)', flexShrink: 0 }}>{eff}%</span>
+                            <span style={{ width: 32, textAlign: 'center', fontSize: 11, fontWeight: 600, color: effColor, fontFamily: "'Inter Tight', sans-serif", flexShrink: 0 }}>{eff}%</span>
                             {isStudyEntry ? (
                               <span style={{ width: 46, display: 'flex', justifyContent: 'center', flexShrink: 0 }}>
-                                <span style={{ fontSize: 11, fontWeight: 600, color: planCol || 'var(--ink-3)', fontFamily: 'var(--font-mono)', borderRadius: 5, padding: '2px 5px', lineHeight: 1.3 }}>{vmNorm}/10</span>
+                                <span style={{ fontSize: 11, fontWeight: 700, color: planCol || 'var(--text-tertiary)', fontFamily: "'Inter Tight', sans-serif", borderRadius: 6, padding: '2px 6px', lineHeight: 1.4 }}>{vmNorm}/10</span>
                               </span>
                             ) : (
-                              <span style={{ width: 46, textAlign: 'center', fontSize: 11, fontWeight: 550, color: 'var(--ink-3)', fontFamily: 'var(--font-mono)', flexShrink: 0 }}>{vm}/20</span>
+                              <span style={{ width: 46, textAlign: 'center', fontSize: 11, fontWeight: 600, color: 'var(--text-tertiary)', fontFamily: "'Inter Tight', sans-serif", flexShrink: 0 }}>{vm}/20</span>
                             )}
                           </>
                         )}
@@ -1756,12 +1710,14 @@ export default function Estudio() {
                   })}
                 </div>
               ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 8, padding: '24px 16px', textAlign: 'center' }}>
-                  <div style={{ width: 34, height: 34, borderRadius: 9, background: 'var(--surface-1)', border: '1px solid var(--line)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--ink-3)' }}>
-                    <TomatoIcon size={15} />
+                <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 14, padding: '40px 0' }}>
+                  <div style={{ width: 44, height: 44, borderRadius: 14, background: 'var(--bg-deep)', border: '1px dashed var(--border-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <TomatoIcon size={18} style={{ color: 'var(--text-muted)', opacity: 0.4 }} />
                   </div>
-                  <span style={{ fontSize: 12.5, fontWeight: 560, color: 'var(--ink-2)' }}>Sin actividad hoy</span>
-                  <span style={{ fontSize: 11, color: 'var(--ink-3)', lineHeight: 1.4, maxWidth: 220 }}>Inicia un bloque de estudio para registrar tu progreso aquí.</span>
+                  <div style={{ textAlign: 'center' }}>
+                    <span style={{ fontSize: 13, fontWeight: 500, color: 'var(--text-tertiary)', display: 'block', marginBottom: 4 }}>Sin actividad hoy</span>
+                    <span style={{ fontSize: 11, color: 'var(--text-muted)', lineHeight: 1.5 }}>Inicia un bloque de estudio para ver tu progreso aquí.</span>
+                  </div>
                 </div>
               )}
             </div>
@@ -2128,155 +2084,26 @@ export default function Estudio() {
 
         </div>
 
-        {/* VIEW ALL MODAL */}
-        {showAllActivity && (
-          <div style={{ position: 'fixed', inset: 0, zIndex: 70, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--west-modal-backdrop, rgba(15, 23, 42, 0.14))', backdropFilter: 'blur(6px)' }} onClick={() => setShowAllActivity(false)}>
-            <div className="bento-card"
-              style={{
-                borderRadius: 14,
-                width: '100%',
-                maxWidth: 490,
-                padding: '22px 0 18px',
-                background: 'var(--canvas)',
-                border: '1px solid var(--line-strong)',
-                display: 'flex',
-                flexDirection: 'column',
-                maxHeight: '74vh',
-                boxShadow: 'var(--shadow-elevated)'
-              }}
-              onClick={e => e.stopPropagation()}
-            >
-              {/* Modal header */}
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0 24px 16px', borderBottom: '1px solid var(--line-soft)' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                  <div style={{ width: 28, height: 28, borderRadius: 8, background: 'var(--surface-1)', border: '1px solid var(--line)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                    <Timer size={13} style={{ color: 'var(--ink-2)' }} />
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
-                    <span style={{ fontSize: 14.5, fontWeight: 600, color: 'var(--ink)', fontFamily: 'var(--font-primary)', letterSpacing: '-0.015em' }}>Actividad de hoy</span>
-                    <span style={{ fontSize: 11, color: 'var(--ink-3)', fontFamily: 'var(--font-mono)' }}>{activityFeed.length} {activityFeed.length === 1 ? 'sesión' : 'sesiones'}</span>
-                  </div>
-                </div>
-                <button type="button" onClick={() => setShowAllActivity(false)} style={{ background: 'var(--surface-1)', border: '1px solid var(--line)', color: 'var(--ink-2)', cursor: 'pointer', padding: 6, borderRadius: 7, display: 'flex', transition: 'background 150ms' }}>
-                  <X size={14} />
-                </button>
-              </div>
-
-              <div style={{ flex: 1, overflowY: 'auto', padding: '0 24px' }} className="custom-scroll">
-                {activityFeed.length > 0 ? (
-                  <>
-                    {/* Summary */}
-                    <div style={{ padding: '12px 0 10px', fontSize: 11.5, color: 'var(--ink-3)', fontFamily: 'var(--font-mono)', borderBottom: '1px solid var(--line-soft)', marginBottom: 8 }}>
-                      {(() => {
-                        const validSecs = activityFeed.reduce((s, e) => s + e.duration, 0);
-                        const validCount = activityFeed.length;
-                        return (
-                          <>
-                            Total: <span style={{ color: 'var(--ink)', fontWeight: 600 }}>{(Math.floor(validSecs / 3600)) > 0 ? `${Math.floor(validSecs / 3600)}h ` : ''}{Math.floor((validSecs % 3600) / 60)}m</span> · {validCount} {validCount === 1 ? 'sesión' : 'sesiones'}
-                          </>
-                        );
-                      })()}
-                    </div>
-
-                    {/* Column headers */}
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '0 8px 8px', fontSize: 9.5, fontWeight: 600, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.06em', fontFamily: 'var(--font-mono)', borderBottom: '1px solid var(--line-soft)', marginBottom: 4 }}>
-                      <span style={{ width: 26, flexShrink: 0 }} />
-                      <span style={{ width: 58, flexShrink: 0 }}>Tiempo</span>
-                      <span style={{ flex: 1 }}>Progreso</span>
-                      <span style={{ width: 32, textAlign: 'center', flexShrink: 0 }}>Rend.</span>
-                      <span style={{ width: 46, textAlign: 'center', flexShrink: 0 }}>Escala</span>
-                    </div>
-
-                    <div style={{ display: 'flex', flexDirection: 'column' }}>
-                      {activityFeed.map((entry, i) => {
-                        const isPomo = entry.type === 'pomodoro';
-                        const isChrono = entry.type === 'chrono';
-                        const isBreakEntry = entry.type === 'break';
-                        const c = isPomo ? focusColor : isChrono ? chronoColor : breakColor;
-                        const Icon = isPomo ? TomatoIcon : isBreakEntry ? Coffee : Timer;
-                        const mins = Math.floor(entry.duration / 60);
-                        const secs = entry.duration % 60;
-                        const isDist = entry.isDistraction;
-                        const eff = entry.sessionIre ?? entry.sessionEff ?? 100;
-                        const effColor = eff >= 80 ? '#10B981' : eff >= 50 ? '#F59E0B' : '#EF4444';
-                        const vm = entry.volmeter != null && entry.volmeter !== undefined
-                          ? (entry.volmeter <= 10 ? entry.volmeter * 2 : entry.volmeter)
-                          : Math.round(eff / 5);
-                        const planSess = entry.plannedSessionId ? (plannedSessions || []).find(p => p.id === entry.plannedSessionId) : null;
-                        const planCol = planSess ? (courses.find(c => c.id === planSess.courseId)?.color || null) : null;
-                        const isStudyEntry = !!planSess;
-                        const vmNorm = isStudyEntry ? Math.max(1, Math.min(10, entry.volmeter ?? Math.round(eff / 10))) : vm;
-                        return (
-                          <div key={entry.id || i}
-                            style={{
-                              display: 'flex', alignItems: 'center', gap: 8,
-                              padding: '9px 8px',
-                              opacity: isDist ? 0.45 : 1,
-                              borderBottom: i < activityFeed.length - 1 ? '1px solid var(--line-soft)' : 'none',
-                            }}>
-                            <div style={{ width: 26, height: 26, borderRadius: 7, background: isDist ? 'rgba(245,158,11,0.08)' : `${c}12`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                              {isDist ? <Coffee size={12} color="#F59E0B" /> : <Icon size={12} color={c} />}
-                            </div>
-                            <span style={{ fontSize: 11.5, fontWeight: 600, color: isDist ? 'var(--ink-3)' : 'var(--ink)', fontFamily: 'var(--font-mono)', width: 58, textAlign: 'left', flexShrink: 0, fontStyle: isDist ? 'italic' : 'normal' }}>
-                              {mins > 0 ? `${mins}m` : `${secs}s`}
-                            </span>
-                            {isDist ? (
-                              <span style={{ fontSize: 11, fontWeight: 600, color: '#F59E0B', fontFamily: 'var(--font-primary)', flex: 1, textAlign: 'center', letterSpacing: '0.02em' }}>Distracción</span>
-                            ) : (
-                              <>
-                                <div style={{ display: 'flex', gap: 2, flex: 1, minWidth: 0, alignItems: 'center' }}>
-                                  {isStudyEntry ? (
-                                    REVIEW_LEVEL_COLORS.map((col, j) => (
-                                      <div key={j} style={{
-                                        flex: 1, height: 15, borderRadius: 3,
-                                        background: j < vmNorm ? col : 'var(--surface-2)',
-                                        flexShrink: 0, opacity: j < vmNorm ? 0.95 : 1,
-                                      }} />
-                                    ))
-                                  ) : (
-                                    Array.from({ length: 20 }, (_, j) => (
-                                      <div key={j} style={{
-                                        flex: 1, height: 15, borderRadius: 3,
-                                        background: j < vm
-                                          ? (j < 7 ? '#EF4444' : j < 14 ? '#F59E0B' : '#10B981')
-                                          : 'var(--surface-2)',
-                                        flexShrink: 0,
-                                      }} />
-                                    ))
-                                  )}
-                                </div>
-                                <span style={{ width: 32, textAlign: 'center', fontSize: 11, fontWeight: 600, color: effColor, fontFamily: 'var(--font-mono)', flexShrink: 0 }}>{eff}%</span>
-                                {isStudyEntry ? (
-                                  <span style={{ width: 46, display: 'flex', justifyContent: 'center', flexShrink: 0 }}>
-                                    <span style={{ fontSize: 11, fontWeight: 650, color: planCol || 'var(--ink-3)', fontFamily: 'var(--font-mono)', borderRadius: 5, padding: '2px 6px', lineHeight: 1.4 }}>{vmNorm}/10</span>
-                                  </span>
-                                ) : (
-                                  <span style={{ width: 46, textAlign: 'right', fontSize: 11, fontWeight: 600, color: 'var(--ink-3)', fontFamily: 'var(--font-mono)', flexShrink: 0 }}>{vm}/20</span>
-                                )}
-                              </>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </>
-                ) : (
-                  <div style={{ padding: '56px 10px', textAlign: 'center', color: 'var(--ink-3)', fontSize: 12, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
-                    <TomatoIcon size={20} style={{ color: 'var(--ink-3)', opacity: 0.35 }} />
-                    Sin actividad hoy
-                  </div>
-                )}
+        {showAllActivity && createPortal(
+          <div className="study-activity-backdrop" onClick={() => setShowAllActivity(false)}>
+            <div ref={activityDialog} className="study-activity-dialog" role="dialog" aria-modal="true" aria-label="Actividad reciente" onClick={event => event.stopPropagation()}>
+              <header className="study-activity-heading">
+                <div><h2>Actividad reciente</h2><span>{activityFeed.length} sesiones en los últimos 7 días</span></div>
+                <button type="button" className="btn-ghost" onClick={() => setShowAllActivity(false)} aria-label="Cerrar actividad"><X size={17}/></button>
+              </header>
+              <div className="study-activity-scroll" tabIndex={0} aria-label="Sesiones recientes">
+                <StudyActivityRows entries={activityFeed} showDate />
               </div>
             </div>
-          </div>
+          </div>,
+          document.body,
         )}
 
       </div>
       </div>
-
       {/* Read-only Session Detail Modal */}
       {showSessionDetail && detailSession && (
-        <div style={{ position: 'fixed', inset: 0, zIndex: 80, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--west-modal-backdrop, rgba(15, 23, 42, 0.14))', backdropFilter: 'blur(6px)' }} onClick={() => setShowSessionDetail(false)}>
+        <div style={{ position: 'fixed', inset: 0, zIndex: 9650, padding: 16, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--west-modal-backdrop, rgba(15, 23, 42, 0.14))', backdropFilter: 'blur(6px)' }} onClick={() => setShowSessionDetail(false)}>
           {(() => {
             const dVol = detailSession.volmeter;
             const dScale = detailSession.plannedSessionId ? 10 : 20;
@@ -2438,8 +2265,8 @@ export default function Estudio() {
 
       {/* Unlink planned session confirmation */}
       {showUnlinkPlanConfirm && (
-        <div style={{ position: 'fixed', inset: 0, zIndex: 85, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(6px)' }} onClick={() => setShowUnlinkPlanConfirm(false)}>
-          <div onClick={e => e.stopPropagation()} className="bento-card" style={{ width: 340, background: 'var(--bg-elevated)', borderRadius: 14, border: '1px solid var(--border-soft)', padding: '20px 22px 18px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div style={{ position: 'fixed', inset: 0, zIndex: 9650, padding: 16, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(6px)' }} onClick={() => setShowUnlinkPlanConfirm(false)}>
+          <div onClick={e => e.stopPropagation()} className="bento-card" style={{ width: 'min(340px, 100%)', background: 'var(--bg-elevated)', borderRadius: 14, border: '1px solid var(--border-soft)', padding: '20px 22px 18px', display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <div style={{ width: 30, height: 30, borderRadius: 9, background: '#EF444412', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                 <AlertTriangle size={15} color="#EF4444" />
@@ -2457,8 +2284,8 @@ export default function Estudio() {
 
       {/* Unlink task confirmation */}
       {showUnlinkTaskConfirm && (
-        <div style={{ position: 'fixed', inset: 0, zIndex: 85, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(6px)' }} onClick={() => setShowUnlinkTaskConfirm(false)}>
-          <div onClick={e => e.stopPropagation()} className="bento-card" style={{ width: 340, background: 'var(--bg-elevated)', borderRadius: 14, border: '1px solid var(--border-soft)', padding: '20px 22px 18px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div style={{ position: 'fixed', inset: 0, zIndex: 9650, padding: 16, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(6px)' }} onClick={() => setShowUnlinkTaskConfirm(false)}>
+          <div onClick={e => e.stopPropagation()} className="bento-card" style={{ width: 'min(340px, 100%)', background: 'var(--bg-elevated)', borderRadius: 14, border: '1px solid var(--border-soft)', padding: '20px 22px 18px', display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <div style={{ width: 30, height: 30, borderRadius: 9, background: '#EF444412', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                 <AlertTriangle size={15} color="#EF4444" />
@@ -2476,7 +2303,7 @@ export default function Estudio() {
 
       {/* Reset Confirmation Modal */}
       {showResetConfirm && (
-        <div style={{ position: 'fixed', inset: 0, zIndex: 80, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.7)', backdropFilter: 'blur(8px)' }} onClick={() => setShowResetConfirm(false)}>
+        <div style={{ position: 'fixed', inset: 0, zIndex: 9650, padding: 16, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.7)', backdropFilter: 'blur(8px)' }} onClick={() => setShowResetConfirm(false)}>
           <div onClick={e => e.stopPropagation()} className="bento-card"
             style={{
               background: 'var(--bg-elevated)', borderRadius: 16,
@@ -2509,7 +2336,7 @@ export default function Estudio() {
 
       {/* POST-SESSION EVALUATION — linked task or linked study session */}
       {showSessionEval && (
-        <div style={{ position: 'fixed', inset: 0, zIndex: 80, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.7)', backdropFilter: 'blur(8px)' }} onClick={() => { setShowSessionEval(false); setShowFreeStudyPrompt(false); setShowRestPrompt(false); }}>
+        <div style={{ position: 'fixed', inset: 0, zIndex: 9650, padding: 16, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.7)', backdropFilter: 'blur(8px)' }} onClick={() => { setShowSessionEval(false); setShowFreeStudyPrompt(false); setShowRestPrompt(false); }}>
           <div onClick={e => e.stopPropagation()} className="bento-card"
             style={{
               background: 'var(--bg-elevated)', borderRadius: 20,
@@ -2752,7 +2579,7 @@ export default function Estudio() {
 
       {/* FREE STUDY PROMPT — no linked task */}
       {showFreeStudyPrompt && (
-        <div style={{ position: 'fixed', inset: 0, zIndex: 80, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.7)', backdropFilter: 'blur(8px)' }} onClick={() => { setShowSessionEval(false); setShowFreeStudyPrompt(false); setShowRestPrompt(false); }}>
+        <div style={{ position: 'fixed', inset: 0, zIndex: 9650, padding: 16, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.7)', backdropFilter: 'blur(8px)' }} onClick={() => { setShowSessionEval(false); setShowFreeStudyPrompt(false); setShowRestPrompt(false); }}>
           <div onClick={e => e.stopPropagation()} className="bento-card"
             style={{
               background: 'var(--bg-elevated)', borderRadius: 20,

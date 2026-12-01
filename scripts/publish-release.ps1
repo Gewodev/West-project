@@ -83,8 +83,13 @@ $latestPayload = [ordered]@{
 $assets = @($installer, $sigPath, $manifest)
 if (Test-Path $signed) { $assets += $signed }
 
+$prevEap = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
 gh release view $tag --repo $repo *> $null
-if ($LASTEXITCODE -eq 0) {
+$releaseExists = ($LASTEXITCODE -eq 0)
+$ErrorActionPreference = $prevEap
+
+if ($releaseExists) {
   Write-Output "La etiqueta $tag ya existe: se actualizan los assets."
   gh release upload $tag $assets --repo $repo --clobber
   gh release edit $tag --repo $repo --title "West $Version" --notes $body --latest
@@ -93,7 +98,7 @@ if ($LASTEXITCODE -eq 0) {
   gh release create $tag $assets --repo $repo --title "West $Version" --notes $body --target $Target --latest
 }
 
-& (Join-Path $PSScriptRoot 'update-west-manifest.ps1') -Version $Version
+& (Join-Path $PSScriptRoot 'update-west-manifest.ps1') -Version $Version -Notes $body
 
 Write-Output ''
 Write-Output "Release publicado: https://github.com/$repo/releases/tag/$tag"

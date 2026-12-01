@@ -1,6 +1,6 @@
 {
     "productName":  "West",
-    "version":  "6.39.0",
+    "version":  "6.41.8",
     "identifier":  "com.west.studio",
     "build":  {
                   "beforeDevCommand":  "pnpm run dev",
@@ -16,11 +16,13 @@
                                     "height":  800,
                                     "resizable":  true,
                                     "maximized":  true,
-                                    "fullscreen":  false,
+                                    "fullscreen":  true,
                                     "decorations":  false,
                                     "transparent":  false,
                                     "center":  true,
-                                    "shadow":  true
+                                    "shadow":  true,
+                                    "minWidth":  640,
+                                    "minHeight":  520
                                 }
                             ],
                 "security":  {

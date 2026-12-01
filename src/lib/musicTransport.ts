@@ -1,7 +1,7 @@
 import {useMemo,useEffect,useState} from 'react';
 import {useAppSlice} from '../store/AppContext';
-import {canPlayOffline,canPlayTrack} from './musicAvailability';
-import {isLibraryTrack,nextMusicSelection,renewMusicCycle} from './musicRadio';
+import {canPlayTrack} from './musicAvailability';
+import {isLibraryTrack,nextMusicSelection} from './musicRadio';
 /** Resolve membership once per library revision, rather than scanning it for every ID. */
 export function useMusicTransport(){
  const a=useAppSlice(['tracks','currentTrackId','musicQueue','setMusicQueue','queueSource','playTrack','settings','shuffleMode','repeatMode','trackHistory','playCounts','musicTraversal','musicCyclePlayed','resetMusicCycle']);
@@ -12,32 +12,15 @@ export function useMusicTransport(){
  const seenSet=useMemo(()=>{const s=new Set(a.musicCyclePlayed);if(a.currentTrackId)s.add(a.currentTrackId);return s;},[a.musicCyclePlayed,a.currentTrackId]);
  const unseenInPool=useMemo(()=>pool.filter(id=>!seenSet.has(id)),[pool,seenSet]);
  const upcoming=useMemo(()=>{
-  const cleaned=[...new Set(a.musicQueue)].filter(id=>available.has(id)&&id!==a.currentTrackId);
-  // While unseen tracks remain in scope, only display unseen tracks first so played songs never appear as next up.
-  if(unseenInPool.length){
-   const unseenQueued=cleaned.filter(id=>!seenSet.has(id));
-   if(unseenQueued.length)return unseenQueued;
-   return unseenInPool;
+  const selected=a.queueSource ? new Set(pool) : available;
+  const unseenQueued=[...new Set(a.musicQueue)].filter(id=>selected.has(id)&&!seenSet.has(id));
+  if(unseenQueued.length)return unseenQueued;
+  if(unseenInPool.length)return unseenInPool;
+  if(a.repeatMode==='all'){
+   return at>=0 ? [...pool.slice(at+1),...pool.slice(0,at)] : pool;
   }
-  if(cleaned.length)return cleaned;
-  // Fallback preview of other playable library tracks so queue stays alive
-  const otherLibrary=library.filter(id=>available.has(id)&&id!==a.currentTrackId&&!seenSet.has(id));
-  if(otherLibrary.length)return otherLibrary;
-  return library.filter(id=>available.has(id)&&id!==a.currentTrackId);
- },[a.musicQueue,pool,library,a.currentTrackId,available,unseenInPool,seenSet]);
- useEffect(()=>{
-  if(a.currentTrackId&&(pool.length>1||library.length>1)&&!a.musicQueue.some(id=>available.has(id)&&id!==a.currentTrackId&&!seenSet.has(id))){
-   if(unseenInPool.length){
-    const cycle=renewMusicCycle({tracks:a.tracks,currentId:a.currentTrackId,queue:[],sourcePool:a.queueSource?.pool,shuffle:a.shuffleMode,repeat:a.repeatMode,history:a.trackHistory,counts:a.playCounts,offline:a.settings.musicOffline,cyclePlayed:a.musicCyclePlayed});
-    if(cycle.length)a.setMusicQueue(cycle);
-   }else{
-    // Continuously replenish across the full library with artist interleaving so queue never hits a dead end
-    const unseenLib=library.filter(id=>available.has(id)&&id!==a.currentTrackId&&!seenSet.has(id));
-    const cycle=renewMusicCycle({tracks:a.tracks,currentId:a.currentTrackId,queue:[],sourcePool:undefined,shuffle:true,repeat:a.repeatMode,history:a.trackHistory,counts:a.playCounts,offline:a.settings.musicOffline,cyclePlayed:unseenLib.length?a.musicCyclePlayed:[]});
-    if(cycle.some(id=>id!==a.currentTrackId))a.setMusicQueue(cycle);
-   }
-  }
- },[a.currentTrackId,a.repeatMode,pool,library.length,unseenInPool.length,a.shuffleMode]);
+  return [];
+ },[a.musicQueue,a.queueSource,a.repeatMode,pool,at,available,unseenInPool,seenSet]);
  const forwardId=a.musicTraversal.forward.find(id=>id!==a.currentTrackId&&available.has(id));
  const next=()=>{
   if(forwardId){a.playTrack(forwardId,true,'forward');return;}

@@ -77,6 +77,32 @@
   padding: 16px 22px 22px;
 }
 
+.analytics-scatter{display:block;width:100%;max-height:260px;overflow:visible}
+.analytics-flow-charts > .jarvis-hud-panel { min-width: 0; border-radius: 9px; }
+.analytics-flow-charts .recharts-cartesian-axis-tick-value { font-variant-numeric: tabular-nums; }
+.analytics-scatter text{fill:var(--text-secondary);font:10px var(--font-mono);font-variant-numeric:tabular-nums}
+.analytics-scatter-grid{stroke:var(--border-subtle);stroke-width:1}
+.analytics-scatter-threshold{stroke:var(--text-tertiary);stroke-dasharray:3 4;opacity:.42}
+.analytics-scatter-trend{stroke:var(--text-primary);stroke-width:1.25;stroke-dasharray:5 3;opacity:.55}
+.analytics-scatter-mark{fill:var(--accent);stroke:var(--canvas);stroke-width:1}
+[data-analytics-point=chrono] .analytics-scatter-mark{fill:#6aa9c4}
+[data-analytics-point][data-active=true] .analytics-scatter-mark{stroke:var(--text-primary);stroke-width:1.5}
+.analytics-scatter-count,.analytics-scatter-meta,.analytics-scatter-detail{color:var(--text-secondary);font-size:11px}
+.analytics-scatter-meta{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px}
+.analytics-scatter-legend{display:inline-flex;align-items:center;gap:6px}
+.analytics-scatter-legend i{width:7px;height:7px;background:var(--accent);border-radius:50%}
+.analytics-scatter-legend[data-mode=chrono] i{background:#6aa9c4;border-radius:1px;transform:rotate(45deg)}
+.analytics-scatter-correlation{margin-left:auto;font-variant-numeric:tabular-nums}
+.analytics-scatter-detail{margin:12px 0 0;padding-top:9px;min-height:25px;border-top:1px solid var(--border-subtle);line-height:1.4}
+@media(max-width:880px){.jarvis-hud-two-col.analytics-flow-charts{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:560px){
+  .jarvis-hud-backdrop{padding:8px}
+  .jarvis-hud-modal{width:100%;max-height:calc(100vh - 16px)}
+  .jarvis-hud-header,.jarvis-hud-body,.jarvis-hud-tabs{padding-inline:12px}
+  .jarvis-hud-tabs{overflow-x:auto}
+  .analytics-flow-charts .jarvis-hud-panel{padding-inline:10px}
+}
+
 .jarvis-hud-panel {
   padding: 14px 16px;
   border-radius: 11px;

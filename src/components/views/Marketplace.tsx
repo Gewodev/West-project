@@ -17,6 +17,7 @@ import {
 import { useAppSlice } from '../../store/AppContext';
 import type { WorkspaceView } from '../../lib/desktopWorkspace';
 import ErrorBoundary from '../ErrorBoundary';
+import WestSelect from '../ui/WestSelect';
 import toast from 'react-hot-toast';
 
 const FrameSmartSchedulePlugin = lazy(() =>
@@ -646,15 +647,14 @@ export default function Marketplace({ onNavigateView }: MarketplaceProps) {
                   return (
                     <div key={field.key} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
                       <label style={{ fontSize: 12.5, color: 'var(--ink)' }}>{field.label}</label>
-                      <select
+                      <WestSelect
+                        ariaLabel={field.label}
+                        compact
                         value={String(currentVal)}
-                        onChange={e => setPluginConfig(activeConfigPlugin.id, { [field.key]: e.target.value })}
-                        style={{ height: 30, padding: '0 8px', fontSize: 12, minWidth: 140 }}
-                      >
-                        {(field.options || []).map(opt => (
-                          <option key={opt.value} value={opt.value}>{opt.label}</option>
-                        ))}
-                      </select>
+                        onChange={val => setPluginConfig(activeConfigPlugin.id, { [field.key]: val })}
+                        options={(field.options || []).map(opt => ({ value: String(opt.value), label: opt.label }))}
+                        style={{ height: 30, minHeight: 30, minWidth: 150 }}
+                      />
                     </div>
                   );
                 }

@@ -1,5 +1,8 @@
+import './home-layout.css';
+import { version as buildVersion } from '../../../package.json';
 import MusicConnectionSettings from '../music/MusicConnectionSettings';
 import MusicVisualizerSettings from '../music/MusicVisualizerSettings';
+import ProfileUsage from '../ui/ProfileUsage';
 import HabitModeSettings from './planificacion/HabitModeSettings';
 import AppearanceStudio from '../ui/AppearanceStudio';
 import CommandsSettings from '../ui/CommandsSettings';
@@ -52,6 +55,7 @@ import AnguPluginsSettings from '../ui/AnguPluginsSettings';
 import ScheduleManagerSettings from '../ui/ScheduleManagerSettings';
 import WeatherLocationSettings from '../ui/WeatherLocationSettings';
 import WestWordmark from '../ui/WestWordmark';
+import { deduplicateAppDataMusicCopies, getAudioFilesDbStats, getLocalMusicReferenceStats, purgeRedundantAudioBlobs } from '../../lib/musicDb';
 import {
   getTopPhraseState,
   setTopPhraseText,
@@ -61,21 +65,14 @@ import {
 } from '../../lib/topPhrase';
 import {
   BENTO_WIDGET_CATALOG,
-  DEFAULT_HOME_BENTO,
-  GRID_COLS,
-  HOME_GRID_EDIT_EVENT,
+  requestHomeGridEdit,
   HOME_WIDGETS_EVENT,
   WEATHER_CITIES,
   applyHomeLayoutMode,
-  compactGridLayout,
-  findFirstFreeSlot,
-  getWidgetConstraints,
   loadHomeBento,
-  resolveGridLayout,
   saveHomeBento,
-  sortWidgetsByGrid,
+  toggleHomeWidget,
   type BentoWidgetId,
-  type BentoWidgetItem,
   type HeatmapMonths,
   type HomeBentoConfig,
   type HomeLayoutMode,
@@ -221,7 +218,13 @@ function InfoRow({ label, value, mono, color, last }: { label: string; value: Re
   );
 }
 
-const fmtBytes = (b: number) => b > 1024 * 1024 ? `${(b / 1024 / 1024).toFixed(1)} MB` : b > 1024 ? `${(b / 1024).toFixed(1)} KB` : `${b} B`;
+const fmtBytes = (b: number) => {
+  if (!Number.isFinite(b) || b <= 0) return '0 B';
+  if (b >= 1024 * 1024 * 1024) return `${(b / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  if (b >= 1024 * 1024) return `${(b / (1024 * 1024)).toFixed(1)} MB`;
+  if (b >= 1024) return `${(b / 1024).toFixed(1)} KB`;
+  return `${Math.round(b)} B`;
+};
 
 // ── REAL network measurement (not simulated) ────────────────────────────────
 const LATENCY_URL = 'https://speed.cloudflare.com/__down?bytes=0';
@@ -282,8 +285,8 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
     triggerDriveBackup, exportNotesToGoogleDoc, exportStatsToGoogleSheets,
     events, tasks, notes, clearAllMusicData, addNotification, deleteCompletedTasks,
     exportMusicLibrary, importMusicLibrary,
-    tracks, updateTrack, addTrack, courses, studySessions, plannedSessions, artists, playlists, setNavigateTo,
-  } = useAppSlice(["settings","updateSettings","googleConnected","setGoogleConnected","setCalendarSyncEnabled","lastCalendarSync","setLastCalendarSync","calendarSyncEnabled","triggerCalendarSync","importGoogleEvents","syncCalendarTwoWay","syncTasksTwoWay","triggerTasksSync","importGoogleTasks","loadGoogleProfile","importClassroomCourses","importClassroomAssignments","triggerDriveBackup","exportNotesToGoogleDoc","exportStatsToGoogleSheets","events","tasks","notes","clearAllMusicData","addNotification","deleteCompletedTasks","exportMusicLibrary","importMusicLibrary","tracks","updateTrack","addTrack","courses","studySessions","plannedSessions","artists","playlists","setNavigateTo"]);
+    tracks, updateTrack, addTrack, courses, updateCourse, studySessions, plannedSessions, artists, playlists, setNavigateTo,
+  } = useAppSlice(["settings","updateSettings","googleConnected","setGoogleConnected","setCalendarSyncEnabled","lastCalendarSync","setLastCalendarSync","calendarSyncEnabled","triggerCalendarSync","importGoogleEvents","syncCalendarTwoWay","syncTasksTwoWay","triggerTasksSync","importGoogleTasks","loadGoogleProfile","importClassroomCourses","importClassroomAssignments","triggerDriveBackup","exportNotesToGoogleDoc","exportStatsToGoogleSheets","events","tasks","notes","clearAllMusicData","addNotification","deleteCompletedTasks","exportMusicLibrary","importMusicLibrary","tracks","updateTrack","addTrack","courses","updateCourse","studySessions","plannedSessions","artists","playlists","setNavigateTo"]);
   const [pesoTick, setPesoTick] = useState(0);
 
   const [settingsSearch, setSettingsSearch] = useState('');
@@ -354,6 +357,15 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
   const [appDirs, setAppDirs] = useState<{ label: string; path: string; root?: boolean }[]>([]);
   const [idbUsage, setIdbUsage] = useState<number | null>(null);
   const [storageQuota, setStorageQuota] = useState<number | null>(null);
+  const [diskAudit, setDiskAudit] = useState<{
+    totalBytes: number;
+    cleanableBytes: number;
+    categories: { id: string; label: string; bytes: number; files: number; color: string; cleanable: boolean }[];
+    scannedDirs: string[];
+  } | null>(null);
+  const [diskAuditBusy, setDiskAuditBusy] = useState(false);
+  const [audioDbStats, setAudioDbStats] = useState<{ count: number; bytes: number }>({ count: 0, bytes: 0 });
+  const [optimizingStorage, setOptimizingStorage] = useState(false);
   const bgInputRef = useRef<HTMLInputElement>(null);
   const profilePhotoInputRef = useRef<HTMLInputElement>(null);
   const [dataFolder, setDataFolder] = useState('');
@@ -394,15 +406,149 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
     }
   };
 
-  // Peso de la app: uso de la base de datos IndexedDB (localStorage se mide directo).
+  // Detecta materiales antiguos incrustados como base64 en cursos (>256 KB) para convertirlos a enlace por ruta.
+  const legacyEmbeddedResources = useMemo(() => {
+    let count = 0;
+    let bytes = 0;
+    for (const c of courses) {
+      for (const t of (Array.isArray(c.studyTopics) ? c.studyTopics : [])) {
+        for (const m of (Array.isArray(t?.materials) ? t.materials : [])) {
+          if (m?.type === 'resource' && typeof m.dataUrl === 'string' && m.dataUrl.startsWith('data:') && m.dataUrl.length > 256 * 1024) {
+            count++;
+            bytes += Math.round(m.dataUrl.length * 0.75);
+          }
+        }
+      }
+    }
+    return { count, bytes };
+  }, [courses]);
+
+  const [musicRefStats, setMusicRefStats] = useState<{ linkedExternalCount: number; appDataCopyCount: number; deduplicatableCount: number }>({
+    linkedExternalCount: 0,
+    appDataCopyCount: 0,
+    deduplicatableCount: 0,
+  });
+
+  // Peso de la app: disco real en Tauri + IndexedDB + copias redundantes de audio.
   useEffect(() => {
+    let cancelled = false;
     if (typeof navigator !== 'undefined' && navigator.storage && typeof navigator.storage.estimate === 'function') {
       navigator.storage.estimate().then(e => {
+        if (cancelled) return;
         setIdbUsage(typeof e.usage === 'number' ? e.usage : null);
         setStorageQuota(typeof e.quota === 'number' ? e.quota : null);
-      }).catch(() => { setIdbUsage(null); setStorageQuota(null); });
+      }).catch(() => { if (!cancelled) { setIdbUsage(null); setStorageQuota(null); } });
     }
-  }, []);
+    getAudioFilesDbStats().then(s => { if (!cancelled) setAudioDbStats(s); }).catch(() => {});
+    if (isTauri()) {
+      getLocalMusicReferenceStats(tracks).then(s => { if (!cancelled) setMusicRefStats(s); }).catch(() => {});
+    }
+    if (isTauri() && (activeTab === 'sistema' || pesoTick > 0)) {
+      setDiskAuditBusy(true);
+      invoke<{
+        totalBytes: number;
+        cleanableBytes: number;
+        categories: { id: string; label: string; bytes: number; files: number; color: string; cleanable: boolean }[];
+        scannedDirs: string[];
+      }>('inspect_storage_usage')
+        .then(report => { if (!cancelled) setDiskAudit(report); })
+        .catch(() => {})
+        .finally(() => { if (!cancelled) setDiskAuditBusy(false); });
+    }
+    return () => { cancelled = true; };
+  }, [pesoTick, activeTab, tracks]);
+
+  const handleOptimizeStorage = async () => {
+    if (optimizingStorage) return;
+    setOptimizingStorage(true);
+    let freedTotal = 0;
+    let extractedCount = 0;
+    let dedupTracks = 0;
+    try {
+      // 1) En Tauri: limpiar archivos temporales y cachés regenerables de WebView (nunca datos del usuario)
+      if (isTauri()) {
+        try {
+          const cleanRes = await invoke<{ freedBytes: number; removedFiles: number; skippedLocked: number }>('clean_app_storage');
+          freedTotal += cleanRes?.freedBytes || 0;
+        } catch { /* ignore */ }
+
+        // 2) Purgar copias redundantes de audio en IndexedDB cuando el archivo ya vive en disco
+        const idbRes = await purgeRedundantAudioBlobs(tracks);
+        freedTotal += idbRes.freedBytes;
+
+        // 2b) Eliminar copias antiguas en AppData/music si el archivo original sigue en la carpeta del usuario
+        const dedupRes = await deduplicateAppDataMusicCopies(tracks);
+        if (dedupRes.updates.length > 0) {
+          freedTotal += dedupRes.freedBytes;
+          dedupTracks = dedupRes.updates.length;
+          for (const item of dedupRes.updates) {
+            await updateTrack(item.id, { url: item.url, audioFile: undefined }, true);
+          }
+        }
+
+        // 3) Extraer materiales antiguos en base64 (>256 KB) a archivos reales enlazados por ruta
+        if (legacyEmbeddedResources.count > 0) {
+          try {
+            const archivosDir = await join(await appDataDir(), 'archivos');
+            if (!(await exists(archivosDir))) await mkdir(archivosDir, { recursive: true });
+            for (const c of courses) {
+              const topics = Array.isArray(c.studyTopics) ? c.studyTopics : [];
+              let courseChanged = false;
+              const nextTopics = await Promise.all(topics.map(async (t) => {
+                const mats = Array.isArray(t?.materials) ? t.materials : [];
+                let topicChanged = false;
+                const nextMats = await Promise.all(mats.map(async (m) => {
+                  if (m?.type !== 'resource' || typeof m.dataUrl !== 'string' || !m.dataUrl.startsWith('data:') || m.dataUrl.length <= 256 * 1024) {
+                    return m;
+                  }
+                  try {
+                    const comma = m.dataUrl.indexOf(',');
+                    if (comma < 0) return m;
+                    const bin = atob(m.dataUrl.slice(comma + 1));
+                    const bytes = new Uint8Array(bin.length);
+                    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+                    const safeName = (m.name || 'recurso.bin').replace(/[^a-zA-Z0-9._-]/g, '_');
+                    const dest = await join(archivosDir, `curso_${Date.now()}_${extractedCount}_${safeName}`);
+                    await writeFile(dest, bytes);
+                    extractedCount++;
+                    freedTotal += m.dataUrl.length;
+                    topicChanged = true;
+                    return { ...m, dataUrl: dest };
+                  } catch {
+                    return m;
+                  }
+                }));
+                if (topicChanged) courseChanged = true;
+                return topicChanged ? { ...t, materials: nextMats } : t;
+              }));
+              if (courseChanged) {
+                updateCourse(c.id, { studyTopics: nextTopics });
+              }
+            }
+          } catch { /* ignore */ }
+        }
+      }
+
+      // 4) Limpiar cachés regenerables de horario en navegador/webview
+      await del('owa_sched_images_v3').catch(() => {});
+      localStorage.removeItem('owa_sched_active_image_idx');
+      localStorage.removeItem('owa_sched_images_v3');
+
+      const parts: string[] = [];
+      if (freedTotal > 0) parts.push(`${fmtBytes(freedTotal)} liberados`);
+      if (dedupTracks > 0) parts.push(`${dedupTracks} canción(es) enlazadas sin duplicar`);
+      if (extractedCount > 0) parts.push(`${extractedCount} recurso(s) migrados a enlace por ruta`);
+      addNotification(
+        parts.length > 0 ? `Optimización completada: ${parts.join(' · ')}` : 'Caché temporal limpia. Tu almacenamiento ya estaba optimizado.',
+        'success',
+      );
+      setPesoTick(t => t + 1);
+    } catch {
+      addNotification('No se pudo completar la optimización del almacenamiento', 'error');
+    } finally {
+      setOptimizingStorage(false);
+    }
+  };
 
   // Peso de la app: se calcula una vez por cambio relevante (no en cada render).
   const pesoStats = useMemo(() => {
@@ -562,7 +708,7 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
   // Cargar información real de la app (no del equipo)
   useEffect(() => {
     if (!isTauri()) {
-      setAppInfo({ name: 'West', version: '6.39.0', tauriVersion: '—' });
+      setAppInfo({ name: 'West', version: buildVersion, tauriVersion: '—' });
       return;
     }
     (async () => {
@@ -823,15 +969,15 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
     <div className={isModal ? 'angu-settings-modal' : 'angu-settings-inline-shell'} onClick={e => e.stopPropagation()}>
       {/* ─── Left ANGU Settings Navigation Rail ─── */}
       <aside className="angu-settings-nav" aria-label="Categorías de ajustes">
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '2px 8px 12px' }}>
+        <div className="angu-settings-nav-heading" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '2px 8px 12px' }}>
           <span style={{ fontSize: 15.5, fontWeight: 680, color: 'var(--ink)', letterSpacing: '-0.022em' }}>Ajustes</span>
           <span style={{ fontSize: 10.5, fontFamily: 'var(--font-mono)', color: 'var(--ink-3)', padding: '2px 6px', borderRadius: 5, border: '1px solid var(--line-soft)', background: 'var(--surface-1)' }}>
-            v{appInfo?.version || '6.39.0'}
+            v{appInfo?.version || buildVersion}
           </span>
         </div>
 
         {/* Search input matching [Image #1] */}
-        <div style={{ position: 'relative', marginBottom: 14, padding: '0 4px' }}>
+        <div className="angu-settings-nav-search" style={{ position: 'relative', marginBottom: 14, padding: '0 4px' }}>
           <Search size={13.5} style={{ position: 'absolute', left: 14, top: '50%', transform: 'translateY(-50%)', color: 'var(--ink-3)', pointerEvents: 'none' }} />
           <input
             type="search"
@@ -854,10 +1000,10 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
         </div>
 
         {/* Grouped Navigation Items */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 14, flex: 1 }}>
+        <div className="angu-settings-nav-groups">
           {groupedTabs.map(group => (
-            <div key={group.name} style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-              <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--ink-3)', padding: '2px 10px 4px', letterSpacing: '0.02em' }}>
+            <div key={group.name} className="angu-settings-nav-group">
+              <div className="angu-settings-nav-label" style={{ fontSize: 11, fontWeight: 600, color: 'var(--ink-3)', padding: '2px 10px 4px', letterSpacing: '0.02em' }}>
                 {group.name}
               </div>
               {group.items.map(tab => {
@@ -1043,8 +1189,12 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
                       {GOOGLE_SERVICES.map(s => {
                         const Icon = s.icon;
                         const busy = googleBusy === s.id;
-                        const okLabel = s.id === 'calendar' ? (lastCalendarSync ? `Última: ${new Date(lastCalendarSync).toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' })}` : null)
-                          : s.id === 'tasks' ? (lastTasksSync ? `Última: ${new Date(lastTasksSync).toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' })}` : null)
+                        const fmtSyncTime = (iso: string) => {
+                          const dt = new Date(iso);
+                          return fmtClock(`${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`, settings.timeFormat);
+                        };
+                        const okLabel = s.id === 'calendar' ? (lastCalendarSync ? `Última: ${fmtSyncTime(lastCalendarSync)}` : null)
+                          : s.id === 'tasks' ? (lastTasksSync ? `Última: ${fmtSyncTime(lastTasksSync)}` : null)
                           : serviceResults[s.id];
                         return (
                           <div key={s.id} style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: '14px', borderRadius: 10, background: 'var(--bg-deep)', border: '1px solid var(--border-subtle)', transition: 'border-color 150ms' }}>
@@ -1069,6 +1219,7 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
                     </div>
                   </div>
                 )}
+                <ProfileUsage />
               </section>
             )}
 
@@ -1078,9 +1229,7 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
                 onOpenGridEditor={() => {
                   onClose?.();
                   setNavigateTo('inicio');
-                  window.setTimeout(() => {
-                    window.dispatchEvent(new CustomEvent(HOME_GRID_EDIT_EVENT, { detail: { force: true } }));
-                  }, 45);
+                  requestHomeGridEdit();
                 }}
               />
             )}
@@ -1092,7 +1241,7 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
             {activeTab === 'atajos' && <CommandsSettings />}
 
             {/* Actualizaciones (ANGU Update Dynamics) */}
-            {activeTab === 'actualizaciones' && <AnguUpdatesSettings appVersion={appInfo?.version || '6.39.0'} />}
+            {activeTab === 'actualizaciones' && <AnguUpdatesSettings appVersion={appInfo?.version || buildVersion} />}
 
             {/* Complementos y Bloques (Plugins in Settings) */}
             {activeTab === 'complementos' && <AnguPluginsSettings />}
@@ -1616,6 +1765,15 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
                   </div>
                 </div>
 
+                <div className="bento-card" data-settings-title="Letras sincronizadas" style={{ padding: '20px 22px', border: '1px solid var(--border-subtle)' }}>
+                  <h3 style={{ margin: '0 0 12px', fontSize: 14 }}>Letras sincronizadas</h3>
+                  <div role="group" aria-label="Iluminación de la letra" style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                    {([['phrase', 'Frase por frase'], ['word', 'Palabra por palabra'], ['character', 'Carácter por carácter']] as const).map(([mode, label]) => {
+                      const active = (settings.lyricsHighlightMode || 'character') === mode;
+                      return <button key={mode} type="button" aria-pressed={active} className={active ? 'btn-primary' : 'btn-secondary'} onClick={() => updateSettings({ lyricsHighlightMode: mode })}>{label}</button>;
+                    })}
+                  </div>
+                </div>
                 <MusicVisualizerSettings />
                 <ToolsRepairCard />
                 <LocalDictationCard />
@@ -1979,7 +2137,7 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 16 }}>
                     <InfoRow label="Nombre" value={appInfo?.name || 'West'} mono />
-                    <InfoRow label="Versión" value={appInfo?.version || '6.39.0'} mono />
+                    <InfoRow label="Versión" value={appInfo?.version || buildVersion} mono />
                     <InfoRow label="Tauri" value={appInfo?.tauriVersion || '2.10.2'} mono />
                     <InfoRow label="Entorno" value={isTauri() ? 'Tauri 2 · Windows x64' : 'Navegador web'} mono />
                   </div>
@@ -2023,73 +2181,169 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
                     </span>
                     <div>
                       <h3 style={{ fontSize: 14.5, fontWeight: 600, color: 'var(--text-primary)', fontFamily: 'var(--font-heading)', margin: 0 }}>Peso de la app</h3>
-                      <p style={{ fontSize: 12, color: 'var(--text-tertiary)', marginTop: 2, marginBottom: 0 }}>Distribución del almacenamiento local</p>
+                      <p style={{ fontSize: 12, color: 'var(--text-tertiary)', marginTop: 2, marginBottom: 0 }}>
+                        {isTauri() ? 'Uso real en disco (datos, música, caché y base de datos)' : 'Distribución del almacenamiento local'}
+                      </p>
                     </div>
                   </div>
                   {(() => {
-                    const { grand, rows, barMax, keyCount, idb } = pesoStats;
-                    const quota = storageQuota && storageQuota > 0 ? storageQuota : 0;
+                    const { grand: webGrand, rows: webRows, barMax: webBarMax, keyCount, idb } = pesoStats;
+                    const useDisk = isTauri() && diskAudit && diskAudit.categories.length > 0;
+                    const grand = useDisk ? diskAudit.totalBytes : webGrand;
+                    const rows = useDisk
+                      ? diskAudit.categories.map(c => ({
+                          label: c.label,
+                          size: c.bytes,
+                          color: c.color,
+                          files: c.files,
+                          cleanable: c.cleanable,
+                        }))
+                      : webRows.map(r => ({
+                          label: r.label,
+                          size: r.size,
+                          color: r.color,
+                          files: 0,
+                          cleanable: false,
+                        }));
+                    const barMax = Math.max(1, rows.length ? rows[0].size : webBarMax);
+                    const redundantAudioBytes = isTauri() ? audioDbStats.bytes : 0;
+                    const cleanableEstimate = (diskAudit?.cleanableBytes || 0) + redundantAudioBytes + legacyEmbeddedResources.bytes;
+                    const quota = !useDisk && storageQuota && storageQuota > 0 ? storageQuota : 0;
                     const totalPct = quota > 0 ? Math.min(100, (grand / quota) * 100) : 0;
                     const totalColor = totalPct >= 80 ? '#EF4444' : totalPct >= 55 ? '#F59E0B' : '#10B981';
+
                     return (
                       <>
                         {/* Total weight header */}
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingBottom: 12, borderBottom: '1px solid var(--border-soft)', marginBottom: 16 }}>
-                          <div style={{ display: 'flex', alignItems: 'baseline', gap: 12 }}>
-                            <span style={{ fontSize: 11, fontWeight: 560, color: 'var(--text-tertiary)', letterSpacing: '0.04em', textTransform: 'uppercase' }}>Total</span>
-                            <span style={{ fontSize: 18, fontWeight: 650, color: 'var(--text-primary)', fontFamily: 'var(--font-mono)', letterSpacing: '-0.02em' }}>{fmtBytes(grand)}</span>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', paddingBottom: 12, borderBottom: '1px solid var(--border-soft)', marginBottom: 14 }}>
+                          <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, flexWrap: 'wrap' }}>
+                            <span style={{ fontSize: 11, fontWeight: 560, color: 'var(--text-tertiary)', letterSpacing: '0.04em', textTransform: 'uppercase' }}>
+                              {useDisk ? 'En disco' : 'Total'}
+                            </span>
+                            <span style={{ fontSize: 18, fontWeight: 650, color: 'var(--text-primary)', fontFamily: 'var(--font-mono)', letterSpacing: '-0.02em' }}>
+                              {diskAuditBusy && !diskAudit ? 'Calculando…' : fmtBytes(grand)}
+                            </span>
+                            {cleanableEstimate > 1024 * 1024 && (
+                              <span style={{ fontSize: 11, fontWeight: 600, color: '#F59E0B', background: 'rgba(245,158,11,0.12)', border: '1px solid rgba(245,158,11,0.28)', borderRadius: 999, padding: '2px 8px' }}>
+                                ~{fmtBytes(cleanableEstimate)} recuperables
+                              </span>
+                            )}
                           </div>
-                          <button data-ui-control="" className="btn-secondary" onClick={() => setPesoTick(t => t + 1)} title="Volver a medir" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, height: 28, padding: '0 10px', fontSize: 11.5 }}>
-                            <RefreshCw size={12} /> Actualizar
+                          <button data-ui-control="" className="btn-secondary" disabled={diskAuditBusy} onClick={() => setPesoTick(t => t + 1)} title="Volver a medir" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, height: 28, padding: '0 10px', fontSize: 11.5 }}>
+                            <RefreshCw size={12} className={diskAuditBusy ? 'spin' : undefined} /> {diskAuditBusy ? 'Midiendo…' : 'Actualizar'}
                           </button>
                         </div>
-                        
-                        {/* Storage quota bar */}
+
+                        {/* Direct-path linked local music indicator (0 B inside West) */}
+                        {isTauri() && musicRefStats.linkedExternalCount > 0 && (
+                          <div style={{
+                            marginBottom: 10,
+                            padding: '8px 12px',
+                            borderRadius: 9,
+                            background: 'rgba(16,185,129,0.08)',
+                            border: '1px solid rgba(16,185,129,0.22)',
+                            fontSize: 11.5,
+                            color: 'var(--text-secondary)',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 10,
+                            flexWrap: 'wrap',
+                          }}>
+                            <span>
+                              <strong>{musicRefStats.linkedExternalCount}</strong> canción(es) locales enlazadas directo a su ruta original (sin duplicar).
+                            </span>
+                            <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11, fontWeight: 600, color: '#10B981' }}>
+                              0 B en West
+                            </span>
+                          </div>
+                        )}
+
+                        {/* Optimizable diagnostics banner (redundant IDB audio / legacy AppData copies / base64 files) */}
+                        {(redundantAudioBytes > 5 * 1024 * 1024 || musicRefStats.deduplicatableCount > 0 || legacyEmbeddedResources.count > 0) && (
+                          <div style={{
+                            marginBottom: 12,
+                            padding: '10px 12px',
+                            borderRadius: 10,
+                            background: 'rgba(245,158,11,0.08)',
+                            border: '1px solid rgba(245,158,11,0.24)',
+                            fontSize: 11.5,
+                            color: 'var(--text-secondary)',
+                            lineHeight: 1.45,
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: 4,
+                          }}>
+                            {musicRefStats.deduplicatableCount > 0 && (
+                              <div>
+                                • Hay <strong>{musicRefStats.deduplicatableCount} copias antiguas de música</strong> guardadas dentro de AppData cuya canción original sigue en tu carpeta. Pulsa «Optimizar y liberar caché» para enlazarlas por ruta y recuperar ese espacio.
+                              </div>
+                            )}
+                            {redundantAudioBytes > 5 * 1024 * 1024 && (
+                              <div>
+                                • Se detectaron <strong>{audioDbStats.count} copias duplicadas de audio</strong> ({fmtBytes(redundantAudioBytes)}) en IndexedDB que ya existen en tu carpeta de música.
+                              </div>
+                            )}
+                            {legacyEmbeddedResources.count > 0 && (
+                              <div>
+                                • Hay <strong>{legacyEmbeddedResources.count} recurso(s) antiguo(s)</strong> ({fmtBytes(legacyEmbeddedResources.bytes)}) incrustados en cursos que pueden convertirse a enlaces directos sin duplicación.
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        {/* Storage quota bar (web mode) */}
                         {quota > 0 && (
-                          <div style={{ marginBottom: 18 }}>
+                          <div style={{ marginBottom: 16 }}>
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
                               <span style={{ fontSize: 11, fontWeight: 560, color: 'var(--text-tertiary)' }}>Uso de almacenamiento</span>
                               <span style={{ fontSize: 11.5, fontWeight: 600, fontFamily: 'var(--font-mono)', color: 'var(--text-secondary)' }}>{totalPct.toFixed(1)}% de {fmtBytes(quota)}</span>
                             </div>
                             <div style={{ height: 6, borderRadius: 999, background: 'var(--bg-deep)', border: '1px solid var(--border-soft)', overflow: 'hidden' }}>
-                              <div style={{ 
-                                height: '100%', 
-                                width: `${Math.max(0.8, totalPct)}%`, 
-                                borderRadius: 999, 
+                              <div style={{
+                                height: '100%',
+                                width: `${Math.max(0.8, totalPct)}%`,
+                                borderRadius: 999,
                                 background: totalColor,
                                 transition: 'width 400ms cubic-bezier(0.22, 1, 0.36, 1)',
                               }} />
                             </div>
                           </div>
                         )}
-                        
+
                         {/* Categories breakdown */}
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                           {rows.map(r => {
                             const pct = grand > 0 ? (r.size / grand) * 100 : 0;
                             const barPct = barMax > 0 ? (r.size / barMax) * 100 : 0;
                             return (
-                              <div key={r.label} style={{ 
-                                background: 'var(--bg-deep)', 
-                                border: '1px solid var(--border-subtle)', 
-                                borderRadius: 8, 
+                              <div key={r.label} style={{
+                                background: 'var(--bg-deep)',
+                                border: '1px solid var(--border-subtle)',
+                                borderRadius: 8,
                                 padding: '10px 12px',
                               }}>
                                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6, gap: 10 }}>
                                   <span style={{ fontSize: 12, fontWeight: 500, color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>
                                     <span style={{ width: 8, height: 8, borderRadius: 2, background: r.color, flexShrink: 0 }} />
-                                    {r.label}
+                                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{r.label}</span>
+                                    {r.cleanable && (
+                                      <span style={{ fontSize: 10, fontWeight: 600, color: '#F59E0B', background: 'rgba(245,158,11,0.12)', borderRadius: 4, padding: '1px 5px', flexShrink: 0 }}>
+                                        Limpiable
+                                      </span>
+                                    )}
                                   </span>
                                   <span style={{ fontSize: 11, fontFamily: 'var(--font-mono)', color: 'var(--text-muted)', flexShrink: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
+                                    {r.files > 0 && <span style={{ opacity: 0.7 }}>{r.files} arch.</span>}
                                     <span style={{ color: 'var(--text-primary)' }}>{fmtBytes(r.size)}</span>
                                     <span>{pct.toFixed(1)}%</span>
                                   </span>
                                 </div>
                                 <div style={{ height: 4, borderRadius: 999, background: 'var(--bg-surface)', overflow: 'hidden' }}>
-                                  <div style={{ 
-                                    height: '100%', 
-                                    width: `${Math.max(2, barPct)}%`, 
-                                    borderRadius: 999, 
+                                  <div style={{
+                                    height: '100%',
+                                    width: `${Math.max(2, barPct)}%`,
+                                    borderRadius: 999,
                                     background: r.color,
                                     transition: 'width 400ms cubic-bezier(0.22, 1, 0.36, 1)',
                                   }} />
@@ -2098,23 +2352,29 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
                             );
                           })}
                         </div>
-                        
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginTop: 12, paddingTop: 10, borderTop: '1px solid var(--border-soft)' }}>
+
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--border-soft)' }}>
                           <span style={{ fontSize: 11, color: 'var(--text-muted)', lineHeight: 1.5 }}>
-                            {keyCount} claves · {idb > 0 ? `IndexedDB: ${fmtBytes(idb)}` : 'IndexedDB no disponible'}
+                            {keyCount} claves · {idb > 0 ? `IndexedDB: ${fmtBytes(idb)}` : 'Recursos de cursos vinculados por ruta (sin duplicar)'}
                           </span>
-                          <button data-ui-control="" className="btn-secondary" onClick={() => {
-                            if (!confirm('¿Limpiar caché temporal? Las imágenes de horario y datos regenerables se eliminarán. Tus canciones, notas y descargas no se verán afectadas.')) return;
-                            del('owa_sched_images_v3').then(() => {
-                              addNotification('Caché temporal limpiado correctamente', 'success');
-                              setPesoTick(t => t + 1);
-                            }).catch(() => {
-                              addNotification('No se pudo limpiar la caché de imágenes', 'error');
-                            });
-                            localStorage.removeItem('owa_sched_active_image_idx');
-                            localStorage.removeItem('owa_sched_images_v3');
-                          }} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, height: 28, padding: '0 10px', fontSize: 11.5, borderColor: 'rgba(239,68,68,0.28)', color: '#EF4444' }}>
-                            <RefreshCw size={12} /> Limpiar caché temporal
+                          <button
+                            data-ui-control=""
+                            className="btn-secondary"
+                            disabled={optimizingStorage}
+                            onClick={handleOptimizeStorage}
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 6,
+                              height: 30,
+                              padding: '0 12px',
+                              fontSize: 11.5,
+                              fontWeight: 600,
+                              borderColor: cleanableEstimate > 1024 * 1024 ? 'rgba(245,158,11,0.4)' : 'var(--border-subtle)',
+                              color: cleanableEstimate > 1024 * 1024 ? '#F59E0B' : 'var(--text-primary)',
+                            }}
+                          >
+                            <Sparkles size={12} /> {optimizingStorage ? 'Optimizando…' : 'Optimizar y liberar caché'}
                           </button>
                         </div>
                       </>
@@ -2871,18 +3131,6 @@ function InicioSettingsSection({ onOpenGridEditor }: { onOpenGridEditor?: () => 
   const [bento, setBento] = useState<HomeBentoConfig>(loadHomeBento);
   const bentoRef = useRef(bento);
   bentoRef.current = bento;
-  const [selectedId, setSelectedId] = useState<BentoWidgetId | null>(null);
-  const previewGridRef = useRef<HTMLDivElement>(null);
-  const [previewDrag, setPreviewDrag] = useState<{
-    id: BentoWidgetId;
-    startX: number;
-    startY: number;
-    orig: BentoWidgetItem;
-    target: { x: number; y: number };
-    moved: boolean;
-  } | null>(null);
-  const previewTargetRef = useRef<{ x: number; y: number } | null>(null);
-
   useEffect(() => {
     const syncPhrase = () => {
       const st = getTopPhraseState();
@@ -2913,157 +3161,13 @@ function InicioSettingsSection({ onOpenGridEditor }: { onOpenGridEditor?: () => 
     saveHomeBento(next);
   }, []);
 
-  useEffect(() => {
-    if (!previewDrag) return;
-    const { id, startX, startY, orig } = previewDrag;
-    previewTargetRef.current = previewDrag.target;
+  const toggleWidget = (id: BentoWidgetId) => {
+    const current = bentoRef.current;
+    const next = toggleHomeWidget(current, id);
+    if (next !== current) commitBento(next);
+  };
 
-    const onMove = (ev: PointerEvent) => {
-      const rect = previewGridRef.current?.getBoundingClientRect();
-      const totalW = rect?.width || 600;
-      const colStep = totalW / GRID_COLS;
-      const rowStep = 19; // 16px row + 3px gap
-      const dx = ev.clientX - startX;
-      const dy = ev.clientY - startY;
-      const moved = Math.abs(dx) > 4 || Math.abs(dy) > 4;
-      const nextX = Math.max(0, Math.min(GRID_COLS - orig.w, orig.x + Math.round(dx / colStep)));
-      const nextY = Math.max(0, orig.y + Math.round(dy / rowStep));
-      const prev = previewTargetRef.current;
-      if (prev && prev.x === nextX && prev.y === nextY) return;
-      previewTargetRef.current = { x: nextX, y: nextY };
-      setPreviewDrag(cur => (cur ? { ...cur, target: { x: nextX, y: nextY }, moved: cur.moved || moved } : null));
-    };
-
-    const onUp = () => {
-      const finalTarget = previewTargetRef.current;
-      if (finalTarget && (finalTarget.x !== orig.x || finalTarget.y !== orig.y)) {
-        const cur = bentoRef.current;
-        const resolved = resolveGridLayout(
-          cur.widgets.map(w => (w.id === id ? { ...w, x: finalTarget.x, y: finalTarget.y } : w)),
-          id,
-          orig
-        );
-        commitBento({
-          ...cur,
-          widgets: resolved,
-          layoutMode: 'custom',
-          customWidgets: resolved.map(item => ({ ...item })),
-        });
-      }
-      previewTargetRef.current = null;
-      setPreviewDrag(null);
-    };
-
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-    window.addEventListener('pointercancel', onUp);
-    return () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', onUp);
-    };
-  }, [previewDrag?.id, commitBento]);
-
-  const toggleWidget = useCallback((id: BentoWidgetId) => {
-    const curBento = bentoRef.current;
-    const enabledItems = curBento.widgets.filter(w => w.enabled);
-    const cur = curBento.widgets.find(w => w.id === id);
-    if (!cur) return;
-    if (cur.enabled && enabledItems.length <= 1) return;
-
-    const meta = BENTO_WIDGET_CATALOG.find(c => c.id === id);
-    let nextWidgets = curBento.widgets.map(w => {
-      if (w.id !== id) return w;
-      if (w.enabled) return { ...w, enabled: false };
-      const targetW = w.w || meta?.defaultRect.w || 4;
-      const targetH = w.h || meta?.defaultRect.h || 3;
-      const slot = findFirstFreeSlot(enabledItems, targetW, targetH);
-      return { ...w, enabled: true, x: slot.x, y: slot.y, w: targetW, h: targetH };
-    });
-    nextWidgets = resolveGridLayout(nextWidgets, !cur.enabled ? id : undefined);
-    commitBento({
-      ...curBento,
-      widgets: nextWidgets,
-      layoutMode: 'custom',
-      customWidgets: nextWidgets.map(item => ({ ...item })),
-    });
-    if (!cur.enabled) setSelectedId(id);
-    else if (selectedId === id) setSelectedId(null);
-  }, [commitBento, selectedId]);
-
-  const adjustSize = useCallback((id: BentoWidgetId, axis: 'w' | 'h', delta: number) => {
-    const curBento = bentoRef.current;
-    const limits = getWidgetConstraints(id);
-    const nextWidgets = resolveGridLayout(
-      curBento.widgets.map(w => {
-        if (w.id !== id) return w;
-        if (axis === 'w') {
-          const nw = Math.max(limits.minW, Math.min(limits.maxW, w.w + delta));
-          const nx = Math.min(w.x, GRID_COLS - nw);
-          return { ...w, x: Math.max(0, nx), w: nw };
-        }
-        const nh = Math.max(limits.minH, Math.min(limits.maxH, w.h + delta));
-        return { ...w, h: nh };
-      }),
-      id
-    );
-    commitBento({
-      ...curBento,
-      widgets: nextWidgets,
-      layoutMode: 'custom',
-      customWidgets: nextWidgets.map(item => ({ ...item })),
-    });
-  }, [commitBento]);
-
-  const nudgePosition = useCallback((id: BentoWidgetId, dx: number, dy: number) => {
-    const curBento = bentoRef.current;
-    const orig = curBento.widgets.find(w => w.id === id);
-    if (!orig || !orig.enabled) return;
-    const nx = Math.max(0, Math.min(GRID_COLS - orig.w, orig.x + dx));
-    const ny = Math.max(0, orig.y + dy);
-    if (nx === orig.x && ny === orig.y) return;
-    const nextWidgets = resolveGridLayout(
-      curBento.widgets.map(w => (w.id === id ? { ...w, x: nx, y: ny } : w)),
-      id,
-      orig
-    );
-    commitBento({
-      ...curBento,
-      widgets: nextWidgets,
-      layoutMode: 'custom',
-      customWidgets: nextWidgets.map(item => ({ ...item })),
-    });
-  }, [commitBento]);
-
-  const previewWidgets = useMemo(() => {
-    if (!previewDrag) return bento.widgets;
-    return resolveGridLayout(
-      bento.widgets.map(w => (w.id === previewDrag.id ? { ...w, x: previewDrag.target.x, y: previewDrag.target.y } : w)),
-      previewDrag.id,
-      previewDrag.orig
-    );
-  }, [bento.widgets, previewDrag]);
-
-  const enabledWidgets = useMemo(
-    () => sortWidgetsByGrid(previewWidgets.filter(w => w.enabled)),
-    [previewWidgets]
-  );
-
-  const selectedWidget = useMemo(
-    () => bento.widgets.find(w => w.id === selectedId && w.enabled) || null,
-    [bento.widgets, selectedId]
-  );
-
-  const previewRows = useMemo(
-    () => Math.max(8, enabledWidgets.reduce((m, w) => Math.max(m, w.y + w.h), 0)),
-    [enabledWidgets]
-  );
-
-  const orderedList = useMemo(() => {
-    const enabled = sortWidgetsByGrid(bento.widgets.filter(w => w.enabled));
-    const disabled = bento.widgets.filter(w => !w.enabled);
-    return [...enabled, ...disabled];
-  }, [bento.widgets]);
+  const enabledCount = bento.widgets.filter(widget => widget.enabled).length;
 
   return (
     <section style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
@@ -3126,7 +3230,7 @@ function InicioSettingsSection({ onOpenGridEditor }: { onOpenGridEditor?: () => 
           <div>
             <h3 style={{ fontSize: 14.5, fontWeight: 600, color: 'var(--ink)', margin: 0 }}>Cuadrícula personalizable en Inicio</h3>
             <p style={{ fontSize: 12, color: 'var(--ink-3)', margin: '3px 0 0' }}>
-              Arrastra los bloques directamente aquí para reordenarlos, pulsa uno para moverlo o redimensionarlo, o abre el lienzo en Inicio.
+              Elige una vista o abre el editor para mover y ajustar los widgets.
             </p>
           </div>
           {onOpenGridEditor && (
@@ -3139,176 +3243,6 @@ function InicioSettingsSection({ onOpenGridEditor }: { onOpenGridEditor?: () => 
               <Grid2X2 size={13.5} />
               Editar cuadrícula en Inicio
             </button>
-          )}
-        </div>
-
-        {/* Vista previa interactiva de 12 columnas (arrastrable + selección + quitar directo) */}
-        <div
-          style={{
-            position: 'relative',
-            padding: 10,
-            borderRadius: 10,
-            border: '1px solid var(--line-strong)',
-            background: 'var(--surface-1)',
-            userSelect: 'none',
-          }}
-        >
-          <div
-            ref={previewGridRef}
-            style={{
-              display: 'grid',
-              gridTemplateColumns: `repeat(${GRID_COLS}, minmax(0, 1fr))`,
-              gridAutoRows: 16,
-              gap: 3,
-              touchAction: 'none',
-            }}
-          >
-            {enabledWidgets.map(w => {
-              const meta = BENTO_WIDGET_CATALOG.find(c => c.id === w.id);
-              const isSel = selectedId === w.id;
-              const isDrag = previewDrag?.id === w.id;
-              return (
-                <div
-                  key={w.id}
-                  role="button"
-                  tabIndex={0}
-                  onPointerDown={e => {
-                    if (e.button !== 0 || (e.target as HTMLElement).closest('button')) return;
-                    e.preventDefault();
-                    setSelectedId(w.id);
-                    const canonical = bentoRef.current.widgets.find(it => it.id === w.id) || w;
-                    setPreviewDrag({
-                      id: w.id,
-                      startX: e.clientX,
-                      startY: e.clientY,
-                      orig: { ...canonical },
-                      target: { x: canonical.x, y: canonical.y },
-                      moved: false,
-                    });
-                  }}
-                  onKeyDown={e => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      setSelectedId(prev => (prev === w.id ? null : w.id));
-                    }
-                  }}
-                  title={`Arrastra para mover · ${meta?.title || w.id} (${w.w}×${w.h})`}
-                  style={{
-                    gridColumn: `${w.x + 1} / span ${w.w}`,
-                    gridRow: `${w.y + 1} / span ${w.h}`,
-                    borderRadius: 6,
-                    border: `1px solid ${isDrag || isSel ? 'var(--accent)' : 'var(--line-strong)'}`,
-                    background: isDrag || isSel
-                      ? 'color-mix(in srgb, var(--accent) 16%, var(--canvas))'
-                      : 'var(--canvas)',
-                    color: isSel ? 'var(--ink)' : 'var(--ink-2)',
-                    fontSize: 10,
-                    fontWeight: 560,
-                    padding: '2px 5px 2px 7px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 4,
-                    overflow: 'hidden',
-                    cursor: isDrag ? 'grabbing' : 'grab',
-                    textAlign: 'left',
-                    minWidth: 0,
-                    zIndex: isDrag ? 8 : isSel ? 4 : 1,
-                    boxShadow: isDrag ? '0 8px 20px rgba(0,0,0,0.2)' : 'none',
-                  }}
-                >
-                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>
-                    {meta?.title || w.id}
-                  </span>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
-                    <span style={{ fontFamily: 'var(--font-mono)', fontSize: 8.5, color: 'var(--ink-3)' }}>
-                      {w.w}×{w.h}
-                    </span>
-                    {enabledWidgets.length > 1 && (
-                      <button
-                        type="button"
-                        className="west-mini-ctrl"
-                        style={{ width: 16, height: 16, borderRadius: 4 }}
-                        title={`Quitar ${meta?.title || w.id}`}
-                        aria-label={`Quitar ${meta?.title || w.id}`}
-                        onClick={e => {
-                          e.stopPropagation();
-                          toggleWidget(w.id);
-                        }}
-                      >
-                        <X size={9.5} />
-                      </button>
-                    )}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-
-          {selectedWidget && (() => {
-            const meta = BENTO_WIDGET_CATALOG.find(c => c.id === selectedWidget.id);
-            const limits = getWidgetConstraints(selectedWidget.id);
-            return (
-              <div
-                style={{
-                  marginTop: 10,
-                  padding: '8px 10px',
-                  borderRadius: 8,
-                  border: '1px solid color-mix(in srgb, var(--accent) 35%, var(--line))',
-                  background: 'var(--canvas)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 10,
-                  flexWrap: 'wrap',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-                  <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--ink)' }}>
-                    {meta?.title || selectedWidget.id}
-                  </span>
-                  <span style={{ fontSize: 10.5, fontFamily: 'var(--font-mono)', color: 'var(--ink-3)' }}>
-                    C{selectedWidget.x + 1}·F{selectedWidget.y + 1} · {selectedWidget.w}×{selectedWidget.h}
-                  </span>
-                </div>
-
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
-                    <button type="button" className="west-mini-ctrl" disabled={selectedWidget.x <= 0} onClick={() => nudgePosition(selectedWidget.id, -1, 0)} title="Mover a la izquierda" aria-label="Mover a la izquierda">←</button>
-                    <button type="button" className="west-mini-ctrl" disabled={selectedWidget.x + selectedWidget.w >= GRID_COLS} onClick={() => nudgePosition(selectedWidget.id, 1, 0)} title="Mover a la derecha" aria-label="Mover a la derecha">→</button>
-                    <button type="button" className="west-mini-ctrl" disabled={selectedWidget.y <= 0} onClick={() => nudgePosition(selectedWidget.id, 0, -1)} title="Subir bloque" aria-label="Subir bloque">↑</button>
-                    <button type="button" className="west-mini-ctrl" onClick={() => nudgePosition(selectedWidget.id, 0, 1)} title="Bajar bloque" aria-label="Bajar bloque">↓</button>
-                  </div>
-                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 3, borderLeft: '1px solid var(--line-soft)', paddingLeft: 6 }}>
-                    <span style={{ fontSize: 10, color: 'var(--ink-3)' }}>Ancho</span>
-                    <button type="button" className="west-mini-ctrl" disabled={selectedWidget.w <= limits.minW} onClick={() => adjustSize(selectedWidget.id, 'w', -1)} aria-label="Reducir ancho"><Minus size={10} /></button>
-                    <button type="button" className="west-mini-ctrl" disabled={selectedWidget.w >= limits.maxW} onClick={() => adjustSize(selectedWidget.id, 'w', 1)} aria-label="Aumentar ancho"><Plus size={10} /></button>
-                  </div>
-                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 3, borderLeft: '1px solid var(--line-soft)', paddingLeft: 6 }}>
-                    <span style={{ fontSize: 10, color: 'var(--ink-3)' }}>Alto</span>
-                    <button type="button" className="west-mini-ctrl" disabled={selectedWidget.h <= limits.minH} onClick={() => adjustSize(selectedWidget.id, 'h', -1)} aria-label="Reducir alto"><Minus size={10} /></button>
-                    <button type="button" className="west-mini-ctrl" disabled={selectedWidget.h >= limits.maxH} onClick={() => adjustSize(selectedWidget.id, 'h', 1)} aria-label="Aumentar alto"><Plus size={10} /></button>
-                  </div>
-                  {enabledWidgets.length > 1 && (
-                    <button
-                      type="button"
-                      className="btn-secondary"
-                      style={{ height: 24, padding: '0 8px', fontSize: 11, color: '#ef4444', borderColor: 'color-mix(in srgb, #ef4444 35%, var(--line))' }}
-                      onClick={() => toggleWidget(selectedWidget.id)}
-                    >
-                      Quitar
-                    </button>
-                  )}
-                </div>
-              </div>
-            );
-          })()}
-
-          {previewRows > 0 && (
-            <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 8, fontSize: 10.5, color: 'var(--ink-3)', fontFamily: 'var(--font-mono)' }}>
-              <span>12 columnas · {enabledWidgets.length} widgets activos</span>
-              <span>Arrastra cualquier bloque o pulsa para editar</span>
-            </div>
           )}
         </div>
 
@@ -3409,160 +3343,24 @@ function InicioSettingsSection({ onOpenGridEditor }: { onOpenGridEditor?: () => 
         </div>
       </div>
 
-      {/* Bloques individuales con dimensiones W × H y activación directa */}
-      <div className="bento-card" style={{ padding: '22px', border: '1px solid var(--border-subtle)', display: 'flex', flexDirection: 'column', gap: 12 }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
-          <div>
-            <h3 style={{ fontSize: 14.5, fontWeight: 600, color: 'var(--ink)', margin: 0 }}>Widgets y tamaño en cuadrícula</h3>
-            <p style={{ fontSize: 12, color: 'var(--ink-3)', margin: '3px 0 0' }}>
-              Activa o quita módulos y ajusta su posición, ancho (1–12 columnas) y alto.
-            </p>
-          </div>
-          <div style={{ display: 'flex', gap: 6 }}>
-            <button
-              type="button"
-              className="btn-secondary"
-              style={{ height: 29, padding: '0 10px', fontSize: 11.5 }}
-              onClick={() => {
-                const compacted = compactGridLayout(bento.widgets);
-                commitBento({
-                  ...bento,
-                  widgets: compacted,
-                  layoutMode: 'custom',
-                  customWidgets: compacted.map(item => ({ ...item })),
-                });
-              }}
-            >
-              Compactar huecos
-            </button>
-            <button
-              type="button"
-              className="btn-secondary"
-              style={{ height: 29, padding: '0 10px', fontSize: 11.5 }}
-              onClick={() => commitBento(applyHomeLayoutMode(bento, 'balanced'))}
-            >
-              Restablecer
-            </button>
-          </div>
-        </div>
-
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {orderedList.map(w => {
-            const meta = BENTO_WIDGET_CATALOG.find(c => c.id === w.id);
-            const limits = getWidgetConstraints(w.id);
-            const isSel = selectedId === w.id;
-            const canDisable = !w.enabled || enabledWidgets.length > 1;
+      <details className="bento-card west-home-widget-settings">
+        <summary>
+          <span><strong>Widgets</strong><small>{enabledCount} activos</small></span>
+        </summary>
+        <div className="west-home-widget-options">
+          {BENTO_WIDGET_CATALOG.map(meta => {
+            const enabled = bento.widgets.some(widget => widget.id === meta.id && widget.enabled);
             return (
-              <div
-                key={w.id}
-                onClick={() => w.enabled && setSelectedId(w.id)}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 12,
-                  padding: '10px 12px',
-                  borderRadius: 9,
-                  border: `1px solid ${isSel ? 'var(--accent)' : 'var(--line)'}`,
-                  background: 'var(--surface-1)',
-                  flexWrap: 'wrap',
-                  opacity: w.enabled ? 1 : 0.72,
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: '1 1 200px' }}>
-                  <input
-                    type="checkbox"
-                    checked={w.enabled}
-                    disabled={!canDisable}
-                    onClick={e => e.stopPropagation()}
-                    onChange={() => toggleWidget(w.id)}
-                    aria-label={`Mostrar ${meta?.title || w.id}`}
-                    style={{ width: 16, height: 16, accentColor: 'var(--accent)', cursor: canDisable ? 'pointer' : 'not-allowed' }}
-                  />
-                  <div style={{ minWidth: 0 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <span style={{ fontSize: 13, fontWeight: 580, color: 'var(--ink)' }}>{meta?.title || w.id}</span>
-                      {w.enabled && (
-                        <span style={{ fontSize: 10, fontFamily: 'var(--font-mono)', color: 'var(--ink-3)' }}>
-                          C{w.x + 1}·F{w.y + 1}
-                        </span>
-                      )}
-                    </div>
-                    <div style={{ fontSize: 11, color: 'var(--ink-3)' }}>{meta?.description}</div>
-                  </div>
-                </div>
-
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0, flexWrap: 'wrap' }} onClick={e => e.stopPropagation()}>
-                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 3, background: 'var(--canvas)', border: '1px solid var(--line)', borderRadius: 6, padding: '2px 4px' }}>
-                    <span style={{ fontSize: 10, color: 'var(--ink-3)', padding: '0 4px' }}>Ancho</span>
-                    <button
-                      type="button"
-                      className="west-mini-ctrl"
-                      disabled={!w.enabled || w.w <= limits.minW}
-                      onClick={() => adjustSize(w.id, 'w', -1)}
-                      aria-label={`Reducir ancho de ${meta?.title || w.id}`}
-                    >
-                      <Minus size={11} />
-                    </button>
-                    <span style={{ fontSize: 11, fontFamily: 'var(--font-mono)', minWidth: 22, textAlign: 'center', color: 'var(--ink)' }}>
-                      {w.w}
-                    </span>
-                    <button
-                      type="button"
-                      className="west-mini-ctrl"
-                      disabled={!w.enabled || w.w >= limits.maxW}
-                      onClick={() => adjustSize(w.id, 'w', 1)}
-                      aria-label={`Aumentar ancho de ${meta?.title || w.id}`}
-                    >
-                      <Plus size={11} />
-                    </button>
-                  </div>
-
-                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 3, background: 'var(--canvas)', border: '1px solid var(--line)', borderRadius: 6, padding: '2px 4px' }}>
-                    <span style={{ fontSize: 10, color: 'var(--ink-3)', padding: '0 4px' }}>Alto</span>
-                    <button
-                      type="button"
-                      className="west-mini-ctrl"
-                      disabled={!w.enabled || w.h <= limits.minH}
-                      onClick={() => adjustSize(w.id, 'h', -1)}
-                      aria-label={`Reducir alto de ${meta?.title || w.id}`}
-                    >
-                      <Minus size={11} />
-                    </button>
-                    <span style={{ fontSize: 11, fontFamily: 'var(--font-mono)', minWidth: 22, textAlign: 'center', color: 'var(--ink)' }}>
-                      {w.h}
-                    </span>
-                    <button
-                      type="button"
-                      className="west-mini-ctrl"
-                      disabled={!w.enabled || w.h >= limits.maxH}
-                      onClick={() => adjustSize(w.id, 'h', 1)}
-                      aria-label={`Aumentar alto de ${meta?.title || w.id}`}
-                    >
-                      <Plus size={11} />
-                    </button>
-                  </div>
-
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    disabled={!canDisable}
-                    onClick={() => toggleWidget(w.id)}
-                    style={{
-                      height: 26,
-                      padding: '0 9px',
-                      fontSize: 11,
-                      color: w.enabled ? 'var(--ink-2)' : 'var(--accent)',
-                    }}
-                  >
-                    {w.enabled ? 'Ocultar' : 'Añadir'}
-                  </button>
-                </div>
-              </div>
+              <label key={meta.id} className="west-home-widget-option">
+                <span><strong>{meta.title}</strong><small>{meta.description}</small></span>
+                <input type="checkbox" role="switch" checked={enabled}
+                  disabled={enabled && enabledCount <= 1}
+                  aria-label={meta.title} onChange={() => toggleWidget(meta.id)} />
+              </label>
             );
           })}
         </div>
-      </div>
+      </details>
     </section>
   );
 }

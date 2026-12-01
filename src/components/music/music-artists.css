@@ -41,7 +41,9 @@
 .music-identity-artist{aspect-ratio:1/1;border-radius:50%;overflow:hidden}
 .music-artists .artist-library-open>.music-identity-artist,.music-discover .discover-artists-grid>button>.music-identity-artist{flex:0 0 auto;inline-size:min(160px,100%);block-size:auto;min-block-size:0;aspect-ratio:1/1}
 
-.artist-catalog-status{font:12px/1.6 var(--font-primary);color:var(--text-secondary);margin:12px 0}.artist-catalog-more{margin:16px 0 24px}
+.artist-catalog-status{font:12px/1.6 var(--font-primary);color:var(--text-secondary);margin:12px 0}
+.music-artists .catalog-pages{flex-wrap:wrap}
+.music-artists .catalog-pages .artist-catalog-more{width:auto;padding-inline:10px;white-space:nowrap}
 
 /* Scope above the legacy discovery img rule: both the slot and pixels are square. */
 .music-studio :is(.music-discover,.music-artists) .music-identity-image>img{width:100%!important;height:100%!important;inline-size:100%!important;block-size:100%!important;min-width:0!important;max-width:none!important;max-height:none!important;aspect-ratio:auto!important;object-fit:cover!important;object-position:center!important;margin:0!important;border-radius:inherit}

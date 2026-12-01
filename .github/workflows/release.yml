@@ -3,18 +3,7 @@ name: West Release
 # Publica una version de West en GitHub Releases y deja listo el manifiesto
 # `latest.json` que la app consulta para ofrecer "Actualizar" dentro de si.
 #
-# Flujo recomendado:
-#   1. Sube los cambios a `main`.
-#   2. Ejecuta este workflow manualmente (Actions -> West Release -> Run) o
-#      crea la etiqueta `v6.27.2` y subela.
-#   3. Cuando la app este abierta, aparecera el aviso "Actualizar".
-
 on:
-  push:
-    branches:
-      - 'versions'
-    tags:
-      - 'v*'
   workflow_dispatch:
     inputs:
       version:
@@ -38,16 +27,13 @@ jobs:
       - name: Repositorio
         uses: actions/checkout@v4
 
-      - name: pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 11
-
       - name: Node
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: pnpm
+
+      - name: pnpm
+        uses: pnpm/action-setup@v4
 
       - name: Dependencias
         run: pnpm install --frozen-lockfile

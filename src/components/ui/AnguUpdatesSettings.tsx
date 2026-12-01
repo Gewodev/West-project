@@ -5,8 +5,9 @@ import {
 } from 'lucide-react';
 import { updaterStore, openUpdateDialog } from '../../lib/updaterStore';
 import { fmtBytes, fmtEta, fmtSpeed } from '../../lib/appUpdater';
-import { useAppSlice } from '../../store/AppContext';
+import { fmtClock, useAppSlice } from '../../store/AppContext';
 import { isTauri } from '../../lib/tauri';
+import WestSelect from './WestSelect';
 import toast from 'react-hot-toast';
 
 export default function AnguUpdatesSettings({ appVersion }: { appVersion: string }) {
@@ -29,15 +30,17 @@ export default function AnguUpdatesSettings({ appVersion }: { appVersion: string
   });
 
   const handleManualCheck = async () => {
+    const now = new Date();
+    const stamp = fmtClock(`${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`, settings.timeFormat);
     if (!isTauri()) {
       toast('En modo desarrollo web, el canal de actualización está simulado como al día.');
-      const stamp = new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
       setLastCheckedAt(`Hoy a las ${stamp}`);
       return;
     }
     await updaterStore.check(true);
-    const stamp = new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
-    const formatted = `Hoy a las ${stamp}`;
+    const doneNow = new Date();
+    const doneStamp = fmtClock(`${String(doneNow.getHours()).padStart(2, '0')}:${String(doneNow.getMinutes()).padStart(2, '0')}`, settings.timeFormat);
+    const formatted = `Hoy a las ${doneStamp}`;
     setLastCheckedAt(formatted);
     try {
       localStorage.setItem('west_last_update_check_ts', formatted);
@@ -221,19 +224,21 @@ export default function AnguUpdatesSettings({ appVersion }: { appVersion: string
               El canal Estable recibe versiones verificadas para uso diario; Beta incluye funciones experimentales.
             </div>
           </div>
-          <select
+          <WestSelect
+            ariaLabel="Canal de distribución"
             value={settings.updateChannel || 'stable'}
-            onChange={e => {
-              const ch = e.target.value === 'beta' ? 'beta' : 'stable';
+            onChange={val => {
+              const ch = val === 'beta' ? 'beta' : 'stable';
               updateSettings({ updateChannel: ch });
               updaterStore.setUpdateChannel(ch);
               void updaterStore.check(true);
             }}
-            style={{ height: 32, padding: '0 28px 0 12px', fontSize: 12.5, minWidth: 215 }}
-          >
-            <option value="stable">Estable (Recomendado)</option>
-            <option value="beta">Beta / Pre-release</option>
-          </select>
+            options={[
+              { value: 'stable', label: 'Estable (Recomendado)' },
+              { value: 'beta', label: 'Beta / Pre-release' },
+            ]}
+            style={{ height: 34, minWidth: 215 }}
+          />
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, padding: '12px 0', borderBottom: '1px solid var(--line-soft)' }}>

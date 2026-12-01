@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { isTauri } from '@tauri-apps/api/core';
 import { getVersion } from '@tauri-apps/api/app';
+import { windowFullscreen } from '../../hooks/useWindowFullscreen';
 import {
   MoreHorizontal,
   ChevronRight,
@@ -174,22 +175,7 @@ export default function NativeAppMenu({
           label: 'Pantalla completa',
           shortcut: 'F11',
           icon: Expand,
-          action: async () => {
-            if (isTauri()) {
-              try {
-                const { getCurrentWindow } = await import('@tauri-apps/api/window');
-                const win = getCurrentWindow();
-                const cur = await win.isFullscreen();
-                await win.setFullscreen(!cur);
-                return;
-              } catch {}
-            }
-            if (document.fullscreenElement) {
-              await document.exitFullscreen?.().catch(() => {});
-            } else {
-              await document.documentElement.requestFullscreen?.().catch(() => {});
-            }
-          },
+          action: windowFullscreen.toggle,
         },
         {
           id: 'win-min',

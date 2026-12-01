@@ -1,17 +1,21 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { CalendarDays, Command, Keyboard, Play, Search, X } from 'lucide-react';
 import {
-  COMMAND_KEYS,
   COMMAND_SHORTCUT_EVENT,
+  buildShortcutString,
+  formatShortcutDisplay,
+  isModifierKey,
+  keyTokenFromEvent,
   readCommandShortcuts,
   saveCommandShortcut,
+  validateShortcut,
 } from '../../lib/commandShortcuts';
 import { APP_COMMANDS, APP_COMMAND_EVENT, COMMAND_META } from './AppCommandsPanel';
 import {
   readScheduleShortcut,
   saveScheduleShortcut,
-  SCHEDULE_SHORTCUTS,
   SCHEDULE_COMMAND_EVENT,
+  SCHEDULE_SHORTCUT_EVENT,
 } from '../../lib/scheduleShortcut';
 
 const groupOf = (id: string) =>
@@ -30,10 +34,10 @@ const WORKSPACE_SHORTCUTS: ReadonlyArray<{ label: string; keys: string[]; hint: 
   { label: 'Salir o cerrar ventana actual', keys: ['Esc'], hint: 'Cierra ajustes, diálogos, buscador y paneles' },
 ];
 
-function KbdCombo({ combo }: { combo: string | string[] }) {
-  const parts = Array.isArray(combo) ? combo : combo.split('+').map(s => s.trim()).filter(Boolean);
+function KbdCombo({ combo, accent = false }: { combo: string | string[]; accent?: boolean }) {
+  const parts = Array.isArray(combo) ? combo : formatShortcutDisplay(combo);
   return (
-    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexShrink: 0, flexWrap: 'wrap' }}>
       {parts.map((part, i) => (
         <kbd
           key={`${part}-${i}`}
@@ -45,9 +49,9 @@ function KbdCombo({ combo }: { combo: string | string[] }) {
             height: 22,
             padding: '0 6px',
             borderRadius: 6,
-            border: '1px solid var(--line-strong)',
-            background: 'var(--surface-1)',
-            color: 'var(--ink)',
+            border: accent ? '1px solid var(--accent)' : '1px solid var(--line-strong)',
+            background: accent ? 'color-mix(in srgb, var(--accent) 16%, var(--canvas))' : 'var(--surface-1)',
+            color: accent ? 'var(--ink)' : 'var(--ink)',
             fontSize: 11,
             fontWeight: 560,
             fontFamily: 'var(--font-mono)',
@@ -62,6 +66,172 @@ function KbdCombo({ combo }: { combo: string | string[] }) {
   );
 }
 
+/**
+ * Interactive hold-until-release chord recorder:
+ * - Click to begin capturing.
+ * - Hold ANY combination of Ctrl / Shift / Alt / Meta + key (or F1–F12).
+ * - Shows every pressed key live; NEVER closes prematurely on the 2nd key.
+ * - Commits ONLY once the user releases the keys (keyup). Escape alone cancels.
+ */
+function ShortcutCaptureBox({
+  ariaLabel,
+  onCommit,
+  onCancel,
+  onInvalid,
+}: {
+  ariaLabel: string;
+  onCommit: (shortcut: string) => void;
+  onCancel: () => void;
+  onInvalid: (msg: string) => void;
+}) {
+  const boxRef = useRef<HTMLDivElement>(null);
+  const heldCodesRef = useRef<Set<string>>(new Set());
+  const peakModsRef = useRef({ ctrl: false, shift: false, alt: false, meta: false });
+  const peakKeyRef = useRef<string | null>(null);
+  const [liveParts, setLiveParts] = useState<string[]>([]);
+  const [hasKey, setHasKey] = useState(false);
+
+  const resetGesture = () => {
+    heldCodesRef.current.clear();
+    peakModsRef.current = { ctrl: false, shift: false, alt: false, meta: false };
+    peakKeyRef.current = null;
+    setLiveParts([]);
+    setHasKey(false);
+  };
+
+  useEffect(() => {
+    boxRef.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation?.();
+
+      // Bare Escape cancels capture immediately
+      if (event.key === 'Escape' && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey) {
+        resetGesture();
+        onCancel();
+        return;
+      }
+
+      if (heldCodesRef.current.size === 0) {
+        peakModsRef.current = { ctrl: false, shift: false, alt: false, meta: false };
+        peakKeyRef.current = null;
+      }
+
+      heldCodesRef.current.add(event.code);
+
+      const mods = {
+        ctrl: peakModsRef.current.ctrl || event.ctrlKey,
+        shift: peakModsRef.current.shift || event.shiftKey,
+        alt: peakModsRef.current.alt || event.altKey,
+        meta: peakModsRef.current.meta || event.metaKey,
+      };
+      peakModsRef.current = mods;
+
+      if (!isModifierKey(event)) {
+        const token = keyTokenFromEvent(event);
+        if (token) {
+          peakKeyRef.current = token;
+        }
+      }
+
+      const previewParts: string[] = [];
+      if (mods.ctrl) previewParts.push('Ctrl');
+      if (mods.shift) previewParts.push('Mayús');
+      if (mods.alt) previewParts.push('Alt');
+      if (mods.meta) previewParts.push('Meta');
+      if (peakKeyRef.current) {
+        previewParts.push(
+          ...formatShortcutDisplay(buildShortcutString({ ctrl: false, shift: false, alt: false, meta: false }, peakKeyRef.current))
+        );
+        setHasKey(true);
+      } else {
+        setHasKey(false);
+      }
+      setLiveParts(previewParts);
+    };
+
+    const onKeyUp = (event: KeyboardEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation?.();
+
+      heldCodesRef.current.delete(event.code);
+
+      // Wait until ALL held keys are released before committing the peak chord
+      if (heldCodesRef.current.size > 0) return;
+
+      const finalKey = peakKeyRef.current;
+      const finalMods = { ...peakModsRef.current };
+      if (!finalKey) {
+        // User pressed and released only modifiers — stay in capture mode with clean prompt
+        resetGesture();
+        return;
+      }
+
+      const candidate = buildShortcutString(finalMods, finalKey);
+      const check = validateShortcut(candidate);
+      resetGesture();
+      if (check.ok) {
+        onCommit(check.normalized);
+      } else {
+        onInvalid(check.error);
+      }
+    };
+
+    const onBlur = () => {
+      resetGesture();
+    };
+
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('keyup', onKeyUp, true);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('keyup', onKeyUp, true);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, [onCancel, onCommit, onInvalid]);
+
+  return (
+    <div
+      ref={boxRef}
+      tabIndex={0}
+      role="textbox"
+      aria-label={ariaLabel}
+      data-editing="true"
+      style={{
+        minHeight: 28,
+        minWidth: 186,
+        padding: '3px 9px',
+        borderRadius: 7,
+        border: '1px solid var(--accent)',
+        background: 'color-mix(in srgb, var(--accent) 8%, var(--canvas))',
+        boxShadow: '0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent)',
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 5,
+        outline: 'none',
+        cursor: 'default',
+      }}
+    >
+      {liveParts.length > 0 ? (
+        <>
+          <KbdCombo combo={liveParts} accent />
+          <span style={{ fontSize: 10, color: 'var(--ink-3)', whiteSpace: 'nowrap' }}>
+            {hasKey ? 'Suelta para guardar' : '+ tecla…'}
+          </span>
+        </>
+      ) : (
+        <span style={{ fontSize: 11, fontFamily: 'var(--font-mono)', color: 'var(--ink-2)', whiteSpace: 'nowrap' }}>
+          Mantén combinación…
+        </span>
+      )}
+    </div>
+  );
+}
+
 export default function CommandsSettings() {
   const [shortcut, setShortcut] = useState(readScheduleShortcut);
   const [keys, setKeys] = useState(readCommandShortcuts);
@@ -71,11 +241,16 @@ export default function CommandsSettings() {
   const [error, setError] = useState('');
 
   useEffect(() => {
-    const refresh = () => setKeys(readCommandShortcuts());
+    const refresh = () => {
+      setKeys(readCommandShortcuts());
+      setShortcut(readScheduleShortcut());
+    };
     window.addEventListener(COMMAND_SHORTCUT_EVENT, refresh);
+    window.addEventListener(SCHEDULE_SHORTCUT_EVENT, refresh);
     window.addEventListener('storage', refresh);
     return () => {
       window.removeEventListener(COMMAND_SHORTCUT_EVENT, refresh);
+      window.removeEventListener(SCHEDULE_SHORTCUT_EVENT, refresh);
       window.removeEventListener('storage', refresh);
     };
   }, []);
@@ -92,8 +267,13 @@ export default function CommandsSettings() {
 
   const save = (id: string, key: string) => {
     try {
-      saveCommandShortcut(id, key);
-      setKeys(readCommandShortcuts());
+      if (id === 'schedule') {
+        saveScheduleShortcut(key);
+        setShortcut(readScheduleShortcut());
+      } else {
+        saveCommandShortcut(id, key, [shortcut]);
+        setKeys(readCommandShortcuts());
+      }
       setEditing(null);
       setError('');
     } catch (e) {
@@ -147,7 +327,7 @@ export default function CommandsSettings() {
           </div>
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 8 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 8 }}>
           {WORKSPACE_SHORTCUTS.map(item => (
             <div
               key={item.label}
@@ -176,13 +356,14 @@ export default function CommandsSettings() {
         </div>
       </div>
 
-      {/* ─── Quick Schedule Peek Shortcut ─── */}
+      {/* ─── Quick Schedule Peek Shortcut (click & hold chord recorder) ─── */}
       <div
         className="bento-card"
         data-settings-title="Horario rápido"
+        data-editing={editing === 'schedule' ? 'true' : undefined}
         style={{
           padding: '15px 20px',
-          border: '1px solid var(--line)',
+          border: editing === 'schedule' ? '1px solid var(--accent)' : '1px solid var(--line)',
           borderRadius: 12,
           background: 'var(--canvas)',
           display: 'flex',
@@ -214,40 +395,79 @@ export default function CommandsSettings() {
               Horario rápido
             </h3>
             <p style={{ margin: '2px 0 0', fontSize: 11.5, color: 'var(--ink-3)' }}>
-              Consulta tu horario flotante desde cualquier vista.
+              Consulta tu horario flotante desde cualquier vista. Haz clic en el atajo para cambiarlo.
             </p>
           </div>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <select
-            aria-label="Atajo del horario"
-            value={shortcut}
-            onChange={e => {
-              saveScheduleShortcut(e.target.value);
-              setShortcut(e.target.value);
-            }}
-            style={{
-              height: 30,
-              padding: '0 10px',
-              borderRadius: 8,
-              border: '1px solid var(--line)',
-              background: 'var(--surface-1)',
-              color: 'var(--ink)',
-              fontSize: 12,
-              fontFamily: 'var(--font-mono)',
-            }}
-          >
-            {SCHEDULE_SHORTCUTS.map(key => (
-              <option key={key}>{key}</option>
-            ))}
-          </select>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+          {editing === 'schedule' ? (
+            <>
+              <ShortcutCaptureBox
+                ariaLabel="Capturar atajo de Horario rápido"
+                onCommit={combo => save('schedule', combo)}
+                onCancel={() => {
+                  setEditing(null);
+                  setError('');
+                }}
+                onInvalid={msg => setError(msg)}
+              />
+              <button
+                type="button"
+                className="btn-secondary"
+                aria-label="Cancelar cambio de atajo del horario"
+                onClick={() => {
+                  setEditing(null);
+                  setError('');
+                }}
+                style={{ width: 26, height: 26, minHeight: 26, padding: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
+              >
+                <X size={12.5} />
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                aria-label="Personalizar atajo de Horario rápido"
+                onClick={() => {
+                  setEditing('schedule');
+                  setError('');
+                }}
+                style={{
+                  background: 'transparent',
+                  border: shortcut !== 'Desactivado' ? 'none' : '1px dashed var(--line-strong)',
+                  borderRadius: 7,
+                  padding: shortcut !== 'Desactivado' ? 0 : '4px 9px',
+                  cursor: 'pointer',
+                  fontSize: 11.5,
+                  color: 'var(--ink-3)',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                }}
+              >
+                {shortcut !== 'Desactivado' ? <KbdCombo combo={shortcut} /> : <span>Asignar</span>}
+              </button>
+              {shortcut !== 'Desactivado' && (
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  aria-label="Quitar atajo de Horario rápido"
+                  title="Quitar atajo"
+                  onClick={() => save('schedule', 'Desactivado')}
+                  style={{ width: 24, height: 24, minHeight: 24, padding: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', color: 'var(--ink-3)' }}
+                >
+                  <X size={11.5} />
+                </button>
+              )}
+            </>
+          )}
           <button
             type="button"
             className="btn-secondary"
-            style={{ height: 30, padding: '0 11px', fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 5 }}
+            style={{ height: 28, padding: '0 10px', fontSize: 11.5, display: 'inline-flex', alignItems: 'center', gap: 5 }}
             onClick={() => window.dispatchEvent(new Event(SCHEDULE_COMMAND_EVENT))}
           >
-            <Play size={11.5} strokeWidth={1.8} /> Abrir
+            <Play size={11} strokeWidth={1.8} /> Abrir
           </button>
         </div>
       </div>
@@ -289,7 +509,7 @@ export default function CommandsSettings() {
                 Acciones y atajos personalizados
               </h3>
               <p style={{ margin: '2px 0 0', fontSize: 11.5, color: 'var(--ink-3)' }}>
-                Ejecuta una acción o asígnale una combinación propia (Ctrl + Alt + letra).
+                Haz clic en un atajo, mantén tu combinación (Ctrl, Shift, Alt, Ctrl+Shift, Ctrl+Alt, F1–F12…) y suelta para guardar.
               </p>
             </div>
           </div>
@@ -368,13 +588,14 @@ export default function CommandsSettings() {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
           {commands.map(([id, label]) => {
             const Icon = COMMAND_META[id].icon;
-            const key = keys[id] && keys[id] !== 'Desactivado' ? keys[id] : null;
+            const currentVal = id === 'schedule' ? shortcut : keys[id];
+            const key = currentVal && currentVal !== 'Desactivado' ? currentVal : null;
             const isEditing = editing === id;
 
             return (
               <article
                 key={id}
-                data-editing={isEditing}
+                data-editing={isEditing ? 'true' : undefined}
                 style={{
                   display: 'flex',
                   alignItems: 'center',
@@ -429,106 +650,69 @@ export default function CommandsSettings() {
                   </span>
                 </button>
 
-                {id === 'schedule' ? (
-                  <KbdCombo combo={shortcut === 'Desactivado' ? ['Sin atajo'] : shortcut} />
-                ) : (
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
-                    {isEditing ? (
-                      <>
-                        <input
-                          autoFocus
-                          readOnly
-                          aria-label={'Capturar atajo de ' + label}
-                          value="Pulsa Ctrl + Alt + letra"
-                          style={{
-                            height: 27,
-                            width: 158,
-                            padding: '0 8px',
-                            borderRadius: 7,
-                            border: '1px solid var(--accent)',
-                            background: 'var(--canvas)',
-                            color: 'var(--ink)',
-                            fontSize: 11.5,
-                            fontFamily: 'var(--font-mono)',
-                            textAlign: 'center',
-                          }}
-                          onKeyDown={event => {
-                            event.stopPropagation();
-                            event.preventDefault();
-                            if (event.key === 'Escape') {
-                              setEditing(null);
-                              setError('');
-                              return;
-                            }
-                            if (['Control', 'Alt', 'Shift', 'Meta'].includes(event.key)) return;
-                            const nextKey = 'Ctrl+Alt+' + event.code.slice(3);
-                            if (
-                              event.ctrlKey &&
-                              event.altKey &&
-                              !event.shiftKey &&
-                              !event.metaKey &&
-                              !event.getModifierState('AltGraph') &&
-                              /^Key[A-Z]$/.test(event.code) &&
-                              COMMAND_KEYS.includes(nextKey)
-                            ) {
-                              save(id, nextKey);
-                            } else {
-                              setError('Usa Ctrl + Alt y una letra. H está reservado para el horario.');
-                            }
-                          }}
-                        />
+                <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
+                  {isEditing ? (
+                    <>
+                      <ShortcutCaptureBox
+                        ariaLabel={'Capturar atajo de ' + label}
+                        onCommit={combo => save(id, combo)}
+                        onCancel={() => {
+                          setEditing(null);
+                          setError('');
+                        }}
+                        onInvalid={msg => setError(msg)}
+                      />
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        aria-label="Cancelar cambio de atajo"
+                        onClick={() => {
+                          setEditing(null);
+                          setError('');
+                        }}
+                        style={{ width: 26, height: 26, minHeight: 26, padding: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
+                      >
+                        <X size={12.5} />
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        aria-label={'Personalizar atajo de ' + label}
+                        onClick={() => {
+                          setEditing(id);
+                          setError('');
+                        }}
+                        style={{
+                          background: 'transparent',
+                          border: key ? 'none' : '1px dashed var(--line-strong)',
+                          borderRadius: 7,
+                          padding: key ? 0 : '4px 9px',
+                          cursor: 'pointer',
+                          fontSize: 11.5,
+                          color: 'var(--ink-3)',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                        }}
+                      >
+                        {key ? <KbdCombo combo={key} /> : <span>Asignar</span>}
+                      </button>
+                      {key && (
                         <button
                           type="button"
                           className="btn-secondary"
-                          aria-label="Cancelar cambio de atajo"
-                          onClick={() => {
-                            setEditing(null);
-                            setError('');
-                          }}
-                          style={{ width: 26, height: 26, minHeight: 26, padding: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
+                          aria-label={'Quitar atajo de ' + label}
+                          title="Quitar atajo"
+                          onClick={() => save(id, 'Desactivado')}
+                          style={{ width: 24, height: 24, minHeight: 24, padding: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', color: 'var(--ink-3)' }}
                         >
-                          <X size={12.5} />
+                          <X size={11.5} />
                         </button>
-                      </>
-                    ) : (
-                      <>
-                        <button
-                          type="button"
-                          aria-label={'Personalizar atajo de ' + label}
-                          onClick={() => {
-                            setEditing(id);
-                            setError('');
-                          }}
-                          style={{
-                            background: 'transparent',
-                            border: key ? 'none' : '1px dashed var(--line-strong)',
-                            borderRadius: 7,
-                            padding: key ? 0 : '4px 9px',
-                            cursor: 'pointer',
-                            fontSize: 11.5,
-                            color: 'var(--ink-3)',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                          }}
-                        >
-                          {key ? <KbdCombo combo={key} /> : <span>Asignar</span>}
-                        </button>
-                        {key && (
-                          <button
-                            type="button"
-                            className="btn-secondary"
-                            aria-label={'Quitar atajo de ' + label}
-                            title="Quitar atajo"
-                            onClick={() => save(id, 'Desactivado')}
-                            style={{ width: 24, height: 24, minHeight: 24, padding: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', color: 'var(--ink-3)' }}
-                          >
-                            <X size={11.5} />
-                          </button>
-                        )}
-                      </>
-                    )}
-                  </div>
-                )}
+                      )}
+                    </>
+                  )}
+                </div>
               </article>
             );
           })}
@@ -542,7 +726,7 @@ export default function CommandsSettings() {
 
         {editing && (
           <p role="status" style={{ margin: 0, fontSize: 11.5, color: 'var(--ink-2)' }}>
-            Pulsa tu combinación (Ctrl + Alt + letra). Escape cancela; los atajos repetidos se rechazan.
+            Mantén pulsadas todas las teclas de tu combinación (ej. Ctrl + Shift + N, Ctrl + Alt + T, Alt + G, F4…) y suéltalas para guardar. Escape cancela.
           </p>
         )}
         {error && (
@@ -554,4 +738,3 @@ export default function CommandsSettings() {
     </section>
   );
 }
-

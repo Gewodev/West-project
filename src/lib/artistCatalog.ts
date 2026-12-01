@@ -17,11 +17,10 @@ export async function corroboratedTitles(artist:MusicEntity,anchors:MusicSong[],
 }
 export function artistSongMatches(song:MusicSong,artist:MusicEntity,titles?:Set<string>){
  const ids=song.artistIds?.length?song.artistIds:song.artistId?[song.artistId]:[];
- const credited=ids.includes(artist.id),corroborated=creditedArtist(song.artist,artist.name)&&!!titles?.has(titleKey(song.title));
+ const credited=ids.includes(artist.id),corroborated=!ids.length&&creditedArtist(song.artist,artist.name)&&!!titles?.has(titleKey(song.title));
  // No substring matching, view-count guesses, cover/remix uploads, or a different homonym's channel.
  if(!credited&&!corroborated)return false;
  if(partitionedRecording(song.title))return false;
- if(song.playCount!==undefined&&song.playCount<1000)return false;
  // Complete provider credit IDs prove collaborations even when a second catalog is incomplete.
  // Text-only legacy associations still need corroboration above; absent counts are not invented.
  return true;
@@ -29,14 +28,13 @@ export function artistSongMatches(song:MusicSong,artist:MusicEntity,titles?:Set<
 export async function filterArtistCatalog(artist:MusicEntity,songs:MusicSong[],signal?:AbortSignal){
  const anchors=songs.filter(song=>artistSongMatches(song,artist));
  const titles=await corroboratedTitles(artist,anchors,signal);
- return uniqueArtistRecordings(songs.filter(song=>artistSongMatches(song,artist,titles))).sort((a,b)=>(b.playCount||0)-(a.playCount||0));
+ return orderArtistSongs(songs.filter(song=>artistSongMatches(song,artist,titles)));
 }
 
-/** A bounded default selection; unknown popularity keeps provider order, never fabricated counts. */
-export function featuredArtistSongs<T extends {title:string;duration:number;playCount?:number;catalogPlayCount?:number}>(songs:T[],limit=24):T[]{
+/** Unknown popularity keeps provider order. Identity and popularity are independent. */
+export function orderArtistSongs<T extends {title:string;duration:number;playCount?:number;catalogPlayCount?:number}>(songs:T[]):T[]{
  const count=(song:T)=>song.playCount??song.catalogPlayCount;
- return uniqueArtistRecordings(songs).filter(song=>(count(song)??Infinity)>=10000)
-  .map((song,index)=>({song,index})).sort((a,b)=>(count(b.song)??0)-(count(a.song)??0)||a.index-b.index).slice(0,limit).map(row=>row.song);
+ return uniqueArtistRecordings(songs).sort((a,b)=>(count(b)??0)-(count(a)??0));
 }
 
 export async function searchArtistSongs(artist:MusicEntity,query:string,signal:AbortSignal){

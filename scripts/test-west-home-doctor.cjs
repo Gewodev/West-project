@@ -1,0 +1,179 @@
+const assert = require('node:assert/strict');
+const { chromium } = require(process.env.WEST_PLAYWRIGHT_PATH || 'playwright');
+const base = process.env.WEST_QA_URL || 'http://127.0.0.1:1450';
+async function run() {
+  const browser = await chromium.launch({ channel: 'msedge', headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1366, height: 800 } });
+    page.setDefaultTimeout(15000);
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.route('**/*', route => route.request().url().startsWith(base) ? route.continue() : route.abort());
+    await page.addInitScript(() => {
+      if (sessionStorage.getItem('west-doctor-sample')) return;
+      const today = '2026-11-16';
+      const settings = { notifications: false, navigationMode: 'pinned', musicOffline: true, pomodoroTime: 1500 };
+      localStorage.setItem('owa_studio_data',JSON.stringify({
+        _savedAt: Date.now(), settings, habits: [{ id:'water-legacy', name:'Agua', metricKind:'water', dailyGoal:8, amountOn:{[today]:1250}, completedOn:[today] }],
+        weeklyStudyTime:{[today]:1260,'2026-11-15':960},
+        tasks: [
+          {id:'upcoming-delivery',title:'Entrega de prueba',dueDate:'2026-11-18',course:'Física',status:'pendiente'},
+          {id:'later-delivery',title:'Entrega fuera del intervalo',dueDate:'2026-11-30',course:'Física',status:'pendiente'},
+        ],
+      }));
+      localStorage.setItem('apheka_route_v2',JSON.stringify({view:'inicio',courseId:null}));
+      localStorage.setItem('owa_planner_v3', JSON.stringify({
+        classes: [], updatedAt: Date.now(), events: [
+          { id: 'doctor-current', title: 'Bloque en curso de prueba', date: today, startTime: '13:00', durationMinutes: 120, color: '#068654' },
+          { id: 'doctor-next', title: 'Bloque siguiente de prueba', date: today, startTime: '15:00', durationMinutes: 60, color: '#0761ad' },
+        ],
+      }));
+      localStorage.setItem('west_home_bento_v9',JSON.stringify({
+        density:'balanced',layoutMode:'custom',weatherCityId:'lima',updatedAt:Date.now(),widgets:[
+          {id:'pomodoro_rapido',enabled:true,x:0,y:0,w:3,h:3},
+          {id:'agua_ejercicio',enabled:true,x:3,y:0,w:3,h:2},
+          {id:'meta_diaria',enabled:true,x:6,y:0,w:6,h:4},
+          {id:'horario_tiempo_real',enabled:true,x:0,y:4,w:12,h:2},
+          {id:'entregas_semana',enabled:true,x:0,y:6,w:5,h:3},
+          {id:'progreso_semanal',enabled:true,x:5,y:6,w:7,h:2},
+        ],
+      }));
+      sessionStorage.setItem('west-doctor-sample','1');
+    });
+    await page.clock.setFixedTime(new Date(2026, 10, 16, 14, 0));
+    await page.goto(base, { waitUntil: 'domcontentloaded' });
+    const agua = page.locator('[data-widget-id="agua_ejercicio"]');
+    await agua.waitFor();
+    assert.match(await agua.innerText(), /5\s*\/\s*8\s*vasos/, 'Inicio debe convertir el registro previo de 1250 ml a 5 vasos');
+    await agua.getByRole('button', { name: 'Registrar un vaso de agua' }).click();
+    assert.match(await agua.innerText(), /6\s*\/\s*8\s*vasos/);
+    await agua.getByRole('button', { name: 'Registrar diez minutos de ejercicio' }).click();
+    assert.match(await agua.innerText(), /10\s*\/\s*30\s*min/, 'El primer registro cuenta al crear el hábito');
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await agua.waitFor();
+    assert.match(await agua.innerText(), /6\s*\/\s*8\s*vasos/, 'El vaso registrado persiste al reiniciar');
+    assert.match(await agua.innerText(), /10\s*\/\s*30\s*min/);
+    const horario = page.getByRole('region', { name: 'Horario de hoy' });
+    const deadlines = page.getByRole('region', {name:'Entregas de la semana'});
+    const rhythm = page.getByRole('region',{name:'Ritmo semanal'});
+    await rhythm.getByText('2/7 días activos').waitFor();
+    assert.equal(await rhythm.locator('svg circle').count(),7);
+    await deadlines.getByRole('button',{name:/Entrega de prueba/}).waitFor();
+    assert.equal(await deadlines.getByText('Entrega fuera del intervalo').count(),0);
+    await horario.getByRole('button', { name: /En curso.*Bloque en curso de prueba/i }).waitFor();
+    await horario.getByRole('button', { name: /Siguiente.*Bloque siguiente de prueba/i }).waitFor();
+    await horario.getByText('Quedan 1 h', { exact: true }).waitFor();
+    await horario.getByRole('progressbar', { name: 'Progreso del bloque en curso' }).waitFor();
+    await horario.getByRole('button', { name: 'Ver horario completo' }).click();
+    await page.getByRole('heading', { name: 'Horario', exact: true }).waitFor();
+    assert.equal(await page.getByRole('heading', {name:'Horario semanal'}).count(), 0);
+    assert.equal(await page.getByRole('button', {name:'Configurar bloques'}).count(),0);
+    await page.locator('aside').first().getByRole('button', { name: 'Inicio', exact: true }).click();
+    await horario.waitFor();
+    for (const width of [1366, 900, 720, 520]) {
+      await page.setViewportSize({width,height:760});
+      const pomodoro = page.locator('[data-widget-id="pomodoro_rapido"]');
+      const start = pomodoro.getByRole('button', {name:'Iniciar temporizador'});
+      await start.waitFor();
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      for (const control of [start, agua.getByRole('button', { name: 'Registrar un vaso de agua' }), horario.getByRole('button', { name: 'Ver horario completo' })]) {
+        const geometry = await control.evaluate(element => {
+          const card = element.closest('article').getBoundingClientRect();
+          const rect = element.getBoundingClientRect();
+          return { card: card.toJSON(), control: rect.toJSON(), margin: Math.min(rect.left - card.left, card.right - rect.right, rect.top - card.top, card.bottom - rect.bottom) };
+        });
+        assert.ok(geometry.margin >= 5, `Control fuera de margen a ${width} px: ${JSON.stringify(geometry)}`);
+      }
+    }
+    await page.locator('[data-widget-id="pomodoro_rapido"]').getByRole('button', {name:'Iniciar temporizador'}).click();
+    await page.locator('[data-widget-id="pomodoro_rapido"]').getByRole('button', {name:'Pausar temporizador'}).click();
+    assert.deepEqual(errors, []);
+    const clean = await browser.newPage({ viewport: { width: 1366, height: 800 } });
+    clean.on('pageerror', error => errors.push(error.message));
+    await clean.route('**/*', route => route.request().url().startsWith(base) ? route.continue() : route.abort());
+    await clean.route('https://api.open-meteo.com/**', route => route.fulfill({
+      headers: { 'access-control-allow-origin': '*' },
+      json: { current: { temperature_2m: 18, apparent_temperature: 18, relative_humidity_2m: 45, weather_code: 2, wind_speed_10m: 3 } },
+    }));
+    await clean.clock.setFixedTime(new Date(2026, 10, 16, 14, 0));
+    await clean.addInitScript(() => {
+      localStorage.setItem('owa_studio_data', JSON.stringify({
+        _savedAt: Date.now(), settings: {dailyGoal: 30, notifications:false},
+        dailyStudyDate:'2026-11-16', dailyStudyTime:1200, weeklyStudyTime:{'2026-11-16':1200},
+        tracks:[{id:'home-track',source:'local',title:'Tema de prueba',artist:'Intérprete',
+          duration:180,isFavorite:false,listenedTime:0,
+          coverImage:'data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#324453"/></svg>')}],
+      }));
+      localStorage.setItem('owa_planner_v3', JSON.stringify({
+        updatedAt:Date.now(), classes:[], events:[
+          {id:'default-current',title:'Proyecto y lectura',date:'2026-11-16',startTime:'13:00',durationMinutes:120,color:'#168459'},
+        ],
+      }));
+    });
+    await clean.goto(base, { waitUntil: 'domcontentloaded' });
+    const weather = clean.getByRole('region', { name: 'Clima local' });
+    await weather.getByText('18°C',{exact:true}).waitFor();
+    await weather.getByRole('button', {name:'Ciudad del clima'}).waitFor();
+    assert.equal(await clean.locator('[data-widget-id="meta_diaria"]').getAttribute('data-widget-h'), '1');
+    const climate = clean.locator('[data-widget-id="clima_hora"]');
+    const music = clean.locator('[data-widget-id="musica_reciente"]');
+    assert.equal(await climate.getAttribute('data-widget-h'), '1');
+    assert.equal(await music.evaluate(el => el.style.getPropertyValue('--gy')), '1');
+    assert.ok(await climate.evaluate(el => Number(el.style.getPropertyValue('--gy'))) > 1);
+    await music.getByText('Tema de prueba',{exact:true}).waitFor();
+    await clean.waitForFunction(() => document.querySelector('.west-home-music-art img')?.naturalWidth === 64);
+    assert.equal(await clean.locator('[data-widget-id="agua_ejercicio"]').count(), 0);
+    const activeBlock = clean.getByRole('button', { name: /En curso.*Proyecto y lectura/ });
+    await activeBlock.waitFor();
+    assert.equal(await clean.getByRole('region', {name:'Racha de estudio'}).getByRole('listitem').count(), 7);
+    const flame = clean.locator('.west-home-streak-flame rect');
+    assert.ok(await flame.evaluate(el => Number(el.transform.baseVal.getItem(0).matrix.f) > 0 && Number(el.transform.baseVal.getItem(0).matrix.f) < 20));
+    if (process.env.WEST_HOME_QA_SCREENSHOT) await clean.screenshot({path:process.env.WEST_HOME_QA_SCREENSHOT,animations:'disabled'});
+    for (const width of [1366, 960, 720, 520]) {
+      await clean.setViewportSize({width,height:760});
+      await clean.waitForFunction(() => {
+        const grid = document.querySelector('.west-bento-grid');
+        const width = grid?.getBoundingClientRect().width || 0;
+        const columns = width >= 960 ? 12 : width >= 640 ? 6 : width >= 420 ? 2 : 1;
+        return grid?.dataset.cols === String(columns);
+      });
+      for (const [selector, items] of [
+        ['.west-home-schedule-slot[data-live="true"]', '.west-home-schedule-meta, strong, small, progress'],
+        ['.west-home-pomo', '[role="timer"], .west-home-pomo-actions, progress'],
+        ['.west-home-goal', '.west-home-goal-row, progress'],
+        ['.west-home-streak', 'header, .west-home-streak-week'],
+        ['.west-home-weather', 'header, .west-home-weather-current, .west-home-weather-details'],
+      ]) {
+        const clipped = await clean.locator(selector).evaluate((root, items) => {
+          const best = root.closest('.west-bento-inner')?.getBoundingClientRect() || root.getBoundingClientRect();
+          return [...root.querySelectorAll(items)].filter(el => el.getClientRects().length).flatMap(el => {
+            const r = el.getBoundingClientRect();
+            return r.left >= best.left - 1 && r.top >= best.top - 1 && r.right <= best.right + 1 && r.bottom <= best.bottom + 1
+              ? [] : [{ part: el.className, card: best.toJSON(), element: r.toJSON() }];
+          });
+        }, items);
+        assert.deepEqual(clipped, [], `${selector} queda recortado a ${width} px`);
+      }
+    }
+    assert.deepEqual(errors, []);
+    const clockPage = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+    await clockPage.route('**/*', route => route.request().url().startsWith(base) ? route.continue() : route.abort());
+    await clockPage.addInitScript(() => {
+      if (localStorage.getItem('west-clock-fixture')) return;
+      localStorage.setItem('west-clock-fixture', '1');
+      localStorage.setItem('owa_studio_data', JSON.stringify({
+        _savedAt: Date.now(),
+        settings: { notifications: false, soundEffects: false, pomodoroTime: 2, shortBreakTime: 2 },
+      }));
+    });
+    await clockPage.goto(base);
+    await clockPage.getByRole('button', { name: 'Iniciar temporizador' }).click();
+    await clockPage.getByRole('button', { name: 'Registrar sesión' }).waitFor();
+    assert.equal(await clockPage.locator('.west-home-pomo [role="timer"]').innerText(), '00:00');
+    await clockPage.getByRole('button', { name: 'Registrar sesión' }).click();
+    await clockPage.getByText('Te espera un descanso', { exact: true }).waitFor({ state: 'hidden' });
+    await clockPage.locator('[data-apheka-view="estudio"]').waitFor();
+    console.log('PASS Inicio: agua migrada, primer registro, persistencia, horario actual y siguiente, y controles dentro del margen en cuatro anchos.');
+  } finally { await browser.close(); }
+}
+run().catch(error => { console.error(error); process.exitCode = 1; });

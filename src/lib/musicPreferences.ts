@@ -37,7 +37,7 @@ type Preferences={tracks:Track[];history?:string[];playCounts?:Record<string,num
 export function rankMusicSearch<T extends {title:string;artist:string;duration:number;playCount?:number;genre?:string}>(songs:T[],query:string,preferences:Preferences,searches=readMusicSearchMemory()):T[]{
  const artists=artistPreferences(preferences,searches,Date.now());
  return songs.map((song,index)=>({song,index,relevance:musicRelevance(query,song.title,song.artist),taste:artists.get(artistKey(song.artist))?.score||0}))
- .sort((a,b)=>b.relevance-a.relevance||b.taste-a.taste||(b.song.playCount||0)-(a.song.playCount||0)||a.index-b.index).map(row=>row.song);
+ .sort((a,b)=>b.relevance-a.relevance||(b.song.playCount||0)-(a.song.playCount||0)||b.taste-a.taste||a.index-b.index).map(row=>row.song);
 }
 function artistPreferences(preferences:Preferences,searches:MusicSearchMemory[],now:number){
   const artists=new Map<string,{name:string;score:number}>(),recent=new Map<string,number>();(preferences.history||[]).slice(0,30).forEach((id,index)=>{if(!recent.has(id))recent.set(id,index);});

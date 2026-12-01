@@ -29,6 +29,12 @@ fn spotify_embed(html:&str,id:&str,kind:&str,url:&str,transport:&str,elapsed:u12
  let entity=&root["props"]["pageProps"]["state"]["data"]["entity"];
  if entity["type"]!=kind||entity["id"]!=id{return Err("Spotify devolvió otra colección; no se importó".into());}
  let cover=best_spotify_cover(entity,oembed_cover);
+ if kind == "track" {
+  let title = entity["name"].as_str().or_else(|| entity["title"].as_str()).unwrap_or_default();
+  let artists = spotify_artist_names(entity);
+  if title.is_empty() || artists.is_empty() { return Err("Spotify no entregó los créditos de esta canción".into()); }
+  return Ok(spotify_track(id, title, &artists, entity["duration"].as_f64().unwrap_or(0.0), &cover, None));
+ }
  let rows=entity["trackList"].as_array().ok_or("Spotify no publicó canciones accesibles para esta colección")?;
  let entries:Vec<Value>=rows.iter().take(1000).filter_map(|row|{
   if row["entityType"]!="track"||row["isPlayable"]==false{return None;}
@@ -37,7 +43,7 @@ fn spotify_embed(html:&str,id:&str,kind:&str,url:&str,transport:&str,elapsed:u12
   let row_cover=row["coverArt"]["sources"].as_array().and_then(|v|v.first()).and_then(|v|v["url"].as_str())
    .or_else(||row["image"]["url"].as_str())
    .filter(|s|!s.is_empty())
-   .unwrap_or(cover.as_str());
+   .unwrap_or(if kind == "album" { cover.as_str() } else { "" });
   Some(json!({"id":format!("spotify:{track}"),"title":row["title"].as_str()?,"channel":row["subtitle"].as_str()?,"duration":row["duration"].as_f64().unwrap_or(0.0)/1000.0,"thumbnail":row_cover,"webpage_url":format!("https://open.spotify.com/track/{track}")}))
  }).collect();
  let title=entity["name"].as_str().unwrap_or(if kind=="album"{"Álbum de Spotify"}else{"Lista de Spotify"});
@@ -45,19 +51,73 @@ fn spotify_embed(html:&str,id:&str,kind:&str,url:&str,transport:&str,elapsed:u12
 }
 fn identity(value:&str)->Result<(&'static str,&'static str,String),String>{
  let url=reqwest::Url::parse(value).map_err(|_|"Enlace de lista no válido")?;
- if url.scheme()!="https"||!url.username().is_empty()||url.password().is_some(){return Err("Usa un enlace HTTPS sin credenciales".into());}
+ if url.scheme()!="https"||!url.username().is_empty()||url.password().is_some()||url.port().is_some(){return Err("Usa un enlace HTTPS sin credenciales".into());}
  if matches!(url.host_str(),Some("www.youtube.com"|"youtube.com"|"music.youtube.com")){
   let id=url.query_pairs().find(|(k,_)|k=="list").map(|(_,v)|v.into_owned()).filter(|v|v.len()>=3&&v.len()<=160&&v.chars().all(|c|c.is_ascii_alphanumeric()||c=='_'||c=='-')).ok_or("Enlace de lista de YouTube no válido")?;
   return Ok((if url.host_str()==Some("music.youtube.com"){"youtubeMusic"}else{"youtube"},"playlist",id));
  }
  let parts:Vec<_>=url.path_segments().ok_or("Enlace de lista no válido")?.collect();
- let kind:&'static str=match parts.iter().find(|v|**v=="playlist"||**v=="album"||**v=="artist"){Some(v) if *v=="playlist"=>"playlist",Some(v) if *v=="album"=>"album",Some(v) if *v=="artist"=>"artist",_=>return Err("Pega el enlace de una lista, un álbum o un artista".into())};
+ let kind:&'static str=match parts.iter().find(|v|matches!(**v,"playlist"|"album"|"artist"|"track")){Some(v) if *v=="playlist"=>"playlist",Some(v) if *v=="album"=>"album",Some(v) if *v=="artist"=>"artist",Some(_) if url.host_str()==Some("open.spotify.com")=>"track",_=>return Err("Pega un enlace a una canción o colección compatible".into())};
  let id=parts.get(parts.iter().position(|v|*v==kind).unwrap()+1).filter(|id|!id.is_empty()&&id.len()<=64&&id.chars().all(|c|c.is_ascii_alphanumeric())).ok_or("Identificador de colección no válido")?.to_string();
  match url.host_str(){
   Some("www.deezer.com"|"deezer.com") if id.chars().all(|c|c.is_ascii_digit())=>Ok(("deezer",kind,id)),
-  Some("open.spotify.com")=>Ok(("spotify",kind,id)),
+  Some("open.spotify.com") if kind != "track" || id.len()==22=>Ok(("spotify",kind,id)),
   _=>Err("Este servicio no está disponible para importar colecciones".into())
  }
+}
+
+fn spotify_artist_names(track: &Value) -> String {
+ track["artists"].as_array().into_iter().flatten().filter_map(|artist| artist["name"].as_str()).collect::<Vec<_>>().join(", ")
+}
+
+fn spotify_track(id: &str, title: &str, artists: &str, duration_ms: f64, cover: &str, popularity: Option<u64>) -> Value {
+ json!({"id":format!("spotify:{id}"),"title":title,"channel":artists,"duration":duration_ms / 1000.0,
+        "thumbnail":cover,"webpage_url":format!("https://open.spotify.com/track/{id}"),"popularity":popularity})
+}
+
+fn api_spotify_track(track: &Value) -> Option<Value> {
+ if track["type"] != "track" || track["is_local"] == true { return None; }
+ let id = track["id"].as_str().filter(|id| id.len() == 22 && id.bytes().all(|c| c.is_ascii_alphanumeric()))?;
+ let title = track["name"].as_str().filter(|s| !s.is_empty())?;
+ let artists = spotify_artist_names(track);
+ if artists.is_empty() { return None; }
+ Some(spotify_track(id, title, &artists, track["duration_ms"].as_f64().unwrap_or_default(),
+   track["album"]["images"][0]["url"].as_str().unwrap_or_default(), track["popularity"].as_u64()))
+}
+
+fn spotify_client(proxy_mode: Option<&str>, proxy_url: Option<&str>) -> Result<reqwest::Client, String> {
+ crate::music_network::apply_proxy(reqwest::Client::builder().https_only(true).timeout(Duration::from_secs(12))
+  .connect_timeout(Duration::from_secs(6)).redirect(reqwest::redirect::Policy::none()), proxy_mode, proxy_url)?
+  .build().map_err(|_| "No se pudo preparar la conexión de música".into())
+}
+
+#[tauri::command]
+pub async fn search_spotify_tracks(window: tauri::WebviewWindow, query: String, access_token: String,
+ proxy_mode: Option<String>, proxy_url: Option<String>) -> Result<Vec<Value>, String> {
+ if window.label() != "main" { return Err("Ventana no permitida".into()); }
+ let query = query.trim();
+ let token = access_token.trim();
+ if !(2..=200).contains(&query.chars().count()) { return Err("Escribe entre 2 y 200 caracteres".into()); }
+ if token.is_empty() || token.len() > 4096 || token.chars().any(char::is_whitespace) { return Err("Introduce un token de acceso válido de Spotify".into()); }
+ let client = spotify_client(proxy_mode.as_deref(), proxy_url.as_deref())?;
+ let url = reqwest::Url::parse_with_params("https://api.spotify.com/v1/search", &[("q", query), ("type", "track"), ("limit", "10")])
+  .map_err(|_| "Búsqueda de Spotify no válida")?;
+ let result = get(&client, url.to_string(), Some(token)).await?;
+ Ok(result["tracks"]["items"].as_array().into_iter().flatten().filter_map(api_spotify_track).collect())
+}
+
+async fn resolve_spotify_short_link(client: &reqwest::Client, url: &str) -> Result<String, String> {
+ let parsed = reqwest::Url::parse(url).map_err(|_| "Enlace de Spotify no válido")?;
+ if parsed.host_str() != Some("spotify.link") { return Ok(url.to_owned()); }
+ if parsed.scheme() != "https" || !parsed.username().is_empty() || parsed.password().is_some() || parsed.port().is_some() {
+  return Err("El enlace corto de Spotify no es válido".into());
+ }
+ let response = client.get(parsed).send().await.map_err(|_| "No se pudo abrir el enlace corto de Spotify")?;
+ if !response.status().is_redirection() { return Err("Spotify no pudo resolver este enlace corto".into()); }
+ let location = response.headers().get(reqwest::header::LOCATION).and_then(|value| value.to_str().ok()).ok_or("Enlace corto incompleto")?;
+ let (service,kind,id) = identity(location)?;
+ if service != "spotify" { return Err("El enlace corto no lleva a Spotify".into()); }
+ Ok(format!("https://open.spotify.com/{kind}/{id}"))
 }
 async fn get(client:&reqwest::Client,url:String,token:Option<&str>)->Result<Value,String>{
  let mut request=client.get(url);if let Some(token)=token{request=request.bearer_auth(token);}
@@ -83,22 +143,24 @@ pub async fn read_external_playlist(window:tauri::WebviewWindow,url:String,acces
  read_playlist(url,access_token,proxy_mode,proxy_url).await
 }
 async fn read_playlist(url:String,access_token:Option<String>,proxy_mode:Option<String>,proxy_url:Option<String>)->Result<Value,String>{
- let (service,kind,id)=identity(&url)?;
  let token=access_token.as_deref().filter(|v|!v.is_empty());
  let _permit=IMPORTS.try_acquire().map_err(|_|"Ya se está consultando una lista; espera a que termine")?;
- if matches!(service,"youtube"|"youtubeMusic"){return Err("Las listas de YouTube se revisan con el extractor nativo.".into());}
- if service=="spotify"&&kind=="artist"{return Err("Los artistas de Spotify no publican su discografía en la vista pública. Pega el álbum o la lista.".into());}
  if token.is_some_and(|v|v.len()>4096||v.chars().any(char::is_control)){return Err("Autorización no válida".into());}
  tokio::time::timeout(Duration::from_secs(75),async{
-  let started=std::time::Instant::now();let client=crate::music_network::apply_proxy(reqwest::Client::builder().https_only(true).timeout(Duration::from_secs(12)).connect_timeout(Duration::from_secs(6)).redirect(reqwest::redirect::Policy::none()),proxy_mode.as_deref(),proxy_url.as_deref())?.build().map_err(|_|"No se pudo preparar la conexión de listas")?;
-  if service=="spotify"&&token.is_none(){
+  let started=std::time::Instant::now();
+  let client=spotify_client(proxy_mode.as_deref(),proxy_url.as_deref())?;
+  let url=resolve_spotify_short_link(&client,&url).await?;
+  let (service,kind,id)=identity(&url)?;
+  if matches!(service,"youtube"|"youtubeMusic"){return Err("Las listas de YouTube se revisan con el extractor nativo.".into());}
+  if service=="spotify"&&kind=="artist"{return Err("Pega una canción, un álbum o una lista de Spotify.".into());}
+  if service=="spotify"&&(token.is_none() || kind=="track" || kind=="album"){
    // Official public oEmbed API confirms the entity; the public embed publishes
    // its own track list. No cookies, anonymous-token minting or access bypass.
    let query=reqwest::Url::parse_with_params("https://open.spotify.com/oembed",&[("url",url.as_str())]).map_err(|_|"Enlace no válido")?;
    let meta=get(&client,query.to_string(),None).await?;
    if meta["provider_name"]!="Spotify"{return Err("El enlace no corresponde a Spotify".into());}
    let oembed_cover=meta["thumbnail_url"].as_str().unwrap_or("");
-   let embed_kind=if kind=="album"{"album"}else{"playlist"};
+   let embed_kind=kind;
    let mut response=client.get(format!("https://open.spotify.com/embed/{}/{}",embed_kind,id)).send().await.map_err(|_|"No se pudo leer la vista pública de Spotify")?;
    if response.status()!=reqwest::StatusCode::OK{return Err("Spotify no permite leer esta colección públicamente. Usa un enlace público accesible de Deezer o YouTube Music.".into());}
    let mut bytes=Vec::new();while let Some(chunk)=response.chunk().await.map_err(|_|"La vista pública de Spotify se interrumpió")?{if bytes.len()+chunk.len()>2*1024*1024{return Err("La vista de Spotify supera el límite de lectura".into());}bytes.extend_from_slice(&chunk);}
@@ -142,13 +204,58 @@ async fn read_playlist(url:String,access_token:Option<String>,proxy_mode:Option<
     if t.is_null()||t["type"].as_str().is_some_and(|k|k!="track"){continue;}
     let title=t[if service=="deezer"{"title"}else{"name"}].as_str().unwrap_or("");if title.is_empty(){continue;}
     let artist=if service=="deezer"{t["artist"]["name"].as_str().unwrap_or("").to_string()}else{t["artists"].as_array().map(|a|a.iter().filter_map(|v|v["name"].as_str()).collect::<Vec<_>>().join(", ")).unwrap_or_default()};
-    let cover=if service=="deezer"{t["album"]["cover_big"].as_str().or_else(||t["album"]["cover_medium"].as_str())}else{t["album"]["images"][0]["url"].as_str()}.filter(|s|!s.is_empty()).unwrap_or(root_cover);
+    let cover=if service=="deezer"{t["album"]["cover_big"].as_str().or_else(||t["album"]["cover_medium"].as_str())}else{t["album"]["images"][0]["url"].as_str()}.filter(|s|!s.is_empty()).unwrap_or("");
     entries.push(json!({"id":format!("{}:{}",service,t["id"].as_str().map(str::to_owned).unwrap_or_else(||t["id"].to_string())),"title":title,"channel":artist,"duration":if service=="deezer"{t["duration"].as_f64().unwrap_or(0.0)}else{t["duration_ms"].as_f64().unwrap_or(0.0)/1000.0},"thumbnail":cover,"webpage_url":t["link"].as_str().or_else(||t["external_urls"]["spotify"].as_str()).unwrap_or("")}));
    }
    page+=1;if data["next"].is_null()||rows.is_empty()||page>=20{break;}
   }
   Ok(json!({"id":id,"service":service,"kind":"playlist","title":root[if service=="deezer"{"title"}else{"name"}].as_str().unwrap_or("Lista importada"),"thumbnail":root_cover,"webpage_url":url,"entries":entries,"playlist_count":total,"diagnostics":{"provider":service,"transport":proxy_mode.as_deref().unwrap_or("system"),"pages":page,"elapsedMs":started.elapsed().as_millis()}}))
  }).await.map_err(|_|"La consulta de lista agotó el tiempo de espera; no se ha guardado una lista parcial".to_string())?
+}
+
+#[cfg(test)]
+mod spotify_track_tests {
+ use super::*;
+
+ #[test]
+ fn public_track_preserves_credits_duration_and_cover() {
+   let id = "4uLU6hMCjMI75M1A2tKUQC";
+   let url = format!("https://open.spotify.com/intl-es/track/{id}?si=abc");
+   assert_eq!(identity(&url).unwrap(), ("spotify", "track", id.to_owned()));
+   let entity = json!({"id":id,"type":"track","name":"Never Gonna Give You Up",
+     "artists":[{"name":"Rick Astley"}],"duration":213573,
+     "visualIdentity":{"image":[{"url":"https://i.scdn.co/image/small","maxWidth":64,"maxHeight":64},
+       {"url":"https://i.scdn.co/image/official","maxWidth":640,"maxHeight":640}]}});
+   let props = json!({"props":{"pageProps":{"state":{"data":{"entity":entity}}}}});
+   let html = format!("<script id=\"__NEXT_DATA__\">{props}</script>");
+   let result = spotify_embed(&html,id,"track",&url,"system",0,"").unwrap();
+   assert_eq!(result["channel"], "Rick Astley");
+   assert_eq!(result["duration"], 213.573);
+   assert_eq!(result["thumbnail"], "https://i.scdn.co/image/official");
+   assert_eq!(result["webpage_url"], format!("https://open.spotify.com/track/{id}"));
+   assert!(spotify_embed(&html,"0000000000000000000000","track",&url,"system",0,"").is_err());
+ }
+
+ #[test]
+ fn spotify_search_uses_only_catalog_tracks() {
+   let base = json!({"id":"4uLU6hMCjMI75M1A2tKUQC","type":"track","name":"Song",
+     "artists":[{"name":"Artist"}],"duration_ms":213573,"popularity":82,
+     "album":{"images":[{"url":"https://i.scdn.co/image/cover"}]}});
+   assert_eq!(api_spotify_track(&base).unwrap()["popularity"], 82);
+   let mut episode = base.clone(); episode["type"] = json!("episode");
+   assert!(api_spotify_track(&episode).is_none());
+   let mut local = base; local["is_local"] = json!(true);
+   assert!(api_spotify_track(&local).is_none());
+ }
+
+ #[tokio::test]
+ #[ignore = "consulta pública en vivo"]
+ async fn public_spotify_song_link() {
+   let url = "https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC".to_owned();
+   let result = read_playlist(url,None,None,None).await.unwrap();
+   assert_eq!(result["channel"], "Rick Astley");
+   assert!(result["thumbnail"].as_str().unwrap().starts_with("https://"));
+ }
 }
 #[cfg(test)]mod tests{use super::*;#[test]fn fixed_services_only(){assert_eq!(identity("https://www.deezer.com/es/playlist/908622995").unwrap(),("deezer","playlist","908622995".into()));assert_eq!(identity("https://open.spotify.com/playlist/abc123").unwrap().0,"spotify");assert_eq!(identity("https://www.deezer.com/es/album/123456").unwrap(),("deezer","album","123456".into()));assert_eq!(identity("https://www.deezer.com/es/artist/123456").unwrap(),("deezer","artist","123456".into()));assert_eq!(identity("https://open.spotify.com/album/abc123").unwrap(),("spotify","album","abc123".into()));for s in ["http://deezer.com/playlist/1","https://evil.example/playlist/1","https://api.deezer.com/playlist/1","https://name:pass@deezer.com/playlist/1","https://deezer.com/playlist/../../x"]{assert!(identity(s).is_err());}}}
 
@@ -164,7 +271,8 @@ async fn read_playlist(url:String,access_token:Option<String>,proxy_mode:Option<
   let value=spotify_embed(&html,"list1","playlist","https://open.spotify.com/playlist/list1","system",10,"https://i.scdn.co/image/albumcover").unwrap();
   assert_eq!(value["entries"].as_array().unwrap().len(),1);
   assert_eq!(value["entries"][0]["channel"],"Uno, Dos");assert_eq!(value["entries"][0]["duration"],180.0);
-  assert_eq!(value["entries"][0]["thumbnail"],"https://i.scdn.co/image/albumcover");
+  assert_eq!(value["thumbnail"],"https://i.scdn.co/image/albumcover");
+  assert_eq!(value["entries"][0]["thumbnail"],"");
   assert_eq!(value["diagnostics"]["totalKnown"],false);
   assert!(spotify_embed(&html,"different","playlist","","system",0,"").is_err());assert!(spotify_embed("no data","list1","playlist","","system",0,"").is_err());
  }

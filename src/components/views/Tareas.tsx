@@ -12,6 +12,7 @@ import TimeControl from '../ui/TimeControl';
 import {usePanelWidth,PanelResizeHandle} from '../../hooks/usePanelWidth';
 import PlanSelectDropdown from '../ui/PlanSelectDropdown';
 import WestDatePicker from '../ui/WestDatePicker';
+import WestTimePicker from '../ui/WestTimePicker';
 import { taskLinkUnavailable } from '../../lib/linkEligibility';
 import WorkspaceHeader from '../ui/WorkspaceHeader';
 import React, { useState, useMemo, useRef, useCallback, useEffect, memo } from 'react';
@@ -258,9 +259,10 @@ export default function Tareas() {
   const [newTaskPriority, setNewTaskPriority] = useState('');
   const [newTaskMinutes,setNewTaskMinutes]=useState('');
   const [newTaskDueDate, setNewTaskDueDate] = useState('');
+  const [newTaskDueTime, setNewTaskDueTime] = useState('23:59');
   const [newTaskSteps,setNewTaskSteps]=useState<import('../../store/AppContext').SubTask[]>([]);
   const [newTaskPrefillDate, setNewTaskPrefillDate] = useState<string | null>(null);
-  useEffect(()=>{if(showNewModal){setNewTaskCourse('');setNewTaskPriority('');setNewTaskMinutes('');setNewTaskSteps([]);setNewTaskDueDate(newTaskPrefillDate || '');}},[showNewModal, newTaskPrefillDate]);
+  useEffect(()=>{if(showNewModal){setNewTaskCourse('');setNewTaskPriority('');setNewTaskMinutes('');setNewTaskSteps([]);setNewTaskDueDate(newTaskPrefillDate || '');setNewTaskDueTime('23:59');}},[showNewModal, newTaskPrefillDate]);
   const [viewMode,setViewMode]=useState<'list'|'board'|'urgency'>(()=>{try{const saved=localStorage.getItem('owa_tasks_view');return saved==='calendar'||saved==='urgency'?'urgency':saved==='board'?'board':'list';}catch{return 'list';}});
   const [showPicker,setShowPicker]=useState(false),[assessmentTime,setAssessmentTime]=useState(Date.now);
   const intelligence=useAppSlice(['studySessions','plannedSessions','navigateToCourse']),getApp=useAppSnapshot();
@@ -926,7 +928,7 @@ export default function Tareas() {
 
       {/* NEW TASK MODAL */}
       {showNewModal && (
-        <div style={{ position: 'fixed', inset: 0, zIndex: 50, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(4px)' }} onClick={() => setShowNewModal(false)}>
+        <div style={{ position: 'fixed', inset: 0, zIndex: 9650, padding: 16, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(4px)' }} onClick={() => setShowNewModal(false)}>
           <div className="bento-card no-scrollbar workspace-dialog task-create-dialog" role="dialog" aria-modal="true" aria-label="Nueva tarea" style={{ width: '100%', maxWidth: 500, maxHeight: 'calc(100vh - 40px)', overflowY: 'auto', padding: '24px 28px' }} onClick={e => e.stopPropagation()}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20, paddingBottom: 14, borderBottom: '1px solid var(--border-subtle)' }}>
               <h2 style={{ fontSize: 16, fontWeight: 600, color: 'var(--text-primary)', fontFamily: 'var(--font-heading)', display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -968,7 +970,16 @@ export default function Tareas() {
                     Incluir hora
                   </label>
                   {includeTime && (
-                    <input id="new-task-duetime" type="time" defaultValue="23:59" style={{ width: '100%', padding: '8px 12px', marginTop: 6, background: 'var(--bg-elevated)', border: selectBorder, borderRadius: 8, fontSize: 12, color: 'var(--text-primary)', outline: 'none', fontFamily: "var(--font-mono)" }} />
+                    <>
+                      <input id="new-task-duetime" type="hidden" value={newTaskDueTime} readOnly />
+                      <WestTimePicker
+                        compact
+                        ariaLabel="Hora de entrega"
+                        value={newTaskDueTime}
+                        onChange={setNewTaskDueTime}
+                        style={{ width: '100%', marginTop: 6 }}
+                      />
+                    </>
                   )}
                 </div>
                 <div>
@@ -1110,7 +1121,13 @@ export default function Tareas() {
                         <div className="notion-prop-value" style={{ gap: 10 }}>
                           <input type="checkbox" role="switch" aria-label="Activar hora de entrega" disabled={!dateVal} checked={!!hasTime} onChange={e=>updateTask(selectedTask.id,{dueDate:e.target.checked?dateVal+'T'+timeVal:dateVal})} style={{ accentColor: 'var(--accent)', cursor: dateVal ? 'pointer' : 'default' }}/>
                           {hasTime ? (
-                            <input className="task-inline-time" type="time" aria-label="Hora límite de la tarea" value={timeVal} onChange={e=>{if(e.target.value)updateTask(selectedTask.id,{dueDate:dateVal+'T'+e.target.value});}} style={{ width: 92, fontSize: 12.5 }}/>
+                            <WestTimePicker
+                              compact
+                              ariaLabel="Hora límite de la tarea"
+                              value={timeVal}
+                              onChange={val => { if (val) updateTask(selectedTask.id, { dueDate: dateVal + 'T' + val }); }}
+                              style={{ minWidth: 96 }}
+                            />
                           ) : (
                             <span style={{ fontSize: 12, color: 'var(--ink-3)' }}>{dateVal ? 'Todo el día' : 'Elige una fecha primero'}</span>
                           )}

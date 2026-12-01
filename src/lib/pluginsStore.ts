@@ -325,6 +325,7 @@ interface PluginsStoreState {
 
 const STORAGE_KEY = 'west_plugins_v2';
 const IDB_BACKUP_KEY = 'west_plugins_v2_backup';
+const SIDEBAR_ORDER_FALLBACK_KEY = 'west_sidebar_order_v1';
 const CATALOG_BY_ID = new Map(WORKSPACE_PLUGINS_CATALOG.map(p => [p.id, p]));
 const KEEP_CONTENT_CONFIG_GRACE_MS = 24 * 60 * 60 * 1000;
 const DELETE_ALL_CONTENT_GRACE_MS = 14 * 24 * 60 * 60 * 1000;
@@ -360,11 +361,13 @@ function createDefaultState(): PluginsStoreState {
 function purgePluginContent(pluginId: string) {
   try {
     if (pluginId === 'pizarra') {
+      window.dispatchEvent(new CustomEvent('west:purge-plugin-content', { detail: { id: 'pizarra' } }));
       localStorage.removeItem('west_angu_excalidraw_v1');
       localStorage.removeItem('west_excalidraw_boards_v1');
+      void import('./boardProjects').then(store => store.purgeBoardProjects()).catch(() => {});
     } else if (pluginId === 'plugin_grabadora') {
-      void import('idb-keyval')
-        .then(m => m.del('west_voice_clips_v1'))
+      void import('./voiceClipStore')
+        .then(m => m.purgeVoiceClips())
         .catch(() => {});
     } else if (pluginId === 'notas') {
       window.dispatchEvent(new CustomEvent('west:purge-plugin-content', { detail: { id: 'notas' } }));
@@ -465,17 +468,51 @@ function serializeState(s: PluginsStoreState, updatedAt: number): SerializedPlug
   };
 }
 
+function loadFallbackSidebarOrder(): string[] | null {
+  try {
+    const raw = localStorage.getItem(SIDEBAR_ORDER_FALLBACK_KEY);
+    if (!raw) return null;
+    const arr = JSON.parse(raw);
+    if (!Array.isArray(arr) || arr.length === 0) return null;
+    const validIds = new Set(WORKSPACE_PLUGINS_CATALOG.map(p => p.id));
+    const cleaned = Array.from(new Set(arr.filter((id: unknown): id is string => typeof id === 'string' && validIds.has(id))));
+    if (cleaned.length === 0) return null;
+    const missing = WORKSPACE_PLUGINS_CATALOG.map(p => p.id).filter(id => !cleaned.includes(id));
+    return [...cleaned, ...missing];
+  } catch {
+    return null;
+  }
+}
+
+function saveFallbackSidebarOrder(order: string[]) {
+  try {
+    localStorage.setItem(SIDEBAR_ORDER_FALLBACK_KEY, JSON.stringify(order));
+  } catch {
+    /* ignore */
+  }
+}
+
 function loadInitialState(): PluginsStoreState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) {
       hasLocalStorageRecord = false;
-      return createDefaultState();
+      const fallback = createDefaultState();
+      const savedOrder = loadFallbackSidebarOrder();
+      if (savedOrder) {
+        fallback.sidebarOrder = savedOrder;
+      }
+      return fallback;
     }
     const result = parseSerializedPayload(JSON.parse(raw));
     if (!result) {
       hasLocalStorageRecord = false;
-      return createDefaultState();
+      const fallback = createDefaultState();
+      const savedOrder = loadFallbackSidebarOrder();
+      if (savedOrder) {
+        fallback.sidebarOrder = savedOrder;
+      }
+      return fallback;
     }
     hasLocalStorageRecord = true;
     lastUpdatedAt = result.updatedAt || 1;
@@ -542,12 +579,13 @@ function persistAndEmit() {
   } catch {
     /* ignore quota errors */
   }
+  saveFallbackSidebarOrder(state.sidebarOrder);
   mirrorToIndexedDb(payload);
   listeners.forEach(l => l());
 }
 
 // Triple-persistence bootstrap: recover from native AppData JSON / IndexedDB backup if localStorage
-// was cleared or stale, and mirror existing localStorage state so custom plugins always survive restarts/upgrades.
+// was cleared or stale, and mirror existing localStorage state so custom plugins & sidebar order always survive restarts/upgrades.
 if (typeof window !== 'undefined') {
   void (async () => {
     try {
@@ -560,7 +598,7 @@ if (typeof window !== 'undefined') {
       if (newer && newer.data) {
         const parsed = parseSerializedPayload(newer.data);
         if (parsed && (!hasLocalStorageRecord || (parsed.updatedAt || newer.updatedAt) > lastUpdatedAt)) {
-          state = parsed.loaded;
+          state = { ...parsed.loaded, activeSubToolId: state.activeSubToolId, errors: state.errors };
           lastUpdatedAt = Math.max(parsed.updatedAt || 0, newer.updatedAt || 0) || Date.now();
           hasLocalStorageRecord = true;
           try {
@@ -568,12 +606,14 @@ if (typeof window !== 'undefined') {
           } catch {
             /* ignore */
           }
+          saveFallbackSidebarOrder(state.sidebarOrder);
           listeners.forEach(l => l());
           return;
         }
       }
       if (hasLocalStorageRecord) {
         mirrorToIndexedDb(serializeState(state, lastUpdatedAt || Date.now()));
+        saveFallbackSidebarOrder(state.sidebarOrder);
       }
     } catch {
       /* ignore */
@@ -586,9 +626,10 @@ if (typeof window !== 'undefined') {
       const parsed = parseSerializedPayload(JSON.parse(ev.newValue));
       if (!parsed) return;
       if (parsed.updatedAt && parsed.updatedAt < lastUpdatedAt) return;
-      state = { ...parsed.loaded, errors: state.errors };
+      state = { ...parsed.loaded, activeSubToolId: state.activeSubToolId, errors: state.errors };
       lastUpdatedAt = parsed.updatedAt || Date.now();
       hasLocalStorageRecord = true;
+      saveFallbackSidebarOrder(state.sidebarOrder);
       listeners.forEach(l => l());
     } catch {
       /* ignore malformed cross-tab storage event */
@@ -596,8 +637,10 @@ if (typeof window !== 'undefined') {
   });
 
   const flushSync = () => {
+    if (!hasLocalStorageRecord && !hasLocalMutation) return;
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(serializeState(state, lastUpdatedAt || Date.now())));
+      saveFallbackSidebarOrder(state.sidebarOrder);
     } catch {
       /* ignore */
     }
@@ -750,20 +793,32 @@ export const pluginsStore = {
   uninstallPlugin(id: string) {
     pluginsStore.removePlugin(id, 'keep_content');
   },
-  moveSidebarBlock(id: string, direction: 'up' | 'down') {
+  moveVisibleSidebarBlock(id: string, direction: 'up' | 'down', scopeIds?: string[]) {
+    const visibleSet = new Set(
+      scopeIds && scopeIds.length > 0
+        ? scopeIds
+        : state.installedIds.filter(pid => !CATALOG_BY_ID.get(pid)?.comingSoon)
+    );
+    const visibleOrder = state.sidebarOrder.filter(pid => visibleSet.has(pid));
+    const visIdx = visibleOrder.indexOf(id);
+    if (visIdx === -1) return;
+    const targetVisIdx = direction === 'up' ? visIdx - 1 : visIdx + 1;
+    if (targetVisIdx < 0 || targetVisIdx >= visibleOrder.length) return;
+    const neighborId = visibleOrder[targetVisIdx];
     const order = [...state.sidebarOrder];
-    const idx = order.indexOf(id);
-    if (idx === -1) return;
-    const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
-    if (swapIdx < 0 || swapIdx >= order.length) return;
-    const tmp = order[idx];
-    order[idx] = order[swapIdx];
-    order[swapIdx] = tmp;
+    const idxA = order.indexOf(id);
+    const idxB = order.indexOf(neighborId);
+    if (idxA === -1 || idxB === -1) return;
+    order[idxA] = neighborId;
+    order[idxB] = id;
     state = { ...state, sidebarOrder: order };
     persistAndEmit();
   },
+  moveSidebarBlock(id: string, direction: 'up' | 'down') {
+    pluginsStore.moveVisibleSidebarBlock(id, direction);
+  },
   moveBlock(id: string, direction: 'up' | 'down') {
-    pluginsStore.moveSidebarBlock(id, direction);
+    pluginsStore.moveVisibleSidebarBlock(id, direction);
   },
   reorderSidebarBlocks(newOrderIds: string[]) {
     const validIds = new Set(WORKSPACE_PLUGINS_CATALOG.map(p => p.id));
@@ -777,7 +832,7 @@ export const pluginsStore = {
   setActiveSubTool(id: string | null) {
     if (state.activeSubToolId === id) return;
     state = { ...state, activeSubToolId: id };
-    persistAndEmit();
+    listeners.forEach(l => l());
   },
   resetDefaults() {
     const defaultInstalled = WORKSPACE_PLUGINS_CATALOG.filter(p => p.defaultInstalled && !p.comingSoon).map(p => p.id);
@@ -841,8 +896,9 @@ export function usePluginsStore() {
       cancelPendingRemoval: pluginsStore.cancelPendingRemoval,
       sweepExpiredRemovals: pluginsStore.sweepExpiredRemovals,
       uninstallPlugin: pluginsStore.uninstallPlugin,
-      moveSidebarBlock: pluginsStore.moveSidebarBlock,
-      moveBlock: pluginsStore.moveSidebarBlock,
+      moveVisibleSidebarBlock: pluginsStore.moveVisibleSidebarBlock,
+      moveSidebarBlock: pluginsStore.moveVisibleSidebarBlock,
+      moveBlock: pluginsStore.moveVisibleSidebarBlock,
       reorderSidebarBlocks: pluginsStore.reorderSidebarBlocks,
       setActiveSubTool: pluginsStore.setActiveSubTool,
       resetDefaults: pluginsStore.resetDefaults,
