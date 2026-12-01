@@ -106,15 +106,16 @@ export async function lookupTrackMetadataOnline(
   const wantDur = Number(duration) || 0;
   const candidates: OnlineTrackMatch[] = [];
 
-  const reqSignal = signal
-    ? AbortSignal.any([signal, AbortSignal.timeout(8000)])
-    : AbortSignal.timeout(8000);
+  const providerSignal = () => {
+    const timeout = AbortSignal.timeout(5000);
+    return signal ? AbortSignal.any([signal, timeout]) : timeout;
+  };
 
   // 1. Deezer public catalog (strong Latin, Spanish, Peruvian & global coverage + high-res covers)
   try {
     const res = await catalogFetch(
       `https://api.deezer.com/search?${new URLSearchParams({ q: query, limit: '8' })}`,
-      { signal: reqSignal }
+      { signal: providerSignal() }
     );
     if (res.ok) {
       const json = await res.json();
@@ -127,7 +128,6 @@ export async function lookupTrackMetadataOnline(
           row?.album?.cover_xl ||
           row?.album?.cover_big ||
           row?.album?.cover_medium ||
-          row?.artist?.picture_big ||
           undefined;
         if (!title || !artist) return;
         const score = scoreCatalogMatch(title, artist, dur, cleanT, knownArtist, wantDur, idx);
@@ -152,7 +152,7 @@ export async function lookupTrackMetadataOnline(
     try {
       const res = await catalogFetch(
         `https://itunes.apple.com/search?${new URLSearchParams({ term: query, entity: 'song', limit: '8' })}`,
-        { signal: reqSignal }
+        { signal: providerSignal() }
       );
       if (res.ok) {
         const json = await res.json();
@@ -188,7 +188,7 @@ export async function lookupTrackMetadataOnline(
   return candidates[0] || null;
 }
 
-const ARTWORK_CACHE_KEY = 'west_official_artwork_cache_v1';
+const ARTWORK_CACHE_KEY = 'west_official_artwork_cache_v2';
 const artworkMemCache = new Map<string, string | null>();
 const artworkInFlight = new Map<string, Promise<string | null>>();
 let artworkStorageLoaded = false;
@@ -241,21 +241,23 @@ export async function resolveOfficialArtwork(
   const cleanT = cleanMetadataTitle(rawTitle);
   const cleanA = rawArtist && !isUnknownArtist(rawArtist) ? rawArtist.trim() : '';
   if (!cleanT || cleanT.length < 2) return null;
-  const cacheKey = `${musicText(cleanA)}::${musicText(cleanT)}`;
-  if (artworkMemCache.has(cacheKey)) {
-    return artworkMemCache.get(cacheKey) ?? null;
-  }
+  const spotifyId = spotifyUrl?.match(/^https:\/\/open\.spotify\.com\/track\/([a-zA-Z0-9]+)/i)?.[1];
+  const cacheKey = spotifyId
+    ? 'spotify:' + spotifyId
+    : `${musicText(cleanA)}::${musicText(cleanT)}::${Math.round((duration || 0) / 5)}`;
+  if (signal?.aborted) return null;
+  if (artworkMemCache.has(cacheKey)) return artworkMemCache.get(cacheKey) ?? null;
   const pending = artworkInFlight.get(cacheKey);
-  if (pending) return pending;
+  if (pending) return pending.then(url => signal?.aborted ? null : url);
 
   const task = (async (): Promise<string | null> => {
     try {
       // Optional direct Spotify oEmbed when a Spotify track URL is known
-      if (spotifyUrl && /^https:\/\/open\.spotify\.com\/track\//i.test(spotifyUrl)) {
+      if (spotifyId) {
         try {
           const res = await catalogFetch(
-            `https://open.spotify.com/oembed?${new URLSearchParams({ url: spotifyUrl })}`,
-            { signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(5000)]) : AbortSignal.timeout(5000) }
+            `https://open.spotify.com/oembed?${new URLSearchParams({ url: 'https://open.spotify.com/track/' + spotifyId })}`,
+            { signal: AbortSignal.timeout(5000) }
           );
           if (res.ok) {
             const json = await res.json();
@@ -269,10 +271,12 @@ export async function resolveOfficialArtwork(
         } catch { /* fallback to Deezer / iTunes */ }
       }
 
-      const hit = await lookupTrackMetadataOnline(cleanT, cleanA, duration, signal);
+      const hit = await lookupTrackMetadataOnline(cleanT, cleanA, duration);
       const url = hit?.coverUrl || null;
-      artworkMemCache.set(cacheKey, url);
-      if (url) persistArtworkCacheEntry(cacheKey, url);
+      if (url) {
+        artworkMemCache.set(cacheKey, url);
+        persistArtworkCacheEntry(cacheKey, url);
+      }
       return url;
     } catch {
       return null;
@@ -282,7 +286,7 @@ export async function resolveOfficialArtwork(
   })();
 
   artworkInFlight.set(cacheKey, task);
-  return task;
+  return task.then(url => signal?.aborted ? null : url);
 }
 
 export async function enrichTrackMetadata(

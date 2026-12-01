@@ -1,8 +1,10 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { Lock, Unlock, RefreshCw, Pencil } from 'lucide-react';
 import { isTauri } from '@tauri-apps/api/core';
+import { fmtClock, useAppSlice } from '../../store/AppContext';
 import NotificationBell from './NotificationBell';
 import UpdateBadge from './UpdateBadge';
+import { useWindowFullscreen, windowFullscreen } from '../../hooks/useWindowFullscreen';
 import {
   getTopPhraseState,
   setTopPhraseText,
@@ -18,12 +20,19 @@ interface WindowTitleBarProps {
 
 export default function WindowTitleBar({ title }: WindowTitleBarProps) {
   const nativeDesktop = isTauri();
+  const { settings } = useAppSlice(['settings']);
   const [now, setNow] = useState(() => new Date());
   const [phraseState, setPhraseState] = useState<TopPhraseState>(getTopPhraseState);
   const [editingPhrase, setEditingPhrase] = useState(false);
   const [draftPhrase, setDraftPhrase] = useState('');
   const [isMaximized, setIsMaximized] = useState(true);
+  const { active: fullscreen, busy: changingFullscreen } = useWindowFullscreen();
+  const canRestore = fullscreen || isMaximized;
   const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (nativeDesktop) document.documentElement.dataset.windowMaximized = String(canRestore);
+  }, [canRestore, nativeDesktop]);
 
   useEffect(() => {
     const id = window.setInterval(() => setNow(new Date()), 20000);
@@ -34,6 +43,8 @@ export default function WindowTitleBar({ title }: WindowTitleBarProps) {
     if (!nativeDesktop) return;
     let active = true;
     let unlistenResize: (() => void) | null = null;
+    let resizeDebounce: number | null = null;
+    let lastMax: boolean | null = null;
 
     import('@tauri-apps/api/window')
       .then(async ({ getCurrentWindow }) => {
@@ -41,15 +52,19 @@ export default function WindowTitleBar({ title }: WindowTitleBarProps) {
         const syncMax = async () => {
           try {
             const max = await win.isMaximized();
-            if (active) {
+            if (active && max !== lastMax) {
+              lastMax = max;
               setIsMaximized(max);
-              document.documentElement.dataset.windowMaximized = max ? 'true' : 'false';
             }
           } catch { /* noop */ }
         };
         await syncMax();
         const unlisten = await win.onResized(() => {
-          void syncMax();
+          if (resizeDebounce !== null) window.clearTimeout(resizeDebounce);
+          resizeDebounce = window.setTimeout(() => {
+            resizeDebounce = null;
+            void syncMax();
+          }, 140);
         });
         if (!active) {
           unlisten();
@@ -61,6 +76,7 @@ export default function WindowTitleBar({ title }: WindowTitleBarProps) {
 
     return () => {
       active = false;
+      if (resizeDebounce !== null) window.clearTimeout(resizeDebounce);
       if (unlistenResize) unlistenResize();
     };
   }, [nativeDesktop]);
@@ -106,10 +122,13 @@ export default function WindowTitleBar({ title }: WindowTitleBarProps) {
     import('@tauri-apps/api/window')
       .then(async ({ getCurrentWindow }) => {
         const win = getCurrentWindow();
+        if (await win.isFullscreen()) {
+          await windowFullscreen.exit();
+          return;
+        }
         await win.toggleMaximize();
         const max = await win.isMaximized();
         setIsMaximized(max);
-        document.documentElement.dataset.windowMaximized = max ? 'true' : 'false';
       })
       .catch(() => {});
   };
@@ -130,7 +149,8 @@ export default function WindowTitleBar({ title }: WindowTitleBarProps) {
     handleToggleMaximize();
   };
 
-  const timeStr = now.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+  const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  const timeStr = fmtClock(hhmm, settings?.timeFormat || '24h');
   const rawDate = now.toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric', month: 'short' });
   const dateStr = rawDate.replace(/\./g, '');
 
@@ -232,10 +252,11 @@ export default function WindowTitleBar({ title }: WindowTitleBarProps) {
               type="button"
               className="unstyled-btn west-win-btn"
               onClick={handleToggleMaximize}
-              title={isMaximized ? 'Restaurar' : 'Maximizar'}
-              aria-label={isMaximized ? 'Restaurar ventana' : 'Maximizar ventana'}
+              disabled={changingFullscreen}
+              title={canRestore ? 'Restaurar' : 'Maximizar'}
+              aria-label={canRestore ? 'Restaurar ventana' : 'Maximizar ventana'}
             >
-              {isMaximized ? (
+              {canRestore ? (
                 <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
                   <path d="M2.5 2.5V0.5H9.5V7.5H7.5" stroke="currentColor" strokeWidth="1" />
                   <rect x="0.5" y="2.5" width="7" height="7" stroke="currentColor" strokeWidth="1" />

@@ -1,3 +1,4 @@
+import { usePickerLayer } from '../../hooks/usePickerLayer';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Calendar, ChevronLeft, ChevronRight, X } from 'lucide-react';
@@ -78,6 +79,7 @@ export default function WestDatePicker({
     }
   }, [open, value]);
 
+  usePickerLayer(popRef, open);
   useLayoutEffect(() => {
     if (!open || !triggerRef.current) return;
     const rect = triggerRef.current.getBoundingClientRect();
@@ -232,12 +234,14 @@ export default function WestDatePicker({
         createPortal(
           <div
             ref={popRef}
+            popover="manual"
+            data-west-picker=""
             data-ui-control=""
             onPointerDown={e => e.stopPropagation()}
             onMouseDown={e => e.stopPropagation()}
             onClick={e => e.stopPropagation()}
             style={{
-              position: 'fixed',
+              position: 'fixed', right: 'auto', bottom: 'auto', margin: 0, pointerEvents: 'auto',
               top: pos.top,
               left: pos.left,
               width: 264,

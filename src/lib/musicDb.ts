@@ -1,5 +1,5 @@
 import type { Track } from '../store/AppContext';
-import { readFile, writeFile, mkdir, exists, remove, copyFile } from '@tauri-apps/plugin-fs';
+import { readFile, writeFile, mkdir, exists, remove, copyFile, stat } from '@tauri-apps/plugin-fs';
 import { appDataDir, join } from '@tauri-apps/api/path';
 
 // --- Nombres de archivo legibles: solo el título ("Título.ext") ---
@@ -270,6 +270,112 @@ export async function clearAllTrackFiles(): Promise<void> {
   });
 }
 
+export async function getAudioFilesDbStats(): Promise<{ count: number; bytes: number }> {
+  try {
+    const database = await openDB();
+    return await new Promise((resolve) => {
+      const tx = database.transaction(FILES_STORE_NAME, 'readonly');
+      const store = tx.objectStore(FILES_STORE_NAME);
+      const req = store.getAll();
+      req.onsuccess = () => {
+        const rows = Array.isArray(req.result) ? req.result : [];
+        let bytes = 0;
+        for (const row of rows) {
+          const f = row?.file;
+          if (f && typeof f.size === 'number') bytes += f.size;
+        }
+        resolve({ count: rows.length, bytes });
+      };
+      req.onerror = () => resolve({ count: 0, bytes: 0 });
+    });
+  } catch {
+    return { count: 0, bytes: 0 };
+  }
+}
+
+/**
+ * Elimina de IndexedDB SOLO las copias redundantes de audio que ya existen en
+ * disco (o corresponden a canciones eliminadas), liberando cientos de MB / GB
+ * sin perder ningún archivo de audio.
+ */
+export async function purgeRedundantAudioBlobs(
+  tracks: Track[],
+): Promise<{ removed: number; freedBytes: number }> {
+  try {
+    const database = await openDB();
+    const rows = await new Promise<Array<{ id: string; file?: File }>>((resolve) => {
+      const tx = database.transaction(FILES_STORE_NAME, 'readonly');
+      const store = tx.objectStore(FILES_STORE_NAME);
+      const req = store.getAll();
+      req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
+      req.onerror = () => resolve([]);
+    });
+    if (!rows.length) return { removed: 0, freedBytes: 0 };
+
+    const byId = new Map<string, Track>();
+    for (const t of tracks) {
+      if (t?.id) byId.set(t.id, t);
+    }
+
+    let musicDir = '';
+    try { musicDir = await getMusicDir(); } catch { /* ignore */ }
+
+    const toDelete: Array<{ id: string; size: number }> = [];
+    for (const row of rows) {
+      const id = String(row?.id || '');
+      if (!id) continue;
+      const size = row?.file && typeof row.file.size === 'number' ? row.file.size : 0;
+      const track = byId.get(id);
+
+      // Si la canción ya no existe en la biblioteca o es remota, el blob en IDB es huérfano.
+      if (!track || track.source !== 'local') {
+        toDelete.push({ id, size });
+        continue;
+      }
+
+      // Verificar si el archivo de audio existe en disco antes de borrar la copia de IDB.
+      const candidates: string[] = [];
+      if (track.url && !track.url.startsWith('http') && !track.url.startsWith('blob:') && !track.url.startsWith('data:')) {
+        candidates.push(track.url);
+      }
+      if (track.filePath) candidates.push(track.filePath);
+      if (track.audioFile && musicDir) {
+        try { candidates.push(await join(musicDir, track.audioFile)); } catch { /* ignore */ }
+      }
+      if (musicDir) {
+        const ext = ((track.url || track.filePath || '').split('.').pop() || 'mp3').toLowerCase();
+        try { candidates.push(await join(musicDir, `${track.id}.${ext}`)); } catch { /* ignore */ }
+      }
+
+      let foundOnDisk = false;
+      for (const p of candidates) {
+        try {
+          if (await exists(p)) {
+            foundOnDisk = true;
+            break;
+          }
+        } catch { /* try next */ }
+      }
+      if (foundOnDisk) {
+        toDelete.push({ id, size });
+      }
+    }
+
+    let removed = 0;
+    let freedBytes = 0;
+    for (const item of toDelete) {
+      try {
+        await deleteTrackFileFromDB(item.id);
+        removed++;
+        freedBytes += item.size;
+      } catch { /* continue */ }
+    }
+    return { removed, freedBytes };
+  } catch {
+    return { removed: 0, freedBytes: 0 };
+  }
+}
+
 // --- LEGACY: keep saveAllTracks/loadAllTracks for backward compat with the debounced save ---
 // These will no longer be used for primary persistence but keep for migration
 
@@ -314,6 +420,93 @@ export async function storeTrackFileInDB(id: string, filePath: string, preloaded
 
 export async function getMusicDir(): Promise<string> {
   return await join(await appDataDir(), 'music');
+}
+
+function normWinPath(p: string): string {
+  return String(p || '').replace(/\\/g, '/').replace(/\/+$/g, '').toLowerCase();
+}
+
+export function isPathInsideDir(targetPath: string, dirPath: string): boolean {
+  const t = normWinPath(targetPath);
+  const d = normWinPath(dirPath);
+  if (!t || !d) return false;
+  return t === d || t.startsWith(`${d}/`);
+}
+
+export async function getLocalMusicReferenceStats(
+  tracks: Track[],
+): Promise<{ linkedExternalCount: number; appDataCopyCount: number; deduplicatableCount: number }> {
+  let musicDir = '';
+  try {
+    musicDir = await getMusicDir();
+  } catch {
+    return { linkedExternalCount: 0, appDataCopyCount: 0, deduplicatableCount: 0 };
+  }
+  let linkedExternalCount = 0;
+  let appDataCopyCount = 0;
+  let deduplicatableCount = 0;
+
+  for (const t of tracks) {
+    if (!t || t.source !== 'local') continue;
+    const url = t.url || '';
+    const orig = t.filePath || '';
+    const urlInAppData = Boolean(url && isPathInsideDir(url, musicDir));
+    if (urlInAppData) {
+      appDataCopyCount++;
+      if (orig && !isPathInsideDir(orig, musicDir) && normWinPath(orig) !== normWinPath(url)) {
+        deduplicatableCount++;
+      }
+    } else if (url || orig) {
+      linkedExternalCount++;
+    }
+  }
+  return { linkedExternalCount, appDataCopyCount, deduplicatableCount };
+}
+
+/**
+ * Elimina copias antiguas en AppData/music/ cuando el archivo original del usuario
+ * sigue existiendo en su carpeta original (`track.filePath`), y devuelve las
+ * actualizaciones de pista para enlazarlas por ruta directa sin duplicar peso.
+ */
+export async function deduplicateAppDataMusicCopies(
+  tracks: Track[],
+): Promise<{ updates: Array<{ id: string; url: string }>; removedFiles: number; freedBytes: number }> {
+  let musicDir = '';
+  try {
+    musicDir = await getMusicDir();
+  } catch {
+    return { updates: [], removedFiles: 0, freedBytes: 0 };
+  }
+  const updates: Array<{ id: string; url: string }> = [];
+  let removedFiles = 0;
+  let freedBytes = 0;
+
+  for (const t of tracks) {
+    if (!t || t.source !== 'local') continue;
+    const url = t.url || '';
+    const orig = t.filePath || '';
+    if (!url || !orig) continue;
+    if (!isPathInsideDir(url, musicDir)) continue;
+    if (isPathInsideDir(orig, musicDir) || normWinPath(orig) === normWinPath(url)) continue;
+
+    try {
+      if (!(await exists(orig))) continue;
+      let copyBytes = 0;
+      if (await exists(url)) {
+        try {
+          const info = await stat(url);
+          copyBytes = typeof info?.size === 'number' ? info.size : 0;
+        } catch { /* size optional */ }
+        try {
+          await remove(url);
+          removedFiles++;
+          freedBytes += copyBytes;
+        } catch { /* if locked, still switch reference */ }
+      }
+      updates.push({ id: t.id, url: orig.replace(/\\/g, '/') });
+    } catch { /* keep track untouched */ }
+  }
+  return { updates, removedFiles, freedBytes };
 }
 
 export async function ensureMusicDir(): Promise<string> {

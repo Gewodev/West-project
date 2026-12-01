@@ -491,7 +491,7 @@ export default function EventModal({
             <div className={`apheka-schedule-fields${allDay ? ' all-day' : ''}`}>
               {!allDay && <>
                 <div className="apheka-field">Hora de inicio
-                  <SessionTimeStepper value={start} onChange={setStart}/>
+                  <SessionTimeStepper value={start} onChange={setStart} ariaLabel="Hora de inicio del evento"/>
                 </div>
                 <div className="apheka-field">Duración
                   <div className="apheka-duration-control">

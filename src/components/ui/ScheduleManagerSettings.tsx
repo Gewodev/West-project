@@ -17,8 +17,11 @@ import {
 import toast from 'react-hot-toast';
 import { isTauri } from '@tauri-apps/api/core';
 import { open as openFileDialog } from '@tauri-apps/plugin-dialog';
-import { useApp } from '../../store/AppContext';
+import { fmtClock, useAppSlice } from '../../store/AppContext';
 import { parseScheduleImagePathWithAi, parseScheduleImageWithAi } from '../../lib/westAi';
+import WestTimePicker from './WestTimePicker';
+import './study-workspace.css';
+import WestSelect from './WestSelect';
 import {
   DAY_LABELS_FULL,
   DAY_LABELS_SHORT,
@@ -72,7 +75,7 @@ function compressImageToDataUrl(file: File, maxW = 640): Promise<string> {
 }
 
 export default function ScheduleManagerSettings() {
-  const { courses } = useApp();
+  const { courses, settings } = useAppSlice(['courses', 'settings']);
   const [store, setStore] = useState<ScheduleStoreState>(() => loadScheduleStore());
   const storeRef = useRef<ScheduleStoreState>(store);
   storeRef.current = store;
@@ -482,52 +485,15 @@ export default function ScheduleManagerSettings() {
         gap: 16,
       }}
     >
-      {/* Header + Copiar Prompt / Pegar Respuesta */}
-      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-        <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <CalendarDays size={15} style={{ color: 'var(--accent)' }} />
-            <h3 style={{ fontSize: 15, fontWeight: 620, color: 'var(--ink)', margin: 0 }}>
-              Horarios inteligentes (hasta {MAX_SCHEDULE_PROFILES})
-            </h3>
-            <span
-              style={{
-                fontSize: 10.5,
-                fontFamily: 'var(--font-mono)',
-                color: 'var(--ink-3)',
-                background: 'var(--surface-2)',
-                border: '1px solid var(--line)',
-                borderRadius: 999,
-                padding: '1px 7px',
-              }}
-            >
-              {store.profiles.length}/{MAX_SCHEDULE_PROFILES}
-            </span>
-            {lastSavedAt && (
-              <span
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 4,
-                  fontSize: 10.5,
-                  fontWeight: 560,
-                  color: '#10b981',
-                  background: 'color-mix(in srgb, #10b981 12%, transparent)',
-                  border: '1px solid color-mix(in srgb, #10b981 30%, transparent)',
-                  borderRadius: 999,
-                  padding: '1px 8px',
-                }}
-              >
-                <Check size={10.5} /> Guardado
-              </span>
-            )}
-          </div>
-          <p style={{ fontSize: 12, color: 'var(--ink-3)', margin: '4px 0 0' }}>
-            Crea hasta {MAX_SCHEDULE_PROFILES} horarios intercambiables y modificables, importa con JSON en segundos y añade portada o curso a cada bloque. Todos los cambios se guardan y sincronizan al instante con Inicio y Planificador.
-          </p>
+      <header className="west-schedule-manager-header">
+        <div className="west-schedule-manager-title">
+          <h3><CalendarDays size={16} aria-hidden="true" />Horario semanal</h3>
+          <span className="west-schedule-manager-saved" role="status">
+            {lastSavedAt ? <><Check size={12} aria-hidden="true" /> Guardado</> : null}
+          </span>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+        <div className="west-schedule-manager-actions">
           <input
             ref={scheduleImageInputRef}
             type="file"
@@ -572,7 +538,7 @@ export default function ScheduleManagerSettings() {
             <span>Pegar respuesta</span>
           </button>
         </div>
-      </div>
+      </header>
 
       {/* Multi-Schedule Switcher Bar (up to 20 schedules) */}
       <div
@@ -795,6 +761,8 @@ export default function ScheduleManagerSettings() {
               key={lbl}
               type="button"
               className={`west-chip-btn ${active ? 'active' : ''}`}
+              aria-label={lbl}
+              aria-pressed={active}
               style={{ height: 29, padding: '0 10px', fontSize: 12 }}
               onClick={() => {
                 setSelectedDay(idx);
@@ -891,7 +859,7 @@ export default function ScheduleManagerSettings() {
                     )}
                   </div>
                   <div style={{ fontSize: 11.5, color: 'var(--ink-3)', fontFamily: 'var(--font-mono)', marginTop: 2 }}>
-                    {blk.startTime} – {blk.endTime}
+                    {fmtClock(blk.startTime, settings?.timeFormat)} – {fmtClock(blk.endTime, settings?.timeFormat)}
                     {blk.room ? ` · ${blk.room}` : ''}
                   </div>
                 </div>
@@ -924,6 +892,7 @@ export default function ScheduleManagerSettings() {
 
       {/* Add / Edit Block Form */}
       <div
+        className="west-schedule-block-editor"
         style={{
           padding: 14,
           borderRadius: 10,
@@ -950,37 +919,19 @@ export default function ScheduleManagerSettings() {
           )}
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(150px, 1.4fr) minmax(110px, 1fr) 92px 92px', gap: 8 }}>
-          <input
-            className="input-base"
-            value={formTitle}
-            onChange={e => setFormTitle(e.target.value)}
-            placeholder="Materia o actividad (ej. Cálculo II)"
-            style={{ height: 32, padding: '0 10px', fontSize: 12.5 }}
-          />
-          <input
-            className="input-base"
-            value={formRoom}
-            onChange={e => setFormRoom(e.target.value)}
-            placeholder="Aula / nota (opcional)"
-            style={{ height: 32, padding: '0 10px', fontSize: 12.5 }}
-          />
-          <input
-            type="time"
-            aria-label="Hora inicio"
-            className="input-base"
-            value={formStart}
-            onChange={e => setFormStart(e.target.value)}
-            style={{ height: 32, padding: '0 7px', fontSize: 12 }}
-          />
-          <input
-            type="time"
-            aria-label="Hora fin"
-            className="input-base"
-            value={formEnd}
-            onChange={e => setFormEnd(e.target.value)}
-            style={{ height: 32, padding: '0 7px', fontSize: 12 }}
-          />
+        <div className="west-schedule-block-grid">
+          <label>Actividad
+            <input className="input-base" value={formTitle} onChange={e => setFormTitle(e.target.value)} placeholder="Ej. Cálculo II" />
+          </label>
+          <label>Aula o nota
+            <input className="input-base" value={formRoom} onChange={e => setFormRoom(e.target.value)} placeholder="Opcional" />
+          </label>
+          <label>Inicio
+            <WestTimePicker ariaLabel="Hora inicio" value={formStart} onChange={setFormStart} />
+          </label>
+          <label>Fin
+            <WestTimePicker ariaLabel="Hora fin" value={formEnd} onChange={setFormEnd} />
+          </label>
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
@@ -992,6 +943,8 @@ export default function ScheduleManagerSettings() {
                 <button
                   key={letter + idx}
                   type="button"
+                  aria-label={DAY_LABELS_FULL[idx]}
+                  aria-pressed={picked}
                   onClick={() => {
                     if (editingBlockId) {
                       setFormDays([idx]);
@@ -1024,27 +977,24 @@ export default function ScheduleManagerSettings() {
             })}
           </div>
 
-          {/* Course link */}
-          <select
-            aria-label="Curso vinculado"
-            className="input-base"
+          {/* Course link (portal dropdown — always sits above floating Settings modal) */}
+          <WestSelect
+            compact
+            ariaLabel="Curso vinculado"
             value={formCourseId}
-            onChange={e => {
-              const cid = e.target.value;
+            placeholder="Sin curso vinculado"
+            onChange={cid => {
               setFormCourseId(cid);
               const found = courses.find(c => c.id === cid);
               if (found?.color) setFormColor(found.color);
               if (found && !formTitle.trim()) setFormTitle(found.name);
             }}
-            style={{ height: 28, padding: '0 8px', fontSize: 11.5, minWidth: 140 }}
-          >
-            <option value="">Sin curso vinculado</option>
-            {courses.map(c => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
+            options={[
+              { value: '', label: 'Sin curso vinculado' },
+              ...courses.map(c => ({ value: c.id, label: c.name, color: c.color })),
+            ]}
+            style={{ minWidth: 164, maxWidth: 240 }}
+          />
 
           {/* Block cover photo picker */}
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>

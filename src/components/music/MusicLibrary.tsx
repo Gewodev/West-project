@@ -1,4 +1,4 @@
-import {libraryRadioOrder,recordRecentMusicPlay,sequentialUnseenOrder} from '../../lib/musicRadio';
+import {randomMusicQueue,recordRecentMusicPlay,sequentialUnseenOrder} from '../../lib/musicRadio';
 import SongArtwork from './SongArtwork';
 import {flushSync} from 'react-dom';
 import {dailyMusicOrder} from '../../lib/dailyMusicOrder';
@@ -165,7 +165,10 @@ export default function MusicLibrary({ workspaceId = 'default',favoritesOnly=fal
       [query, setQuery] = useState<string>(typeof saved.query === 'string' ? saved.query : ''),
       [filter, setFilter] = useState<string>(['all', 'favorites', 'offline', 'online'].includes(saved.filter) ? saved.filter : 'all'),
       [artist, setArtist] = useState<string>(typeof saved.artist === 'string' ? saved.artist : ''),
-      [sortMode, setSortMode] = useState<MusicSortMode>(['recent', 'title', 'artist', 'duration', 'daily'].includes(saved.sortMode) ? saved.sortMode : 'recent'),
+      [sortMode, setSortMode] = useState<MusicSortMode>(
+        ['title', 'artist', 'duration', 'daily'].includes(saved.sortMode) || (saved.sortMode === 'recent' && saved.sortVersion === 2)
+          ? saved.sortMode : 'daily'
+      ),
       [viewMode, setViewMode] = useState<MusicViewMode>(
         saved.viewMode === 'list' || saved.viewMode === 'grid'
           ? saved.viewMode
@@ -174,7 +177,7 @@ export default function MusicLibrary({ workspaceId = 'default',favoritesOnly=fal
       [page,setPage]=useState(1),
       [selected, setSelected] = useState<Track | null>(null),
       [saving,setSaving]=useState(false);
-    useEffect(() => { sessionStorage.setItem(storageKey, JSON.stringify({ query, filter, artist, sortMode, viewMode, grid: viewMode === 'grid' })); }, [query, filter, artist, sortMode, viewMode, storageKey]);
+    useEffect(() => { sessionStorage.setItem(storageKey, JSON.stringify({ query, filter, artist, sortMode, sortVersion: 2, viewMode, grid: viewMode === 'grid' })); }, [query, filter, artist, sortMode, viewMode, storageKey]);
 
     const baseLibrary = useMemo(() => a.tracks.filter(t => isLibraryTrack(t) && (!favoritesOnly || t.isFavorite)), [a.tracks, favoritesOnly]);
 
@@ -234,6 +237,7 @@ export default function MusicLibrary({ workspaceId = 'default',favoritesOnly=fal
     const visible=useMemo(()=>tracks.slice(pageStart,pageStart+pageSize),[tracks,pageStart,pageSize]);
 
     const startPlayback = (startTrack: Track | null) => {
+        if (startTrack?.source === 'spotify' && !startTrack.localAudioPath) { a.playTrack(startTrack.id, true); return; }
         const eligible = tracks.filter(track => canPlayTrack(track, a.settings.musicOffline));
         if (!eligible.length) {
             toast('No hay canciones disponibles para reproducir en esta selección.');
@@ -245,20 +249,21 @@ export default function MusicLibrary({ workspaceId = 'default',favoritesOnly=fal
             toast('Esta grabación no está disponible para reproducir.');
             return;
         }
-        const ids = eligible.map(track => track.id);
-        const sameScope = a.queueSource?.name === scopeName && a.queueSource.pool.length === ids.length && a.queueSource.pool.every(id => ids.includes(id));
+        const ids = (favoritesOnly ? eligible : baseLibrary.filter(track => canPlayTrack(track, a.settings.musicOffline)))
+            .map(track => track.id);
+        const sameScope = favoritesOnly
+            ? a.queueSource?.name === scopeName && a.queueSource.pool.length === ids.length &&
+              a.queueSource.pool.every(id => ids.includes(id))
+            : !a.queueSource || a.queueSource.name === 'Tu biblioteca';
         if (startTrack && target.id === a.currentTrackId && sameScope) {
             a.toggleMusicPlayback();
             return;
         }
         recordRecentMusicPlay(target.id);
-        const nextQueue = useShuffle
-            ? libraryRadioOrder(eligible, target.id, a.trackHistory, a.playCounts, a.settings.musicOffline, Math.random, false, [target.id])
-            : sequentialUnseenOrder(ids, target.id, [target.id]);
+        const nextQueue = useShuffle ? randomMusicQueue(ids, [target.id]) : sequentialUnseenOrder(ids, target.id);
         flushSync(() => {
-            if (favoritesOnly) a.setRepeatMode('all');
+            a.setQueueSource(favoritesOnly ? { pool: ids, name: scopeName } : null);
             a.resetMusicCycle([target.id]);
-            a.setQueueSource({ pool: ids, name: scopeName });
             a.setMusicQueue(nextQueue);
         });
         a.playTrack(target.id, true);

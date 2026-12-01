@@ -14,19 +14,26 @@ export function wordDistance(a:string,b:string){if(Math.abs(a.length-b.length)>2
 /** Every meaningful query term must match: a correct title cannot hide a wrong artist. */
 export function musicRelevance(query:string,title:string,artist:string){
  const q=cleanMusicQuery(query),t=cleanMusicQuery(title),a=cleanMusicQuery(artist);
- if(!q)return 1;if(a===q||t===q)return 100;if(a.startsWith(q)||t.startsWith(q))return 90;
+ if(!q)return 1;if(t===q)return 110;if(a===q)return 100;
+ if(t.startsWith(q+' '))return 95;if(a.startsWith(q+' '))return 90;
  const tokens=q.split(' '),words=(a+' '+t).split(' ');let score=0;
- for(const token of tokens){if(words.includes(token))score+=12;else if(token.length>=4&&words.some(word=>wordDistance(token,word)<=1))score+=8;else return 0;}
+ for(const token of tokens){if(words.includes(token))score+=12;else if(token.length>=5&&words.some(word=>wordDistance(token,word)<=1))score+=8;else return 0;}
  return 50+score/tokens.length;
+}
+export function nonMusicTitle(title:string, album=''){
+ const text=musicText(title+' '+album);
+ return /\b(?:netflix trailer|netflix recap|trailer oficial|official trailer|pelicula completa|full movie|serie completa|full episode|episodio completo|capitulo completo|resumen de (?:la )?(?:serie|pelicula)|(?:season|temporada) \d+ (?:episode|episodio|capitulo)|(?:episode|episodio|capitulo) \d+|audiobook|audiolibro|podcast)\b/.test(text);
 }
 export function requestedRecording(query:string,title:string,album=''){
  const q=musicText(query),text=musicText(title+' '+album);
+ if(nonMusicTitle(title,album))return false;
  const variants=['karaoke','tribute','slowed','sped up','nightcore','8d','cover','remix','podcast','interview','entrevista','tutorial','reaction','reaccion','sound effect','efecto de sonido','audiobook','audiolibro','full album','album completo','compilation','compilacion'];
  return !variants.some(variant=>new RegExp('(?:^| )'+variant+'(?: |$)').test(text)&&!q.includes(variant));
 }
-export function curateSongs<T extends {title:string;artist:string;duration:number;cover:string;album?:string}>(items:T[],query=''){
+export function curateSongs<T extends {title:string;artist:string;duration:number;cover:string;album?:string;playCount?:number}>(items:T[],query=''){
  const ranked=items.filter(item=>item.artist.trim()&&item.duration>=20&&item.duration<=7200&&requestedRecording(query,item.title,item.album)&&(!query||musicRelevance(query,item.title,item.artist)>0))
- .map((item,index)=>({item,index,score:musicRelevance(query,item.title,item.artist)})).sort((a,b)=>b.score-a.score||a.index-b.index);
+ .map((item,index)=>({item,index,score:musicRelevance(query,item.title,item.artist)}))
+ .sort((a,b)=>b.score-a.score||(query?(b.item.playCount||0)-(a.item.playCount||0):0)||a.index-b.index);
  const result:T[]=[];for(const {item} of ranked){const name=musicText(item.title.replace(/\([^)]*(?:remaster|official)[^)]*\)/gi,'')),artist=musicText(item.artist.replace(/\s*-\s*Topic$/i,''));if(!result.some(other=>musicText(other.title.replace(/\([^)]*(?:remaster|official)[^)]*\)/gi,''))===name&&musicText(other.artist.replace(/\s*-\s*Topic$/i,''))===artist&&Math.abs(other.duration-item.duration)<=5))result.push(item);}
  return result;
 }

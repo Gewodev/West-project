@@ -13,7 +13,7 @@ extern "system" {
 }
 
 #[cfg(windows)]
-fn round_corners(timer: &WebviewWindow) {
+fn fit_native_surface(timer: &WebviewWindow) {
     let Ok(handle) = timer.hwnd() else { return; };
     let Ok(size) = timer.outer_size() else { return; };
     let radius = (12.0 * timer.scale_factor().unwrap_or(1.0)).round() as i32;
@@ -24,21 +24,33 @@ fn round_corners(timer: &WebviewWindow) {
         if IsWindow(hwnd) == 0 {
             return;
         }
-        // Prefer Win11 hardware-antialiased DWM rounded corners (DWMWCP_ROUND = 2).
+        // Tao keeps caption styles on some Windows configurations while masking
+        // the non-client area. Remove those styles for this tool window only.
+        let frame = (WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX) as isize;
+        let edges = (WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE | WS_EX_DLGMODALFRAME | WS_EX_STATICEDGE) as isize;
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        let extended = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        if style & frame != 0 || extended & edges != 0 {
+            SetWindowLongPtrW(hwnd, GWL_STYLE, style & !frame);
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, extended & !edges);
+            SetWindowPos(hwnd, std::ptr::null_mut(), 0, 0, 0, 0,
+                SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        // The small frameless window has no native frame for DWM to round.
+        // Use one physical clip so the webview cannot show through the corners.
         const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
-        let pref: u32 = 2;
-        let hr = DwmSetWindowAttribute(
+        let pref: u32 = 1;
+        let _ = DwmSetWindowAttribute(
             hwnd,
             DWMWA_WINDOW_CORNER_PREFERENCE,
             (&pref as *const u32).cast(),
             std::mem::size_of::<u32>() as u32,
         );
-        // Fall back to GDI region only on older Windows builds where DWM attribute fails.
-        if hr != 0 {
-            let region = CreateRoundRectRgn(0, 0, size.width as i32 + 1, size.height as i32 + 1, radius * 2, radius * 2);
-            if !region.is_null() && SetWindowRgn(hwnd, region, 1) == 0 {
-                DeleteObject(region);
-            }
+        let region = CreateRoundRectRgn(
+            0, 0, size.width as i32 + 1, size.height as i32 + 1, radius * 2, radius * 2,
+        );
+        if !region.is_null() && SetWindowRgn(hwnd, region, 1) == 0 {
+            DeleteObject(region);
         }
     });
 }
@@ -120,14 +132,16 @@ pub async fn toggle_floating_timer(window: WebviewWindow) -> Result<bool, String
         return Ok(false);
     }
     let builder = tauri::WebviewWindowBuilder::new(app, LABEL, tauri::WebviewUrl::App("/".into()))
-        .title("Timer")
-        .inner_size(176., 116.)
+        .title("Temporizador")
+        .inner_size(176., 104.)
         .resizable(false)
         .decorations(false)
+        .minimizable(false)
+        .maximizable(false)
         // The timer already paints an opaque background. A transparent native
         // surface adds an unnecessary composition path over a fullscreen window.
         .transparent(false)
-        .shadow(true)
+        .shadow(false)
         .always_on_top(true)
         .skip_taskbar(true)
         // Independent tool surface: clicks and dragging must not activate the
@@ -154,18 +168,20 @@ pub async fn toggle_floating_timer(window: WebviewWindow) -> Result<bool, String
             }
             tauri::WindowEvent::ScaleFactorChanged { .. } => {
                 #[cfg(windows)]
-                round_corners(&track_win);
+                fit_native_surface(&track_win);
             }
             _ => {}
         }
     });
 
     #[cfg(windows)]
-    round_corners(&timer);
+    fit_native_surface(&timer);
 
     if let Err(error) = timer.show() {
         let _ = destroy(app).await;
         return Err(error.to_string());
     }
+    #[cfg(windows)]
+    fit_native_surface(&timer);
     Ok(true)
 }

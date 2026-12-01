@@ -29,6 +29,7 @@ interface StudyClockFaceProps {
   color: string;
   fontKey?: string;
   compact?: boolean;
+  compactSize?: number;
   subLabel?: string;
 }
 
@@ -43,6 +44,7 @@ export function StudyClockFace({
   color,
   fontKey = 'led',
   compact = false,
+  compactSize,
   subLabel,
 }: StudyClockFaceProps) {
   const digits = timeStr.split('');
@@ -55,7 +57,7 @@ export function StudyClockFace({
     : ((displaySeconds % 60) / 60);
 
   if (styleType === 'circular') {
-    const size = compact ? 88 : 222;
+    const size = compact ? compactSize ?? 88 : 222;
     const strokeWidth = compact ? 4.5 : 7.5;
     const radius = (size - strokeWidth * 2) / 2;
     const circumference = 2 * Math.PI * radius;
@@ -155,7 +157,7 @@ export function StudyClockFace({
               letterSpacing: '-0.035em',
               fontVariantNumeric: 'tabular-nums',
               lineHeight: 1,
-              color: compact ? '#f4f4f5' : 'var(--ink)',
+              color: compact ? 'var(--floating-contrast,#f4f4f5)' : 'var(--ink)',
             }}
           >
             {timeStr}
@@ -182,7 +184,7 @@ export function StudyClockFace({
   }
 
   if (styleType === 'wall') {
-    const size = compact ? 84 : 196;
+    const size = compact ? compactSize ?? 84 : 196;
     const cx = size / 2;
     const cy = size / 2;
     const dialRadius = size / 2 - (compact ? 4 : 6);
@@ -292,9 +294,10 @@ export function StudyClockFace({
             fontFamily: 'var(--font-mono)',
             fontSize: compact ? 10 : 13,
             fontWeight: 550,
+            lineHeight: 1.1,
             fontVariantNumeric: 'tabular-nums',
             letterSpacing: '0.06em',
-            color: compact ? 'rgba(255,255,255,0.78)' : 'var(--ink-2)',
+            color: compact ? 'var(--floating-contrast,#f4f4f5)' : 'var(--ink-2)',
             padding: compact ? '1px 6px' : '2px 10px',
             borderRadius: 999,
             background: compact ? 'rgba(255,255,255,0.06)' : 'var(--surface-1)',

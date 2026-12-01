@@ -1,3 +1,4 @@
+import { usePickerLayer } from '../../hooks/usePickerLayer';
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, Pipette } from 'lucide-react';
@@ -142,6 +143,7 @@ export const WestColorPicker: React.FC<WestColorPickerProps> = ({
     setCoords({ top, left });
   }, []);
 
+  usePickerLayer(popoverRef, open);
   useLayoutEffect(() => {
     if (!open) return;
     updatePosition();
@@ -289,13 +291,15 @@ export const WestColorPicker: React.FC<WestColorPickerProps> = ({
         createPortal(
           <div
             ref={popoverRef}
+            popover="manual"
+            data-west-picker=""
             role="dialog"
             aria-label={ariaLabel}
             className="west-color-popover"
             onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => e.stopPropagation()}
             style={{
-              position: 'fixed',
+              position: 'fixed', right: 'auto', bottom: 'auto', margin: 0, pointerEvents: 'auto',
               top: coords.top,
               left: coords.left,
               width: 248,

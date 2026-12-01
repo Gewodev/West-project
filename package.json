@@ -1,7 +1,8 @@
 {
     "name":  "west",
+    "packageManager":  "pnpm@11.2.2",
     "private":  true,
-    "version":  "6.39.0",
+    "version":  "6.41.8",
     "type":  "module",
     "scripts":  {
                     "dev":  "vite",
@@ -59,12 +60,5 @@
                             "tailwindcss":  "^4.2.2",
                             "typescript":  "~5.8.3",
                             "vite":  "^7.0.4"
-                        },
-    "pnpm":  {
-                 "onlyBuiltDependencies":  [
-                                               "@firebase/util",
-                                               "esbuild",
-                                               "protobufjs"
-                                           ]
-             }
+                        }
 }

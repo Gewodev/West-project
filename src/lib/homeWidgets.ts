@@ -7,6 +7,19 @@ export const HOME_WIDGETS_LEGACY_V4_KEY = 'west_home_bento_v4';
 export const HOME_WIDGETS_EVENT = 'west:home-widgets-changed';
 export const HOME_GRID_EDIT_EVENT = 'west:toggle-home-grid-edit';
 
+let homeGridEditRequested = false;
+
+export function requestHomeGridEdit(): void {
+  homeGridEditRequested = true;
+  window.dispatchEvent(new Event(HOME_GRID_EDIT_EVENT));
+}
+
+export function consumeHomeGridEditRequest(): boolean {
+  const requested = homeGridEditRequested;
+  homeGridEditRequested = false;
+  return requested;
+}
+
 export const GRID_COLS = 12;
 export const GRID_ROW_HEIGHT = 52;
 
@@ -25,7 +38,14 @@ export type BentoWidgetId =
   | 'pomodoro_rapido'
   | 'habitos_hoy'
   | 'cursos_progreso'
-  | 'accesos_rapidos';
+  | 'accesos_rapidos'
+  | 'pulso_dia'
+  | 'cuenta_regresiva'
+  | 'enfoque_dia'
+  | 'progreso_semanal'
+  | 'agua_ejercicio'
+  | 'entregas_semana'
+  | 'orden_rapida';
 
 export type BentoSize = 'S' | 'M' | 'L' | 'XL';
 export type BentoHeight = 'compact' | 'normal' | 'tall';
@@ -154,18 +174,18 @@ export const BENTO_WIDGET_CATALOG: BentoWidgetCatalogEntry[] = [
     minH: 2,
     maxH: 6,
     defaultEnabled: true,
-    defaultRect: { x: 0, y: 0, w: 8, h: 3 },
+    defaultRect: { x: 0, y: 0, w: 8, h: 2 },
   },
   {
     id: 'clima_hora',
     title: 'Clima local',
-    description: 'Recuadro minimalista con temperatura, ubicación y hora local.',
-    minW: 3,
+    description: 'Recuadro compacto con temperatura, ubicación y hora local.',
+    minW: 2,
     maxW: 12,
-    minH: 2,
-    maxH: 5,
+    minH: 1,
+    maxH: 3,
     defaultEnabled: true,
-    defaultRect: { x: 8, y: 0, w: 4, h: 3 },
+    defaultRect: { x: 8, y: 4, w: 2, h: 1 },
   },
   {
     id: 'tareas_pendientes',
@@ -176,18 +196,18 @@ export const BENTO_WIDGET_CATALOG: BentoWidgetCatalogEntry[] = [
     minH: 3,
     maxH: 9,
     defaultEnabled: true,
-    defaultRect: { x: 0, y: 3, w: 6, h: 4 },
+    defaultRect: { x: 0, y: 2, w: 8, h: 3 },
   },
   {
     id: 'pomodoro_rapido',
-    title: 'Pomodoro circular',
-    description: 'Temporizador circular minimalista sincronizado con Estudio.',
+    title: 'Pomodoro',
+    description: 'Temporizador sincronizado con Estudio.',
     minW: 3,
     maxW: 12,
     minH: 2,
-    maxH: 4,
+    maxH: 3,
     defaultEnabled: true,
-    defaultRect: { x: 6, y: 3, w: 4, h: 2 },
+    defaultRect: { x: 8, y: 2, w: 4, h: 2 },
   },
   {
     id: 'racha',
@@ -198,7 +218,7 @@ export const BENTO_WIDGET_CATALOG: BentoWidgetCatalogEntry[] = [
     minH: 1,
     maxH: 4,
     defaultEnabled: true,
-    defaultRect: { x: 10, y: 3, w: 2, h: 2 },
+    defaultRect: { x: 9, y: 5, w: 3, h: 2 },
   },
   {
     id: 'musica_reciente',
@@ -209,18 +229,18 @@ export const BENTO_WIDGET_CATALOG: BentoWidgetCatalogEntry[] = [
     minH: 2,
     maxH: 6,
     defaultEnabled: true,
-    defaultRect: { x: 6, y: 5, w: 6, h: 2 },
+    defaultRect: { x: 8, y: 0, w: 4, h: 2 },
   },
   {
     id: 'constancia',
     title: 'Estadísticas y actividad',
-    description: 'Bloque intercambiable: actividad (4 meses), meta diaria o tendencia semanal.',
+    description: 'Calendario de actividad de estudio por día.',
     minW: 4,
     maxW: 12,
     minH: 3,
     maxH: 7,
-    defaultEnabled: true,
-    defaultRect: { x: 0, y: 7, w: 6, h: 4 },
+    defaultEnabled: false,
+    defaultRect: { x: 0, y: 9, w: 12, h: 3 },
   },
   {
     id: 'destacado_eventos',
@@ -231,7 +251,7 @@ export const BENTO_WIDGET_CATALOG: BentoWidgetCatalogEntry[] = [
     minH: 2,
     maxH: 7,
     defaultEnabled: true,
-    defaultRect: { x: 6, y: 7, w: 6, h: 2 },
+    defaultRect: { x: 5, y: 5, w: 4, h: 2 },
   },
   {
     id: 'notas_recientes',
@@ -242,18 +262,18 @@ export const BENTO_WIDGET_CATALOG: BentoWidgetCatalogEntry[] = [
     minH: 2,
     maxH: 7,
     defaultEnabled: true,
-    defaultRect: { x: 6, y: 9, w: 6, h: 2 },
+    defaultRect: { x: 0, y: 5, w: 5, h: 2 },
   },
   {
     id: 'meta_diaria',
-    title: 'Meta diaria independiente',
-    description: 'Bloque opcional dedicado exclusivamente a tu meta del día.',
-    minW: 3,
+    title: 'Meta diaria',
+    description: 'Minutos de estudio y avance hacia tu meta de hoy.',
+    minW: 2,
     maxW: 12,
-    minH: 2,
-    maxH: 6,
-    defaultEnabled: false,
-    defaultRect: { x: 0, y: 11, w: 6, h: 3 },
+    minH: 1,
+    maxH: 2,
+    defaultEnabled: true,
+    defaultRect: { x: 10, y: 4, w: 2, h: 1 },
   },
   {
     id: 'stat_tareas',
@@ -286,7 +306,7 @@ export const BENTO_WIDGET_CATALOG: BentoWidgetCatalogEntry[] = [
     minH: 2,
     maxH: 6,
     defaultEnabled: false,
-    defaultRect: { x: 0, y: 11, w: 4, h: 3 },
+    defaultRect: { x: 0, y: 8, w: 4, h: 3 },
   },
   {
     id: 'cursos_progreso',
@@ -309,6 +329,83 @@ export const BENTO_WIDGET_CATALOG: BentoWidgetCatalogEntry[] = [
     maxH: 4,
     defaultEnabled: false,
     defaultRect: { x: 0, y: 14, w: 6, h: 2 },
+  },
+  {
+    id: 'pulso_dia',
+    title: 'Pulso del día',
+    description: 'Resumen compacto en vivo de estudio, pendientes, clases y hábitos de hoy.',
+    minW: 3,
+    maxW: 12,
+    minH: 2,
+    maxH: 4,
+    defaultEnabled: false,
+    defaultRect: { x: 0, y: 11, w: 6, h: 2 },
+  },
+  {
+    id: 'cuenta_regresiva',
+    title: 'Próxima entrega',
+    description: 'Cuenta regresiva automática hacia tu entrega, examen o evento más cercano.',
+    minW: 3,
+    maxW: 12,
+    minH: 2,
+    maxH: 4,
+    defaultEnabled: false,
+    defaultRect: { x: 6, y: 11, w: 6, h: 2 },
+  },
+  {
+    id: 'enfoque_dia',
+    title: 'Enfoque del día (Top 3)',
+    description: 'Tus 3 prioridades clave de hoy con guardado automático por fecha.',
+    minW: 3,
+    maxW: 12,
+    minH: 3,
+    maxH: 6,
+    defaultEnabled: false,
+    defaultRect: { x: 0, y: 13, w: 4, h: 3 },
+  },
+  {
+    id: 'progreso_semanal',
+    title: 'Ritmo semanal',
+    description: 'Minutos de estudio y días activos en la última semana.',
+    minW: 4,
+    maxW: 12,
+    minH: 1,
+    maxH: 5,
+    defaultEnabled: false,
+    defaultRect: { x: 4, y: 13, w: 4, h: 2 },
+  },
+  {
+    id: 'agua_ejercicio',
+    title: 'Agua y movimiento',
+    description: 'Registro en un clic de hidratación y ejercicio sincronizado con Hábitos.',
+    minW: 3,
+    maxW: 12,
+    minH: 2,
+    maxH: 4,
+    defaultEnabled: false,
+    defaultRect: { x: 8, y: 13, w: 4, h: 3 },
+  },
+  {
+    id: 'entregas_semana',
+    title: 'Entregas de la semana',
+    description: 'Tareas con fecha de entrega en los próximos siete días.',
+    minW: 3,
+    maxW: 12,
+    minH: 2,
+    maxH: 5,
+    defaultEnabled: false,
+    defaultRect: { x: 0, y: 15, w: 5, h: 3 },
+  },
+  {
+    id: 'orden_rapida',
+    title: 'Orden rápida IA',
+    description: 'Crea tareas, bloques, flashcards, eventos o inicia estudio hablando o escribiendo.',
+    minW: 3,
+    maxW: 12,
+    minH: 2,
+    maxH: 3,
+    defaultEnabled: false,
+    defaultRect: { x: 6, y: 16, w: 6, h: 2 },
   },
 ];
 
@@ -368,11 +465,25 @@ export function rectsCollide(
   );
 }
 
+export function toggleHomeWidget(config: HomeBentoConfig, id: BentoWidgetId): HomeBentoConfig {
+  const item = config.widgets.find(widget => widget.id === id);
+  const enabled = config.widgets.filter(widget => widget.enabled);
+  if (!item || (item.enabled && enabled.length <= 1)) return config;
+
+  const position = !item.enabled && enabled.some(widget => rectsCollide(widget, item))
+    ? findFirstFreeSlot(enabled, item.w, item.h)
+    : { x: item.x, y: item.y };
+  const widgets = config.widgets.map(widget => widget.id === id
+    ? { ...item, ...position, enabled: !item.enabled }
+    : widget);
+  return { ...config, widgets, layoutMode: 'custom', customWidgets: widgets };
+}
+
 /**
  * Resolves overlaps on the 12-column grid deterministically.
  * If `priorityId` is supplied, that item keeps its exact coordinates, supports
  * clean direct swapping when dropped onto an occupied peer slot, shifts colliding
- * widgets downward, and gently packs non-priority neighbors upward to eliminate holes.
+ * widgets downward and keeps the position of neighbors that do not collide.
  */
 export function resolveGridLayout(
   items: BentoWidgetItem[],
@@ -422,28 +533,8 @@ export function resolveGridLayout(
     placed.push(cur);
   }
 
-  // Gentle upward gravity for non-priority items so blocks don't leave dead vertical gaps
-  const sortedPlaced = [...placed].sort((a, b) => (a.y !== b.y ? a.y - b.y : a.x - b.x));
-  const settled: BentoWidgetItem[] = [];
-  if (prioItem) {
-    settled.push(prioItem);
-  }
-  for (const item of sortedPlaced) {
-    if (item.id === priorityId) continue;
-    let bestY = item.y;
-    for (let cy = 0; cy < item.y; cy++) {
-      const probe = { ...item, y: cy };
-      if (!settled.some(s => rectsCollide(probe, s))) {
-        bestY = cy;
-        break;
-      }
-    }
-    settled.push({ ...item, y: bestY });
-  }
-
   const byId = new Map<BentoWidgetId, BentoWidgetItem>();
-  for (const p of [...settled, ...disabled]) byId.set(p.id, p);
-
+  for (const widget of [...placed, ...disabled]) byId.set(widget.id, widget);
   return clamped.map(orig => byId.get(orig.id) || orig);
 }
 
@@ -513,6 +604,21 @@ export function projectLayoutToColumns(
   const ordered = sortWidgetsByGrid(enabledItems.filter(i => i.enabled));
   if (cols >= GRID_COLS) return ordered;
 
+  // Single-column ultra-narrow stack: preserve exact reading order with comfortable compact heights
+  if (cols <= 1) {
+    let cursorY = 0;
+    return ordered.map(item => {
+      const compactH =
+        item.id === 'clima_hora' ? 2
+          : item.id === 'racha' || item.id === 'meta_diaria' || item.id === 'stat_tareas' || item.id === 'stat_notas' ? Math.min(2, Math.max(1, item.h))
+          : item.id === 'pomodoro_rapido' ? Math.min(3, Math.max(2, item.h))
+          : Math.min(4, Math.max(2, item.h));
+      const placedItem = { ...item, x: 0, y: cursorY, w: 1, h: compactH };
+      cursorY += compactH;
+      return placedItem;
+    });
+  }
+
   // Assign clean proportional spans for medium (6-col half-screen) and narrow (2-col) layouts
   const desired = ordered.map(item => {
     let targetW: number;
@@ -523,18 +629,28 @@ export function projectLayoutToColumns(
       } else if (item.id === 'racha' || item.w <= 2) {
         targetW = 2;
       } else if (item.id === 'pomodoro_rapido') {
-        targetW = 4;
+        targetW = 3;
       } else if (item.id === 'destacado_eventos' || item.id === 'notas_recientes' || item.id === 'stat_tareas' || item.id === 'stat_notas') {
         targetW = 3;
       } else if (item.id === 'clima_hora') {
-        targetW = item.w <= 4 ? 3 : 6;
+        targetW = 3;
+        targetH = Math.min(targetH, 2);
       } else if (item.w >= 6) {
         targetW = 6;
       } else {
         targetW = 3;
       }
     } else {
-      targetW = item.id === 'racha' || item.w <= 3 ? 1 : cols;
+      // 2-column compact desktop/tablet layout: keep compact KPI/weather tiles 1-col pairable, full lists 2-col
+      const isCompactTile =
+        item.id === 'racha' ||
+        item.id === 'meta_diaria' ||
+        item.id === 'clima_hora' ||
+        item.id === 'stat_tareas' ||
+        item.id === 'stat_notas' ||
+        item.w <= 3;
+      targetW = isCompactTile ? 1 : cols;
+      if (item.id === 'clima_hora') targetH = Math.min(targetH, 2);
     }
     return { item, w: Math.min(cols, Math.max(1, targetW)), h: targetH };
   });
@@ -620,12 +736,12 @@ export function createPresetBento(preset: 'essential' | 'balanced' | 'focus' | '
   }
   if (preset === 'academic') {
     const academicLayout: Partial<Record<BentoWidgetId, { x: number; y: number; w: number; h: number }>> = {
-      horario_tiempo_real: { x: 0, y: 0, w: 8, h: 3 },
-      destacado_eventos: { x: 8, y: 0, w: 4, h: 3 },
-      tareas_pendientes: { x: 0, y: 3, w: 6, h: 4 },
-      cursos_progreso: { x: 6, y: 3, w: 6, h: 4 },
-      constancia: { x: 0, y: 7, w: 6, h: 4 },
-      notas_recientes: { x: 6, y: 7, w: 6, h: 4 },
+      horario_tiempo_real: { x: 0, y: 0, w: 8, h: 2 },
+      cuenta_regresiva: { x: 8, y: 0, w: 4, h: 2 },
+      tareas_pendientes: { x: 0, y: 2, w: 6, h: 4 },
+      cursos_progreso: { x: 6, y: 2, w: 6, h: 4 },
+      notas_recientes: { x: 0, y: 6, w: 6, h: 3 },
+      entregas_semana: { x: 6, y: 6, w: 6, h: 3 },
     };
     return {
       ...basePrefs,
@@ -638,13 +754,11 @@ export function createPresetBento(preset: 'essential' | 'balanced' | 'focus' | '
   }
   if (preset === 'focus') {
     const focusLayout: Partial<Record<BentoWidgetId, { x: number; y: number; w: number; h: number }>> = {
-      pomodoro_rapido: { x: 0, y: 0, w: 6, h: 2 },
-      clima_hora: { x: 6, y: 0, w: 4, h: 2 },
-      racha: { x: 10, y: 0, w: 2, h: 2 },
-      tareas_pendientes: { x: 0, y: 2, w: 7, h: 4 },
-      musica_reciente: { x: 7, y: 2, w: 5, h: 2 },
-      notas_recientes: { x: 7, y: 4, w: 5, h: 2 },
-      constancia: { x: 0, y: 6, w: 12, h: 3 },
+      pomodoro_rapido: { x: 0, y: 0, w: 7, h: 3 },
+      enfoque_dia: { x: 7, y: 0, w: 5, h: 3 },
+      tareas_pendientes: { x: 0, y: 3, w: 7, h: 4 },
+      musica_reciente: { x: 7, y: 3, w: 5, h: 2 },
+      meta_diaria: { x: 7, y: 5, w: 5, h: 2 },
     };
     return {
       ...basePrefs,
@@ -664,13 +778,10 @@ export function createPresetBento(preset: 'essential' | 'balanced' | 'focus' | '
   }
   // Esencial: bloques clave limpios y alineados
   const essentialLayout: Partial<Record<BentoWidgetId, { x: number; y: number; w: number; h: number }>> = {
-    clima_hora: { x: 0, y: 0, w: 4, h: 2 },
-    pomodoro_rapido: { x: 4, y: 0, w: 6, h: 2 },
-    racha: { x: 10, y: 0, w: 2, h: 2 },
-    tareas_pendientes: { x: 0, y: 2, w: 7, h: 4 },
-    musica_reciente: { x: 7, y: 2, w: 5, h: 2 },
-    destacado_eventos: { x: 7, y: 4, w: 5, h: 2 },
-    constancia: { x: 0, y: 6, w: 12, h: 3 },
+    tareas_pendientes: { x: 0, y: 0, w: 7, h: 4 },
+    horario_tiempo_real: { x: 7, y: 0, w: 5, h: 2 },
+    pomodoro_rapido: { x: 7, y: 2, w: 5, h: 2 },
+    accesos_rapidos: { x: 0, y: 4, w: 12, h: 2 },
   };
   return {
     ...basePrefs,
@@ -822,7 +933,7 @@ function sanitizeParsedBento(parsed: Partial<HomeBentoConfig> | null | undefined
     heatmapMonths: normalizeHeatmapMonths(parsed.heatmapMonths),
     layoutMode: normalizeLayoutMode(parsed.layoutMode),
     customWidgets: cleanCustomWidgets,
-    widgets: finalWidgets,
+    widgets: parsed.layoutMode === 'balanced' ? DEFAULT_HOME_BENTO.widgets.map(widget => ({ ...widget })) : finalWidgets,
   };
 }
 
@@ -911,7 +1022,7 @@ let lastHydratedBento: HomeBentoConfig | null = null;
 export function hydrateHomeBentoFromBackup(): Promise<HomeBentoConfig | null> {
   if (typeof window === 'undefined') return Promise.resolve(null);
   if (homeBentoHydratePromise) {
-    return homeBentoHydratePromise.then(res => res || lastHydratedBento);
+    return homeBentoHydratePromise.then(res => lastHydratedBento || res);
   }
   homeBentoHydratePromise = (async () => {
     try {
@@ -993,7 +1104,10 @@ if (typeof window !== 'undefined') {
     if (e.key === HOME_WIDGETS_STORAGE_KEY && e.newValue) {
       try {
         const clean = sanitizeParsedBento(JSON.parse(e.newValue));
-        if (clean) window.dispatchEvent(new CustomEvent(HOME_WIDGETS_EVENT, { detail: clean }));
+        if (clean) {
+          lastHydratedBento = clean;
+          window.dispatchEvent(new CustomEvent(HOME_WIDGETS_EVENT, { detail: clean }));
+        }
       } catch { /* ignore */ }
     }
   });

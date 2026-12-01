@@ -1,3 +1,4 @@
+import { usePickerLayer } from '../../hooks/usePickerLayer';
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Search } from 'lucide-react';
@@ -19,6 +20,7 @@ export default function PlanSelectDropdown({ value, onChange, options, noneLabel
   const choices: Option[] = [{id:'',label:noneLabel},...filtered];
   const close = (restore = true) => { setOpen(false); setQuery(''); if (restore) buttonRef.current?.focus({preventScroll:true}); };
   const choose = (option: Option) => { onChange(option.id); close(); };
+  usePickerLayer(popupRef, open);
   useLayoutEffect(() => {
     if (!open) return;
     const place = () => {
@@ -79,7 +81,7 @@ export default function PlanSelectDropdown({ value, onChange, options, noneLabel
       {selected?.color && <span className="workspace-option-dot" style={{background:selected.color}}/>}
       <span>{selected?.label || noneLabel}</span><ChevronDown size={15} style={{transform:open?'rotate(180deg)':undefined,color}}/>
     </button>
-    {open && createPortal(<div ref={popupRef} tabIndex={-1} className="workspace-select-popup" style={{left:position.left,top:position.top,width:position.width,maxHeight:position.maxHeight,zIndex:position.zIndex}} onPointerDown={event=>event.stopPropagation()} onMouseDown={event=>event.stopPropagation()} onClick={event=>event.stopPropagation()} onKeyDown={keyDown}>
+    {open && createPortal(<div ref={popupRef} popover="manual" data-west-picker="" tabIndex={-1} className="workspace-select-popup" style={{right:'auto',bottom:'auto',margin:0,pointerEvents:'auto',left:position.left,top:position.top,width:position.width,maxHeight:position.maxHeight,zIndex:position.zIndex}} onPointerDown={event=>event.stopPropagation()} onMouseDown={event=>event.stopPropagation()} onClick={event=>event.stopPropagation()} onKeyDown={keyDown}>
       {searchable&&<label className="workspace-select-search"><Search size={15}/><input role="combobox" aria-label={`Buscar ${label || noneLabel}`} aria-expanded="true" aria-controls={id} aria-activedescendant={`${id}-${active}`} value={query} onChange={event=>setQuery(event.target.value)} placeholder="Buscar una opción…"/></label>}
       <div id={id} role="listbox" tabIndex={searchable?undefined:-1} aria-activedescendant={searchable?undefined:`${id}-${active}`} aria-label={label || noneLabel} className="workspace-select-options">
         {choices.map((option,index)=><button id={`${id}-${index}`} key={option.id} type="button" role="option" aria-selected={value===option.id} tabIndex={-1} data-active={index===active} onMouseEnter={()=>setActive(index)} onClick={(e)=>{e.stopPropagation();choose(option);}}>

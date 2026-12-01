@@ -1,10 +1,10 @@
-import {filterArtistCatalog} from './artistCatalog';
+import {filterArtistCatalog,orderArtistSongs} from './artistCatalog';
 import {creditedArtist,artistKey} from './artistIdentity';
 import {recordingUnavailable} from './recordingAvailability';
 import {musicRecommendationSeeds} from './musicPreferences';
 import {catalogFetch} from './musicNetwork';
 import type {Track} from '../store/AppContext';
-import {musicRelevance,cleanMusicQuery,curateSongs,musicPlayCount} from './musicSearch';
+import {musicRelevance,cleanMusicQuery,curateSongs,musicPlayCount,nonMusicTitle} from './musicSearch';
 export type MusicSong={id:string;title:string;artist:string;artistId?:string;artistIds?:string[];album?:string;albumId?:string;duration:number;cover:string;provider:'youtube';playCount?:number};
 export type MusicEntity={id:string;name:string;artist:string;cover:string;listeners?:number;kind:'artist'|'album'};
 export type MusicResult={songs:MusicSong[];artists:MusicEntity[];albums:MusicEntity[];continuation?:string;correction?:string};
@@ -46,7 +46,12 @@ const cover=(value:any,kind?:string,id?:string)=>{
 export function normalizeMusicNodes(nodes:any[]):MusicResult{
  const songs=new Map<string,MusicSong>(),artists=new Map<string,MusicEntity>(),albums=new Map<string,MusicEntity>();
  for(const n of nodes){const kind=n.item_type,artist=(n.artists||[]).map((v:any)=>v.name).filter(Boolean).join(', '),id=n.id||n.endpoint?.payload?.browseId,name=title(n.title||n.name),image=cover(n.thumbnails||n.thumbnail,kind,id),duration=Number(n.duration?.seconds||0);
- if(kind==='song'&&n.is_playable!==false&&n.is_available!==false&&(!n.playability_status?.status||n.playability_status.status==='OK')&&!recordingUnavailable(id)&&/^[\w-]{11}$/.test(id||'')&&name&&artist&&image&&duration>=20&&duration<=7200)songs.set(id,{id,title:name,artist,artistId:n.artists?.[0]?.channel_id,artistIds:(n.artists||[]).map((a:any)=>a.channel_id||a.id).filter((id:unknown)=>typeof id==='string'),album:n.album?.name,albumId:n.album?.id,duration,cover:image,provider:'youtube',playCount:catalogPlays(n)});
+ const config=n.flex_columns?.[0]?.title?.runs?.[0]?.endpoint?.payload?.watchEndpointMusicSupportedConfigs?.watchEndpointMusicConfig;
+ const officialVideo=kind==='video'&&config?.musicVideoType==='MUSIC_VIDEO_TYPE_OMV';
+ if((kind==='song'||officialVideo)&&n.is_playable!==false&&n.is_available!==false&&(!n.playability_status?.status||n.playability_status.status==='OK')&&!recordingUnavailable(id)&&/^[\w-]{11}$/.test(id||'')&&name&&artist&&!nonMusicTitle(name,n.album?.name)&&duration>=20&&duration<=7200){
+  const artwork=officialVideo?cover(n.thumbnails||n.thumbnail,'song',id):image;
+  if(artwork)songs.set(id,{id,title:name,artist,artistId:n.artists?.[0]?.channel_id,artistIds:(n.artists||[]).map((a:any)=>a.channel_id||a.id).filter((id:unknown)=>typeof id==='string'),album:n.album?.name,albumId:n.album?.id,duration,cover:artwork,provider:'youtube',playCount:catalogPlays(n)});
+ }
  if(kind==='artist'&&id&&name&&n.endpoint?.payload?.browseEndpointContextSupportedConfigs?.browseEndpointContextMusicConfig?.pageType!=='MUSIC_PAGE_TYPE_USER_CHANNEL')artists.set(id,{id,name,artist:'',cover:image,listeners:/\d/.test(title(n.subtitle||n.subscribers))?musicPlayCount(title(n.subtitle||n.subscribers)):undefined,kind:'artist'});
  if(kind==='album'&&id&&name)albums.set(id,{id,name,artist,cover:image,kind:'album'});
  // Artist cards are returned separately from regular song shelves.
@@ -60,7 +65,7 @@ async function parsed(page:any,query='',fragment=false):Promise<MusicResult>{con
  if(page.has_continuation&&page.getContinuation){const key=crypto.randomUUID();if(sessions.size>=10)sessions.delete(sessions.keys().next().value!);sessions.set(key,{page,query});result.continuation=key;}
  return result;
 }
-async function searchCatalogOperation(query:string,kind:'all'|'song'|'artist'|'album'='all',signal?:AbortSignal,refresh=false):Promise<MusicResult>{query=cleanMusicQuery(query);const key=kind+':'+query.trim(),hit=cache.get(key);if(hit&&!refresh&&Date.now()-hit.time<600000)return hit.value;const yt=await client();if(signal?.aborted)throw new DOMException('Cancelado','AbortError');const page=await yt.music.search(query.trim().slice(0,200),{type:kind});if(signal?.aborted)throw new DOMException('Cancelado','AbortError');const value=await parsed(page,query);if(kind==='all'){const songResult=await searchMusicCatalog(query,'song',signal);value.songs=songResult.songs;value.continuation=songResult.continuation;value.artists.sort((a,b)=>musicRelevance(query,b.name,'')-musicRelevance(query,a.name,'')||value.songs.filter(s=>s.artistId===b.id).length-value.songs.filter(s=>s.artistId===a.id).length);}if(cache.size>=20)cache.delete(cache.keys().next().value!);cache.set(key,{time:Date.now(),value});return value;}
+async function searchCatalogOperation(query:string,kind:'all'|'song'|'artist'|'album'='all',signal?:AbortSignal,refresh=false):Promise<MusicResult>{query=cleanMusicQuery(query);const key=kind+':'+query.trim(),hit=cache.get(key);if(hit&&!refresh&&Date.now()-hit.time<600000&&continuationAvailable(hit.value.continuation))return hit.value;const yt=await client();if(signal?.aborted)throw new DOMException('Cancelado','AbortError');const page=await yt.music.search(query.trim().slice(0,200),{type:kind});if(signal?.aborted)throw new DOMException('Cancelado','AbortError');const value=await parsed(page,query);if(kind==='all'){const songResult=await searchMusicCatalog(query,'song',signal);value.songs=songResult.songs;value.continuation=songResult.continuation;value.artists.sort((a,b)=>musicRelevance(query,b.name,'')-musicRelevance(query,a.name,'')||value.songs.filter(s=>s.artistId===b.id).length-value.songs.filter(s=>s.artistId===a.id).length);}if(cache.size>=20)cache.delete(cache.keys().next().value!);cache.set(key,{time:Date.now(),value});return value;}
 /** Share identical lookups; cancelling one subscriber never cancels another. */
 export async function searchMusicCatalog(query:string,kind:'all'|'song'|'artist'|'album'='all',signal?:AbortSignal,refresh=false):Promise<MusicResult>{
  query=cleanMusicQuery(query);if(signal?.aborted)throw new DOMException('Cancelado','AbortError');
@@ -70,16 +75,45 @@ export async function searchMusicCatalog(query:string,kind:'all'|'song'|'artist'
  return new Promise((resolve,reject)=>{const abort=()=>{signal.removeEventListener('abort',abort);reject(new DOMException('Cancelado','AbortError'));};signal.addEventListener('abort',abort,{once:true});task!.then(value=>{signal.removeEventListener('abort',abort);if(signal.aborted)abort();else resolve(value);},error=>{signal.removeEventListener('abort',abort);reject(error);});if(signal.aborted)abort();});
 }
 const continuationResults=new Map<string,Promise<MusicResult>>();
+function continuationAvailable(token?:string){return !token||sessions.has(token)||continuationResults.has(token);}
 export async function moreMusicCatalog(key:string){
  let pending=continuationResults.get(key);if(pending)return pending;
  const saved=sessions.get(key);if(!saved)throw Error('Repite la búsqueda para cargar más resultados.');
- pending=(async()=>{const result=await parsed(await saved.page.getContinuation(),saved.query);if(saved.artist){result.songs=await filterArtistCatalog(saved.artist,result.songs);if(result.continuation){const next=sessions.get(result.continuation);if(next)next.artist=saved.artist;}}return result;})();
+ pending=(async()=>parsed(await saved.page.getContinuation(),saved.query))();
  if(continuationResults.size>=30)continuationResults.delete(continuationResults.keys().next().value!);continuationResults.set(key,pending);void pending.catch(()=>continuationResults.delete(key));return pending;
 }
 const artistCollections=new Map<string,{at:number;value:MusicResult}>();
+const artistCursors=new Map<string,{entity:MusicEntity;tokens:string[]}>();
+function artistCursor(entity:MusicEntity,tokens:(string|undefined)[]){
+ const valid=[...new Set(tokens.filter((token):token is string=>!!token))];
+ if(!valid.length)return undefined;
+ if(artistCursors.size>=36)artistCursors.delete(artistCursors.keys().next().value!);
+ const key=crypto.randomUUID();
+ artistCursors.set(key,{entity,tokens:valid});
+ return key;
+}
+export async function moreArtistMusicCatalog(key:string,signal?:AbortSignal){
+ signal?.throwIfAborted();
+ const saved=artistCursors.get(key);
+ if(!saved)throw Error('Vuelve a abrir el artista para cargar más canciones.');
+ const [token,...rest]=saved.tokens;
+ const next=await moreMusicCatalog(token);
+ const songs=await filterArtistCatalog(saved.entity,next.songs,signal);
+ return {...next,songs,continuation:artistCursor(saved.entity,[...rest,next.continuation])};
+}
+export async function finishArtistMusicCatalog(songs:MusicSong[],cursor:string|undefined,signal:AbortSignal){
+ const collected=[...songs];
+ while(cursor){
+  const page=await moreArtistMusicCatalog(cursor,signal);
+  signal.throwIfAborted();
+  collected.push(...page.songs);
+  cursor=page.continuation;
+ }
+ return orderArtistSongs(collected);
+}
 export async function musicCollection(entity:MusicEntity,signal?:AbortSignal){
  signal?.throwIfAborted();if(!/^(UC|MPR)[\w-]{4,100}$/.test(entity.id))throw Error('Colección no válida.');
- const cached=entity.kind==='artist'?artistCollections.get(entity.id):undefined;if(cached&&Date.now()-cached.at<300000&&(!cached.value.continuation||sessions.has(cached.value.continuation)||continuationResults.has(cached.value.continuation)))return cached.value;
+ const cached=entity.kind==='artist'?artistCollections.get(entity.id):undefined;if(cached&&Date.now()-cached.at<300000&&(!cached.value.continuation||artistCursors.get(cached.value.continuation)?.tokens.every(continuationAvailable)))return cached.value;
  const yt=await client(),page=await yt.actions.execute('/browse',{browseId:entity.id,client:'YTMUSIC',parse:true}),result=await parsed(page);
  if(entity.kind==='artist'){
   const {YTNodes}=await import('youtubei.js/web.bundle');
@@ -89,15 +123,15 @@ export async function musicCollection(entity:MusicEntity,signal?:AbortSignal){
   let complete:MusicResult|undefined;try{if(shelf){signal?.throwIfAborted();complete=await parsed(await yt.music.getPlaylist(shelf.endpoint.payload.browseId));}}catch{signal?.throwIfAborted();}
   const songs=await searchMusicCatalog(entity.name,'song',signal);signal?.throwIfAborted();
   result.songs=await filterArtistCatalog(entity,[...new Map([...result.songs,...(complete?.songs||[]),...songs.songs].map(song=>[song.id,song])).values()],signal);
-  result.continuation=complete?.continuation||songs.continuation;
-  if(result.continuation){const next=sessions.get(result.continuation);if(next)next.artist=entity;}
+  result.continuation=artistCursor(entity,[complete?.continuation,songs.continuation]);
   if(artistCollections.size>=12)artistCollections.delete(artistCollections.keys().next().value!);artistCollections.set(entity.id,{at:Date.now(),value:result});
  }else{
   const {YTNodes}=await import('youtubei.js/web.bundle'),memo=page.contents_memo,header=memo?.getType(YTNodes.MusicResponsiveHeader)?.[0]||memo?.getType(YTNodes.MusicDetailHeader)?.[0],runs=header?.strapline_text_one?.runs||header?.subtitle?.runs||[],artists=runs.filter((run:any)=>run.endpoint?.payload?.browseId?.startsWith('UC')).map((run:any)=>({name:run.text,channel_id:run.endpoint.payload.browseId}));
   const rows=(memo?.getType(YTNodes.MusicResponsiveListItem)||[]).filter((row:any)=>row.duration?.seconds&&/^[\w-]{11}$/.test(row.id||''));
   result.songs=normalizeMusicNodes(rows.map((row:any)=>({item_type:'song',id:row.id,title:row.title,artists:row.artists?.length?row.artists:row.authors?.length?row.authors:artists.length?artists:entity.artist?[{name:entity.artist}]:[],duration:row.duration,thumbnails:[{url:entity.cover,width:600}],album:{id:entity.id,name:entity.name}}))).songs;
  }
- result.songs=curateSongs(result.songs);return result;
+ if(entity.kind!=='artist')result.songs=curateSongs(result.songs);
+ return result;
 }
 export async function verifiedMusicSong(catalogId:string){const id=catalogId.replace(/^ytm:/,'');for(const {value} of cache.values()){const song=value.songs.find(s=>s.id===id);if(song)return song;}throw Error('Busca primero la canción para confirmar su identificador de catálogo.');}
 let trendsPending:Promise<MusicResult>|undefined;

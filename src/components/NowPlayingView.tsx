@@ -2,6 +2,7 @@ import {useAppSlice} from "../store/AppContext";
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { Play, Pause, SkipBack, SkipForward, Shuffle, Repeat, X, Music, Heart, Edit2 } from 'lucide-react';
 import { useApp, globalAudio } from '../store/AppContext';
+import { MUSIC_REPEAT_LABELS, nextRepeatMode } from '../lib/musicRadio';
 
 const SIDEBAR_EXPANDED = 236;
 const SIDEBAR_COLLAPSED = 64;
@@ -628,12 +629,8 @@ export default function NowPlayingView({ sidebarCollapsed, activeView }: { sideb
             </button>
 
             {/* Repeat */}
-            <button aria-label={`Repetición: ${repeatMode}`} aria-pressed={repeatMode!=="none"}
-              onClick={() => {
-                const modes: ('none' | 'all' | 'one')[] = ['none', 'all', 'one'];
-                const idx = modes.indexOf(repeatMode);
-                setRepeatMode(modes[(idx + 1) % modes.length]);
-              }}
+            <button aria-label={MUSIC_REPEAT_LABELS[repeatMode]} title={MUSIC_REPEAT_LABELS[repeatMode]} aria-pressed={repeatMode!=="none"}
+              onClick={() => setRepeatMode(nextRepeatMode(repeatMode))}
               style={{
                 background: 'none',
                 border: 'none',
@@ -648,7 +645,7 @@ export default function NowPlayingView({ sidebarCollapsed, activeView }: { sideb
               }}
             >
               <Repeat size={16} />
-              {repeatMode === 'one' && (
+              {(repeatMode === 'one' || repeatMode === 'once') && (
                 <span
                   style={{
                     position: 'absolute',
@@ -659,7 +656,7 @@ export default function NowPlayingView({ sidebarCollapsed, activeView }: { sideb
                     color: acC,
                   }}
                 >
-                  1
+                  {repeatMode === 'one' ? '∞' : '1'}
                 </span>
               )}
             </button>

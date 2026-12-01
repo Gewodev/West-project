@@ -8,6 +8,7 @@ import type {AssistantPack,AssistantSkill} from '../../lib/assistantPack';
 import McpSettings from './McpSettings';
 import JevSettings from './JevSettings';
 import CharvisSettings from './CharvisSettings';
+import WestSelect from './WestSelect';
 import './mcp.css';
 
 export default function AssistantWorkspace(){
@@ -53,9 +54,9 @@ function AssistantStudyImport(){
       <div className="mcp-card-heading"><span className="mcp-mark"><NotebookPen size={20}/></span><div><h3 id="assistant-study-title">Traer contenido de mi IA</h3><p>Convierte una respuesta de tu asistente en contenido de West.</p></div></div>
       <p className="mcp-description">Elige una habilidad, copia las instrucciones y pégalas en tu IA. Después trae su respuesta aquí: podrás revisarla y guardar apuntes, tareas y tarjetas sin configurar una conexión.</p>
       <div className="mcp-fields-grid">
-        <label>Mi asistente<select aria-label="Mi asistente" value={client} onChange={e=>setClient(e.target.value)}>{['ChatGPT','Claude','Gemini','Copilot','Otro asistente o IDE'].map(name=><option key={name}>{name}</option>)}</select></label>
-        <label>Qué quiero preparar<select aria-label="Qué quiero preparar" value={skill} onChange={e=>setSkill(e.target.value as AssistantSkill)}>{ASSISTANT_SKILLS.map(s=><option value={s.id} key={s.id}>{s.name}</option>)}</select></label>
-        <label>Guardar en<select aria-label="Guardar en" value={courseId} onChange={e=>{setCourseId(e.target.value);setPack(null);}}><option value="">Mi espacio general</option>{app.courses.map(c=><option value={c.id} key={c.id}>{c.name}</option>)}</select></label>
+        <div style={{display:'flex',flexDirection:'column',gap:5}}><span style={{fontSize:12,color:'var(--text-secondary)'}}>Mi asistente</span><WestSelect ariaLabel="Mi asistente" value={client} onChange={setClient} options={['ChatGPT','Claude','Gemini','Copilot','Otro asistente o IDE'].map(name=>({value:name,label:name}))} style={{width:'100%'}}/></div>
+        <div style={{display:'flex',flexDirection:'column',gap:5}}><span style={{fontSize:12,color:'var(--text-secondary)'}}>Qué quiero preparar</span><WestSelect ariaLabel="Qué quiero preparar" value={skill} onChange={val=>setSkill(val as AssistantSkill)} options={ASSISTANT_SKILLS.map(s=>({value:s.id,label:s.name}))} style={{width:'100%'}}/></div>
+        <div style={{display:'flex',flexDirection:'column',gap:5}}><span style={{fontSize:12,color:'var(--text-secondary)'}}>Guardar en</span><WestSelect ariaLabel="Guardar en" value={courseId} onChange={val=>{setCourseId(val);setPack(null);}} options={[{value:'',label:'Mi espacio general'},...app.courses.map(c=>({value:c.id,label:c.name,color:c.color}))]} style={{width:'100%'}}/></div>
       </div>
       <label className="mcp-prompt-preferences">Qué necesitas estudiar<textarea value={request} onChange={e=>setRequest(e.target.value)} rows={3} maxLength={6000} placeholder="Por ejemplo: crea apuntes de álgebra con ejemplos y un repaso de 10 preguntas."/></label>
       <div className="mcp-actions"><button className="mcp-confirm" onClick={()=>void copy()}><Copy size={16}/>Copiar instrucciones para mi IA</button></div>

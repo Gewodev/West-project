@@ -1,3 +1,4 @@
+import AnalyticsFocusScatter from './AnalyticsFocusScatter';
 import { sameTaskPresentation } from '../../lib/viewSnapshots';
 import './analytics-refined.css';
 import React, { useState, useMemo, useEffect } from 'react';
@@ -10,7 +11,7 @@ import {
 import {
   ResponsiveContainer, BarChart, Bar,
   XAxis, YAxis, CartesianGrid, Tooltip,
-  ComposedChart, Line, ReferenceLine, ReferenceArea,
+  ComposedChart, Line, ReferenceLine,
 } from 'recharts';
 import { motion, AnimatePresence } from 'framer-motion';
 import { generateWeekData, generateHourData, productiveSessions, seconds } from '../../lib/studyAnalytics';
@@ -56,7 +57,7 @@ const tabs = [
   { id: 'flow', label: 'Dispersión y Enfoque', icon: Activity },
 ];
 
-const chartTextColor = 'var(--text-tertiary)';
+const chartTextColor = 'var(--text-secondary)';
 const tooltipStyle: React.CSSProperties = {
   background: 'var(--canvas, var(--bg-elevated))',
   color: 'var(--text-primary)',
@@ -168,8 +169,6 @@ const AnalyticsDrawer = React.memo(function AnalyticsDrawer({
     return () => window.removeEventListener('keydown', onKey);
   }, [isOpen, onClose]);
 
-  const [hoveredScatterIdx, setHoveredScatterIdx] = useState<number | null>(null);
-
   const focusSessions = useMemo(() => productiveSessions(studySessions), [studySessions]);
   const today = new Date().toDateString();
   const weekData = useMemo(() => generateWeekData(studySessions), [studySessions, today]);
@@ -210,7 +209,7 @@ const AnalyticsDrawer = React.memo(function AnalyticsDrawer({
         ? dt.toLocaleDateString('es', { day: 'numeric', month: 'short' })
         : `S${idx + 1}`;
       const timeShort = validDt
-        ? dt.toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' })
+        ? dt.toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit', hour12: settings?.timeFormat === '12h' })
         : '';
       const mode: 'pomodoro' | 'chrono' = s.type === 'chrono' ? 'chrono' : 'pomodoro';
       return {
@@ -429,10 +428,10 @@ const AnalyticsDrawer = React.memo(function AnalyticsDrawer({
 
               <div className="jarvis-kpi-grid">
                 {[
-                  { label: 'Tiempo Total', value: `${totalStudyMin}m`, color: 'var(--accent)', icon: Clock },
+                  { label: 'Tiempo de estudio', value: totalStudyMin >= 60 ? `${Math.floor(totalStudyMin / 60)} h ${totalStudyMin % 60} min` : `${totalStudyMin} min`, color: 'var(--accent)', icon: Clock },
                   { label: 'Sesiones Focus', value: String(focusSessions.length), color: '#8B5CF6', icon: Activity },
                   { label: 'Completadas', value: String(completedToday), color: '#10B981', icon: CheckCircle },
-                  { label: 'Promedio/Sesión', value: `${avgSession}m`, color: '#F59E0B', icon: Zap },
+                  { label: 'Media por sesión', value: `${avgSession} min`, color: '#F59E0B', icon: Zap },
                 ].map((m, idx) => (
                   <motion.div
                     key={m.label}
@@ -936,9 +935,9 @@ const AnalyticsDrawer = React.memo(function AnalyticsDrawer({
                               key={opt.id}
                               type="button"
                               data-ui-control=""
+                              aria-pressed={active}
                               onClick={() => {
                                 setFlowModeFilter(opt.id);
-                                setHoveredScatterIdx(null);
                               }}
                               style={{
                                 height: 24,
@@ -959,343 +958,12 @@ const AnalyticsDrawer = React.memo(function AnalyticsDrawer({
                         })}
                       </div>
                     </div>
-                    <div className="jarvis-hud-two-col">
-                      {/* CHART 1: Dispersión estadística (Duración × Enfoque) con cuadrantes y regresión OLS */}
+                    <div className="jarvis-hud-two-col analytics-flow-charts">
                       <div className="jarvis-hud-panel" data-analytics-scatter-model="">
-                        <SectionTitle
-                          icon={Activity}
-                          right={
-                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 10, fontFamily: 'var(--font-mono)', color: 'var(--text-tertiary)' }}>
-                              {focusAnalytics.pearsonR !== null && (
-                                <span
-                                  style={{
-                                    padding: '2px 6px',
-                                    borderRadius: 5,
-                                    background: 'var(--bg-deep)',
-                                    border: '1px solid var(--border-subtle)',
-                                    color:
-                                      focusAnalytics.pearsonR >= 0.2
-                                        ? '#10B981'
-                                        : focusAnalytics.pearsonR <= -0.2
-                                          ? '#F59E0B'
-                                          : 'var(--text-secondary)',
-                                    fontWeight: 600,
-                                  }}
-                                  title="Correlación lineal de Pearson entre duración del bloque y nivel de enfoque"
-                                >
-                                  r = {focusAnalytics.pearsonR >= 0 ? '+' : ''}{focusAnalytics.pearsonR.toFixed(2)}
-                                </span>
-                              )}
-                              <span>n={focusAnalytics.points.length}</span>
-                            </div>
-                          }
-                        >
-                          Dispersión · duración vs enfoque
+                        <SectionTitle icon={Activity} right={<span className="analytics-scatter-count">{focusAnalytics.points.length} sesiones</span>}>
+                          Duración y enfoque
                         </SectionTitle>
-                        {focusAnalytics.points.length > 0 ? (() => {
-                          const pts = focusAnalytics.points;
-                          const W = 420;
-                          const H = 216;
-                          const padL = 36;
-                          const padR = 14;
-                          const padT = 16;
-                          const padB = 28;
-                          const plotW = W - padL - padR;
-                          const plotH = H - padT - padB;
-
-                          const rawMaxX = Math.max(...pts.map(p => p.minutes), 30);
-                          const xStep = rawMaxX <= 60 ? 15 : rawMaxX <= 120 ? 30 : rawMaxX <= 240 ? 60 : 90;
-                          const maxX = Math.max(xStep * 2, Math.ceil(rawMaxX / xStep) * xStep);
-                          const xTicks: number[] = [];
-                          for (let v = 0; v <= maxX; v += xStep) xTicks.push(v);
-                          const yTicks = [0, 25, 50, 75, 100];
-
-                          const toX = (m: number) => padL + (Math.max(0, Math.min(maxX, m)) / maxX) * plotW;
-                          const toY = (pct: number) => padT + (1 - Math.max(0, Math.min(100, pct)) / 100) * plotH;
-
-                          const meanX = toX(focusAnalytics.meanMin);
-                          const optY = toY(80);
-
-                          // Línea de regresión OLS recortada al rango observado [minObs, maxObs] y [0, 100]
-                          const minObsX = Math.min(...pts.map(p => p.minutes));
-                          const maxObsX = Math.max(...pts.map(p => p.minutes));
-                          const showOls = focusAnalytics.pearsonR !== null && maxObsX - minObsX >= 2;
-                          const olsY1 = Math.max(0, Math.min(100, focusAnalytics.intercept + focusAnalytics.slope * minObsX));
-                          const olsY2 = Math.max(0, Math.min(100, focusAnalytics.intercept + focusAnalytics.slope * maxObsX));
-
-                          const hovered =
-                            hoveredScatterIdx !== null && hoveredScatterIdx >= 0 && hoveredScatterIdx < pts.length
-                              ? pts[hoveredScatterIdx]
-                              : null;
-
-                          const quadrantOf = (p: (typeof pts)[number]) => {
-                            const highFocus = p.focusPct >= 80;
-                            const longBlock = p.minutes >= focusAnalytics.meanMin;
-                            if (highFocus && longBlock) return 'Flujo profundo';
-                            if (highFocus && !longBlock) return 'Óptimo corto';
-                            if (!highFocus && longBlock) return 'Fatiga';
-                            return 'Disperso';
-                          };
-
-                          return (
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                              <div style={{ position: 'relative', width: '100%' }} onMouseLeave={() => setHoveredScatterIdx(null)}>
-                                <svg
-                                  viewBox={`0 0 ${W} ${H}`}
-                                  style={{ width: '100%', height: 212, display: 'block', overflow: 'visible' }}
-                                  role="img"
-                                  aria-label="Diagrama de dispersión entre duración de sesión y nivel de enfoque con cuadrantes y regresión lineal"
-                                >
-                                  {/* Cuadrante superior derecho: zona de Flujo Profundo */}
-                                  <rect
-                                    x={meanX}
-                                    y={padT}
-                                    width={Math.max(0, padL + plotW - meanX)}
-                                    height={Math.max(0, optY - padT)}
-                                    fill="rgba(16, 185, 129, 0.065)"
-                                    rx={3}
-                                  />
-
-                                  {/* Grilla horizontal y etiquetas Y */}
-                                  {yTicks.map(t => {
-                                    const y = toY(t);
-                                    return (
-                                      <g key={`y-${t}`}>
-                                        <line
-                                          x1={padL}
-                                          y1={y}
-                                          x2={padL + plotW}
-                                          y2={y}
-                                          stroke="var(--border-subtle)"
-                                          strokeDasharray={t === 0 ? undefined : '3 3'}
-                                          strokeWidth={1}
-                                        />
-                                        <text
-                                          x={padL - 6}
-                                          y={y + 3}
-                                          textAnchor="end"
-                                          fill="var(--text-tertiary)"
-                                          fontSize={9}
-                                          fontFamily="var(--font-mono)"
-                                        >
-                                          {t}%
-                                        </text>
-                                      </g>
-                                    );
-                                  })}
-
-                                  {/* Grilla vertical y etiquetas X */}
-                                  {xTicks.map(t => {
-                                    const x = toX(t);
-                                    return (
-                                      <g key={`x-${t}`}>
-                                        <line
-                                          x1={x}
-                                          y1={padT}
-                                          x2={x}
-                                          y2={padT + plotH}
-                                          stroke="var(--border-subtle)"
-                                          strokeDasharray={t === 0 ? undefined : '3 3'}
-                                          strokeWidth={0.8}
-                                          opacity={0.65}
-                                        />
-                                        <text
-                                          x={x}
-                                          y={padT + plotH + 13}
-                                          textAnchor="middle"
-                                          fill="var(--text-tertiary)"
-                                          fontSize={9}
-                                          fontFamily="var(--font-mono)"
-                                        >
-                                          {t}m
-                                        </text>
-                                      </g>
-                                    );
-                                  })}
-
-                                  {/* Línea de referencia horizontal: Enfoque óptimo 80% */}
-                                  <line
-                                    x1={padL}
-                                    y1={optY}
-                                    x2={padL + plotW}
-                                    y2={optY}
-                                    stroke="#10B981"
-                                    strokeOpacity={0.65}
-                                    strokeDasharray="4 3"
-                                    strokeWidth={1.2}
-                                  />
-
-                                  {/* Línea de referencia vertical: Duración media μ */}
-                                  <line
-                                    x1={meanX}
-                                    y1={padT}
-                                    x2={meanX}
-                                    y2={padT + plotH}
-                                    stroke="var(--text-tertiary)"
-                                    strokeOpacity={0.55}
-                                    strokeDasharray="4 3"
-                                    strokeWidth={1.1}
-                                  />
-                                  <text
-                                    x={Math.min(padL + plotW - 18, Math.max(padL + 18, meanX))}
-                                    y={padT - 4}
-                                    textAnchor="middle"
-                                    fill="var(--text-tertiary)"
-                                    fontSize={8.5}
-                                    fontFamily="var(--font-mono)"
-                                  >
-                                    μ={focusAnalytics.meanMin}m
-                                  </text>
-
-                                  {/* Etiquetas de los 4 cuadrantes */}
-                                  <text x={padL + 5} y={padT + 10} fill="var(--text-tertiary)" fontSize={8} fontFamily="var(--font-mono)" opacity={0.75}>
-                                    Óptimo corto
-                                  </text>
-                                  <text x={padL + plotW - 5} y={padT + 10} textAnchor="end" fill="#10B981" fontSize={8} fontFamily="var(--font-mono)" opacity={0.88}>
-                                    Flujo profundo
-                                  </text>
-                                  <text x={padL + 5} y={padT + plotH - 5} fill="var(--text-tertiary)" fontSize={8} fontFamily="var(--font-mono)" opacity={0.65}>
-                                    Disperso
-                                  </text>
-                                  <text x={padL + plotW - 5} y={padT + plotH - 5} textAnchor="end" fill="#F59E0B" fontSize={8} fontFamily="var(--font-mono)" opacity={0.75}>
-                                    Fatiga
-                                  </text>
-
-                                  {/* Línea de regresión OLS */}
-                                  {showOls && (
-                                    <line
-                                      x1={toX(minObsX)}
-                                      y1={toY(olsY1)}
-                                      x2={toX(maxObsX)}
-                                      y2={toY(olsY2)}
-                                      stroke="var(--text-primary)"
-                                      strokeOpacity={0.65}
-                                      strokeDasharray="5 3"
-                                      strokeWidth={1.5}
-                                    />
-                                  )}
-
-                                  {/* Mira de hover */}
-                                  {hovered && (
-                                    <g pointerEvents="none">
-                                      <line
-                                        x1={toX(hovered.minutes)}
-                                        y1={padT}
-                                        x2={toX(hovered.minutes)}
-                                        y2={padT + plotH}
-                                        stroke="var(--accent)"
-                                        strokeOpacity={0.35}
-                                        strokeDasharray="2 2"
-                                      />
-                                      <line
-                                        x1={padL}
-                                        y1={toY(hovered.focusPct)}
-                                        x2={padL + plotW}
-                                        y2={toY(hovered.focusPct)}
-                                        stroke="var(--accent)"
-                                        strokeOpacity={0.35}
-                                        strokeDasharray="2 2"
-                                      />
-                                    </g>
-                                  )}
-
-                                  {/* Puntos de sesión (codificados por modo, tamaño uniforme coherente) */}
-                                  {pts.map((p, i) => {
-                                    const cx = toX(p.minutes);
-                                    const cy = toY(p.focusPct);
-                                    const isHov = hoveredScatterIdx === i;
-                                    const fill = p.mode === 'chrono' ? '#8B5CF6' : 'var(--accent)';
-                                    return (
-                                      <g
-                                        key={p.id}
-                                        style={{ cursor: 'pointer' }}
-                                        onMouseEnter={() => setHoveredScatterIdx(i)}
-                                      >
-                                        <circle cx={cx} cy={cy} r={11} fill="transparent" />
-                                        {p.mode === 'chrono' ? (
-                                          <rect
-                                            x={cx - (isHov ? 5.2 : 3.8)}
-                                            y={cy - (isHov ? 5.2 : 3.8)}
-                                            width={isHov ? 10.4 : 7.6}
-                                            height={isHov ? 10.4 : 7.6}
-                                            rx={1.5}
-                                            transform={`rotate(45 ${cx} ${cy})`}
-                                            fill={fill}
-                                            fillOpacity={isHov ? 1 : 0.85}
-                                            stroke="var(--bg-elevated)"
-                                            strokeWidth={isHov ? 2 : 1.2}
-                                          />
-                                        ) : (
-                                          <circle
-                                            cx={cx}
-                                            cy={cy}
-                                            r={isHov ? 6 : 4.4}
-                                            fill={fill}
-                                            fillOpacity={isHov ? 1 : 0.85}
-                                            stroke="var(--bg-elevated)"
-                                            strokeWidth={isHov ? 2 : 1.2}
-                                          />
-                                        )}
-                                      </g>
-                                    );
-                                  })}
-                                </svg>
-
-                                {hovered && (
-                                  <div
-                                    style={{
-                                      ...tooltipStyle,
-                                      position: 'absolute',
-                                      top: 6,
-                                      right: 8,
-                                      pointerEvents: 'none',
-                                      padding: '7px 10px',
-                                      fontSize: 11,
-                                      lineHeight: 1.45,
-                                      zIndex: 4,
-                                    }}
-                                  >
-                                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, fontWeight: 620 }}>
-                                      <span>{hovered.dateShort}{hovered.timeShort ? ` · ${hovered.timeShort}` : ''}</span>
-                                      <span style={{ fontSize: 9.5, fontFamily: 'var(--font-mono)', color: hovered.mode === 'chrono' ? '#8B5CF6' : 'var(--accent)' }}>
-                                        {hovered.modeLabel}
-                                      </span>
-                                    </div>
-                                    <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5, color: 'var(--text-secondary)', marginTop: 2 }}>
-                                      Duración: <strong style={{ color: 'var(--text-primary)' }}>{hovered.minutes}m</strong> · Enfoque: <strong style={{ color: hovered.focusPct >= 80 ? '#10B981' : 'var(--text-primary)' }}>{hovered.focusPct}%</strong>
-                                    </div>
-                                    <div style={{ fontFamily: 'var(--font-mono)', fontSize: 9.5, color: 'var(--text-tertiary)' }}>
-                                      Pausas: {hovered.pauseMin}m ({hovered.pausePct}%) · {quadrantOf(hovered)}
-                                    </div>
-                                  </div>
-                                )}
-                              </div>
-
-                              {/* Leyenda compacta del modelo gráfico */}
-                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', fontSize: 9.5, fontFamily: 'var(--font-mono)', color: 'var(--text-tertiary)', paddingTop: 2 }}>
-                                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
-                                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                                    <span style={{ width: 7, height: 7, borderRadius: '50%', background: 'var(--accent)' }} />
-                                    Pomodoro
-                                  </span>
-                                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                                    <span style={{ width: 6.5, height: 6.5, borderRadius: 1.5, transform: 'rotate(45deg)', background: '#8B5CF6' }} />
-                                    Cronómetro
-                                  </span>
-                                  {showOls && (
-                                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                                      <span style={{ width: 12, borderTop: '1.5px dashed var(--text-primary)', opacity: 0.7 }} />
-                                      Tendencia OLS
-                                    </span>
-                                  )}
-                                </div>
-                                <span>Umbral óptimo 80%</span>
-                              </div>
-                            </div>
-                          );
-                        })() : (
-                          <p className="analytics-empty">Completa sesiones de estudio para visualizar la dispersión entre duración y enfoque.</p>
-                        )}
+                        <AnalyticsFocusScatter key={flowModeFilter} {...focusAnalytics}/>
                       </div>
 
                       {/* CHART 2: Evolución temporal del enfoque + media móvil SMA-3 + impacto de pausas */}
@@ -1303,30 +971,29 @@ const AnalyticsDrawer = React.memo(function AnalyticsDrawer({
                         <SectionTitle
                           icon={TrendingUp}
                           right={
-                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 9.5, fontFamily: 'var(--font-mono)', color: 'var(--text-tertiary)', whiteSpace: 'nowrap', flexShrink: 0 }}>
+                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 10.5, color: 'var(--text-secondary)', flexWrap: 'wrap' }}>
                               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                                 <span style={{ width: 7, height: 2, borderRadius: 2, background: 'var(--accent)' }} />
                                 Sesión
                               </span>
                               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                                 <span style={{ width: 7, height: 2, borderRadius: 2, background: '#10B981' }} />
-                                SMA-3
+                                Media móvil
                               </span>
                               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                                <span style={{ width: 6, height: 6, borderRadius: 1.5, background: '#F59E0B', opacity: 0.45 }} />
+                                <span style={{ width: 6, height: 6, borderRadius: 1.5, background: '#b18639' }} />
                                 Pausas
                               </span>
                             </div>
                           }
                         >
-                          Evolución · enfoque
+                          Enfoque por sesión
                         </SectionTitle>
                         {focusAnalytics.evolution.length > 0 ? (
                           <ChartContainer height={224}>
                             <ResponsiveContainer debounce={60} width="100%" height={224}>
-                              <ComposedChart data={focusAnalytics.evolution} margin={{ top: 10, right: 10, bottom: 4, left: -12 }}>
-                                <CartesianGrid strokeDasharray="3 3" stroke="var(--border-subtle)" vertical={false} />
-                                <ReferenceArea y1={80} y2={100} fill="#10B981" fillOpacity={0.07} />
+                              <ComposedChart data={focusAnalytics.evolution} margin={{ top: 10, right: 10, bottom: 4, left: 2 }}>
+                                <CartesianGrid stroke="var(--border-subtle)" vertical={false} />
                                 <ReferenceLine
                                   y={focusAnalytics.meanFocus}
                                   stroke="var(--text-tertiary)"
@@ -1367,7 +1034,7 @@ const AnalyticsDrawer = React.memo(function AnalyticsDrawer({
                                           {row.dateShort}{row.timeShort ? ` · ${row.timeShort}` : ''} ({row.modeLabel})
                                         </div>
                                         <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5, color: 'var(--text-secondary)' }}>
-                                          Enfoque: <strong style={{ color: 'var(--text-primary)' }}>{row.focusPct}%</strong> · SMA-3: <strong style={{ color: '#10B981' }}>{row.sma3}%</strong>
+                                          Enfoque: <strong style={{ color: 'var(--text-primary)' }}>{row.focusPct}%</strong> · Media de 3: <strong style={{ color: '#10B981' }}>{row.sma3}%</strong>
                                         </div>
                                         <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--text-tertiary)', marginTop: 2 }}>
                                           Duración: {row.minutes}m · Pausas: {row.pauseMin}m ({row.pausePct}%)
@@ -1376,20 +1043,19 @@ const AnalyticsDrawer = React.memo(function AnalyticsDrawer({
                                     );
                                   }}
                                 />
-                                <Bar
-                                  isAnimationActive
-                                  animationDuration={420}
+                                <Line
+                                  isAnimationActive={false}
+                                  type="linear"
                                   dataKey="pausePct"
-                                  name="Pausas %"
-                                  fill="#F59E0B"
-                                  fillOpacity={0.34}
-                                  radius={[3, 3, 0, 0]}
-                                  maxBarSize={14}
+                                  name="Pausas"
+                                  stroke="#b18639"
+                                  strokeDasharray="3 4"
+                                  strokeWidth={1.2}
+                                  dot={false}
                                 />
                                 <Line
-                                  isAnimationActive
-                                  animationDuration={480}
-                                  type="monotone"
+                                  isAnimationActive={false}
+                                  type="linear"
                                   dataKey="focusPct"
                                   name="Enfoque %"
                                   stroke="var(--accent)"
@@ -1399,11 +1065,10 @@ const AnalyticsDrawer = React.memo(function AnalyticsDrawer({
                                   activeDot={{ r: 5, fill: 'var(--accent)', stroke: 'var(--bg-elevated)', strokeWidth: 2 }}
                                 />
                                 <Line
-                                  isAnimationActive
-                                  animationDuration={540}
-                                  type="monotone"
+                                  isAnimationActive={false}
+                                  type="linear"
                                   dataKey="sma3"
-                                  name="Tendencia SMA-3"
+                                  name="Media de 3 sesiones"
                                   stroke="#10B981"
                                   strokeWidth={2.3}
                                   dot={false}

@@ -10,6 +10,7 @@ import { useAppSlice, type Settings } from '../../store/AppContext';
 import WorkspaceAppearance from './WorkspaceAppearance';
 import BackgroundMotionControls from './BackgroundMotionControls';
 import WestColorPicker from './WestColorPicker';
+import WestSelect from './WestSelect';
 
 interface ThemeCardSpec {
   id: Settings['theme'];
@@ -128,11 +129,13 @@ export default function AppearanceStudio() {
           filters: [{ name: 'Imágenes', extensions: ['png', 'jpg', 'jpeg', 'webp', 'avif'] }],
         });
         if (typeof path === 'string') {
+          const currentOpacity = settings.uiOpacity ?? 0.85;
           updateSettings({
             backgroundImage: convertFileSrc(path),
             backgroundImagePath: path,
             appearanceMode: 'image',
             paletteImageKey: undefined,
+            ...(currentOpacity >= 0.85 ? { uiOpacity: 0.68 } : {}),
           });
         }
       } else {
@@ -666,22 +669,24 @@ export default function AppearanceStudio() {
               Simplifica las transiciones y animaciones de la interfaz para máxima inmediatez.
             </div>
           </div>
-          <select
+          <WestSelect
+            ariaLabel="Reducir movimiento"
             value={settings.reduceMotion || 'system'}
-            onChange={e => {
-              const val = e.target.value as 'system' | 'on' | 'off';
+            onChange={v => {
+              const val = v as 'system' | 'on' | 'off';
               updateSettings({ reduceMotion: val });
               const shouldReduce =
                 val === 'on' ||
                 (val === 'system' && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
               document.documentElement.setAttribute('data-reduce-motion', shouldReduce ? 'true' : 'false');
             }}
-            style={{ height: 32, padding: '0 10px', fontSize: 12.5, minWidth: 155 }}
-          >
-            <option value="system">Según el sistema</option>
-            <option value="off">Animaciones activas</option>
-            <option value="on">Reducir animaciones</option>
-          </select>
+            options={[
+              { value: 'system', label: 'Según el sistema' },
+              { value: 'off', label: 'Animaciones activas' },
+              { value: 'on', label: 'Reducir animaciones' },
+            ]}
+            style={{ height: 34, minWidth: 165 }}
+          />
         </div>
 
         {/* Sidebar Mode Row */}
@@ -744,35 +749,35 @@ export default function AppearanceStudio() {
               Fuente tipográfica empleada en toda la interfaz y en la lectura de apuntes.
             </div>
           </div>
-          <select
+          <WestSelect
+            ariaLabel="Tipografía principal"
             value={settings.fontFamily.replace(/['"]/g, '').split(',')[0].trim()}
-            onChange={e => updateSettings({ fontFamily: e.target.value })}
-            style={{ height: 32, padding: '0 10px', fontSize: 12.5, minWidth: 165 }}
-          >
-            {['Geist', 'Geist Mono', 'Manrope', 'Inter', 'Inter Tight', 'IBM Plex Sans', 'JetBrains Mono', 'Segoe UI', 'Georgia'].map(font => (
-              <option key={font} value={font}>
-                {font}
-              </option>
-            ))}
-          </select>
+            onChange={val => updateSettings({ fontFamily: val })}
+            options={['Geist', 'Geist Mono', 'Manrope', 'Inter', 'Inter Tight', 'IBM Plex Sans', 'JetBrains Mono', 'Segoe UI', 'Georgia'].map(font => ({
+              value: font,
+              label: font,
+            }))}
+            style={{ height: 34, minWidth: 175 }}
+          />
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, padding: '10px 0' }}>
           <div>
             <div style={{ fontSize: 13.5, fontWeight: 560, color: 'var(--ink)' }}>Formato de reloj</div>
             <div style={{ fontSize: 12, color: 'var(--ink-2)', marginTop: 2 }}>
-              Visualización de horas en el calendario, planificador y encabezado.
+              Visualización de horas en toda la aplicación: barra superior, Inicio, horario y planificador.
             </div>
           </div>
-          <select
-            aria-label="Formato de hora del espacio"
+          <WestSelect
+            ariaLabel="Formato de hora del espacio"
             value={settings.timeFormat || '24h'}
-            onChange={e => updateSettings({ timeFormat: e.target.value as '12h' | '24h' })}
-            style={{ height: 32, padding: '0 10px', fontSize: 12.5, minWidth: 135 }}
-          >
-            <option value="24h">24 horas (14:30)</option>
-            <option value="12h">12 horas (2:30 PM)</option>
-          </select>
+            onChange={val => updateSettings({ timeFormat: val as '12h' | '24h' })}
+            options={[
+              { value: '24h', label: '24 horas (14:30)' },
+              { value: '12h', label: '12 horas (2:30 PM)' },
+            ]}
+            style={{ height: 34, minWidth: 165 }}
+          />
         </div>
       </section>
 
@@ -914,13 +919,16 @@ export default function AppearanceStudio() {
                   return;
                 }
                 const reader = new FileReader();
-                reader.onload = () =>
+                reader.onload = () => {
+                  const currentOpacity = settings.uiOpacity ?? 0.85;
                   updateSettings({
                     backgroundImage: String(reader.result),
                     backgroundImagePath: undefined,
                     appearanceMode: 'image',
                     paletteImageKey: undefined,
+                    ...(currentOpacity >= 0.85 ? { uiOpacity: 0.68 } : {}),
                   });
+                };
                 reader.readAsDataURL(file);
                 e.target.value = '';
               }}
@@ -950,23 +958,59 @@ export default function AppearanceStudio() {
             )}
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 12 }}>
-              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
                 <span>Ajuste de imagen</span>
-                <select
-                  aria-label="Ajuste del fondo"
+                <WestSelect
+                  ariaLabel="Ajuste del fondo"
+                  compact
                   value={settings.backgroundSize || 'cover'}
-                  onChange={e =>
+                  onChange={val =>
                     updateSettings({
-                      backgroundSize: e.target.value as 'cover' | 'contain' | 'fill' | 'tile',
+                      backgroundSize: val as 'cover' | 'contain' | 'fill' | 'tile',
                     })
                   }
-                  style={{ height: 30, padding: '0 8px' }}
-                >
-                  <option value="cover">Cubrir</option>
-                  <option value="contain">Contener</option>
-                  <option value="fill">Llenar</option>
-                  <option value="tile">Mosaico</option>
-                </select>
+                  options={[
+                    { value: 'cover', label: 'Cubrir' },
+                    { value: 'contain', label: 'Contener' },
+                    { value: 'fill', label: 'Llenar' },
+                    { value: 'tile', label: 'Mosaico' },
+                  ]}
+                  style={{ width: '100%' }}
+                />
+              </div>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12, color: 'var(--ink-2)' }}>
+                <span style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span>Opacidad de paneles</span>
+                  <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--ink-3)' }}>
+                    {Math.round((settings.uiOpacity ?? 0.72) * 100)}%
+                  </span>
+                </span>
+                <input
+                  aria-label="Opacidad de paneles con fondo"
+                  type="range"
+                  min="25"
+                  max="100"
+                  value={Math.round((settings.uiOpacity ?? 0.72) * 100)}
+                  onChange={e => updateSettings({ uiOpacity: Number(e.target.value) / 100 })}
+                  style={{ width: '100%', accentColor: 'var(--accent)', cursor: 'pointer' }}
+                />
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12, color: 'var(--ink-2)' }}>
+                <span style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span>Oscurecimiento</span>
+                  <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--ink-3)' }}>
+                    {settings.backgroundOverlay ?? 18}%
+                  </span>
+                </span>
+                <input
+                  aria-label="Oscurecimiento del fondo"
+                  type="range"
+                  min="0"
+                  max="80"
+                  value={settings.backgroundOverlay ?? 18}
+                  onChange={e => updateSettings({ backgroundOverlay: Number(e.target.value) })}
+                  style={{ width: '100%', accentColor: 'var(--accent)', cursor: 'pointer' }}
+                />
               </label>
               <label style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12, color: 'var(--ink-2)' }}>
                 <span style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>

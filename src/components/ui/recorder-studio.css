@@ -1,0 +1,27 @@
+[data-grabadora-studio] {
+  grid-template-columns: minmax(240px, 360px) minmax(0, 1fr);
+}
+.west-recorder-sidebar { min-width: 0; container-type: inline-size; }
+.west-recorder-capture {
+  display: grid;
+  gap: 10px;
+  padding: 14px clamp(10px, 5cqi, 18px) 14px;
+  border-bottom: 1px solid var(--line);
+}
+.west-recorder-caption, .west-recorder-status, .west-recorder-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.west-recorder-caption { justify-content: space-between; flex-wrap: wrap; }
+.west-recorder-status { min-width: 0; flex-wrap: wrap; }
+.west-recorder-status > span, .west-recorder-tools > button { white-space: nowrap; }
+.west-recorder-tools { flex: none; }
+.west-recorder-tools svg, [data-grabadora-engine-btn] > span:last-child { flex-shrink: 0; }
+.west-recorder-capture-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.west-recorder-capture-actions > button { white-space: nowrap; }
+@media (max-width: 540px) {
+  [data-grabadora-studio] { grid-template-columns: minmax(0, 1fr); overflow-y: auto !important; }
+  [data-grabadora-studio] > aside { min-height: 285px !important; }
+  [data-grabadora-studio] > section { min-height: 380px !important; }
+}

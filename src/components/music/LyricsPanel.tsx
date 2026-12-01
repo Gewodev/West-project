@@ -1,7 +1,9 @@
+/// <reference lib="es2022.intl" />
 import LyricsPlaybackClock from './LyricsPlaybackClock';
 import { useCoverPalette } from '../../hooks/useCoverPalette';
 import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useDialogFocus } from '../../hooks/useDialogFocus';
 import {
   EyeOff,
   RefreshCw,
@@ -16,11 +18,13 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { useAppSlice } from '../../store/AppContext';
+import { generalYtControl } from '../../lib/ytEngine';
 import {
   buildLyricsFromCandidate,
   buildLyricsFromManualInput,
   clearTrackLyricsOverride,
   getPersistedLyricsOffset,
+  LYRICS_OFFSETS_CHANGED,
   loadLyrics,
   lyricsLookupIdentity,
   savePersistedLyricsOffset,
@@ -37,6 +41,7 @@ import './music-services.css';
 
 const TRANSLATE_LANG_KEY = 'west_lyrics_translate_lang_v1';
 const LYRICS_OVERRIDE_EVENT = 'west:lyrics-override-changed';
+const graphemes = new Intl.Segmenter('es', { granularity: 'grapheme' });
 
 const LyricLine = memo(function LyricLine({
   index,
@@ -45,6 +50,7 @@ const LyricLine = memo(function LyricLine({
   showTranslation,
   time,
   state,
+  highlightMode,
   distance,
   disabled,
   onSeek,
@@ -55,13 +61,18 @@ const LyricLine = memo(function LyricLine({
   showTranslation: boolean;
   time: number;
   state: 'past' | 'active' | 'upcoming';
+  highlightMode: 'character' | 'word' | 'phrase';
   distance: number;
   disabled: boolean;
   onSeek: (time: number) => void;
 }) {
   const handle = useCallback(() => onSeek(time), [onSeek, time]);
   const isActive = state === 'active';
-  const chars = useMemo(() => (isActive ? Array.from(text) : null), [isActive, text]);
+  const tokens = useMemo(() => {
+    if (!isActive || highlightMode === 'phrase') return null;
+    if (highlightMode === 'word') return text.match(/\S+\s*/g);
+    return Array.from(graphemes.segment(text), token => token.segment);
+  }, [isActive, text, highlightMode]);
   const clampedDist = Math.min(4, Math.max(0, distance));
   return (
     <button
@@ -75,8 +86,8 @@ const LyricLine = memo(function LyricLine({
       className={`lyrics-row ${isActive ? 'lyrics-line-active' : 'lyrics-line'} ${showTranslation ? 'is-split' : ''}`}
     >
       <span className="lyrics-col-original">
-        {chars
-          ? chars.map((ch, ci) => (
+        {tokens
+          ? tokens.map((ch, ci) => (
               <span key={ci} className="lyric-char">
                 {ch}
               </span>
@@ -125,6 +136,8 @@ function LyricsFixModal({
   const [results, setResults] = useState<LyricsSearchCandidate[]>([]);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState('');
+  const [saveError, setSaveError] = useState('');
+  const [saving, setSaving] = useState(false);
   const [manualText, setManualText] = useState(() => {
     if (currentLyrics?.lines.length) {
       return currentLyrics.lines
@@ -138,6 +151,14 @@ function LyricsFixModal({
     return currentLyrics?.plain || '';
   });
   const abortRef = useRef<AbortController | null>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const element = dialog.current;
+    if (!element) return;
+    element.showModal();
+    return () => { if (element.open) element.close(); };
+  }, []);
+  useDialogFocus(dialog, true, () => { if (!saving) onClose(); });
 
   const runSearch = useCallback(async (t: string, ar: string) => {
     if (!online) {
@@ -169,49 +190,34 @@ function LyricsFixModal({
     return () => abortRef.current?.abort();
   }, []); // initial search on open
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, [onClose]);
-
-  const applyCandidate = async (cand: LyricsSearchCandidate) => {
-    const built = buildLyricsFromCandidate(cand, duration);
-    const saved = await saveTrackLyricsOverride(trackId, built);
-    window.dispatchEvent(new CustomEvent(LYRICS_OVERRIDE_EVENT, { detail: { trackId, lyrics: saved } }));
-    onApplied(saved);
-    onClose();
-  };
-
-  const applyManual = async () => {
-    if (!manualText.trim()) return;
-    const built = buildLyricsFromManualInput(manualText, duration);
-    const saved = await saveTrackLyricsOverride(trackId, built);
-    window.dispatchEvent(new CustomEvent(LYRICS_OVERRIDE_EVENT, { detail: { trackId, lyrics: saved } }));
-    onApplied(saved);
-    onClose();
-  };
-
-  const handleClearOverride = async () => {
-    await clearTrackLyricsOverride(trackId);
-    window.dispatchEvent(new CustomEvent(LYRICS_OVERRIDE_EVENT, { detail: { trackId, lyrics: null } }));
-    onReset();
-    onClose();
+  const save = async (next: Lyrics | null) => {
+    if (saving) return;
+    setSaving(true);
+    setSaveError('');
+    try {
+      let saved: Lyrics | null = null;
+      if (next) saved = await saveTrackLyricsOverride(trackId, next);
+      else await clearTrackLyricsOverride(trackId);
+      window.dispatchEvent(new CustomEvent(LYRICS_OVERRIDE_EVENT, { detail: { trackId, lyrics: saved } }));
+      if (saved) onApplied(saved);
+      else onReset();
+      onClose();
+    } catch {
+      setSaveError('No se pudo guardar la letra. Conservamos tu texto para que puedas reintentar.');
+      setSaving(false);
+    }
   };
 
   return createPortal(
-    <div
+    <dialog
+      ref={dialog}
       className="lyrics-fix-backdrop"
-      role="dialog"
       aria-modal="true"
+      aria-busy={saving}
       aria-label="Arreglar letra de esta canción"
+      onCancel={event => { event.preventDefault(); if (!saving) onClose(); }}
       onMouseDown={e => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget && !saving) onClose();
       }}
     >
       <div className="lyrics-fix-modal">
@@ -220,7 +226,7 @@ function LyricsFixModal({
             <h4>Arreglar letra</h4>
             <p>El cambio se guarda de forma persistente para esta canción.</p>
           </div>
-          <button type="button" className="lyrics-fix-close" aria-label="Cerrar" onClick={onClose}>
+          <button type="button" className="lyrics-fix-close" disabled={saving} aria-label="Cerrar" onClick={onClose}>
             <X size={16} />
           </button>
         </header>
@@ -248,13 +254,15 @@ function LyricsFixModal({
             <button
               type="button"
               className="lyrics-fix-reset-btn"
-              onClick={() => void handleClearOverride()}
+              disabled={saving}
+              onClick={() => void save(null)}
               title="Volver a la detección automática"
             >
               <RotateCcw size={12.5} /> Automática
             </button>
           )}
         </div>
+        {saveError && <p className="lyrics-fix-save-error" role="alert">{saveError}</p>}
 
         {tab === 'search' ? (
           <div className="lyrics-fix-body">
@@ -311,7 +319,8 @@ function LyricsFixModal({
                     <button
                       type="button"
                       className="btn-secondary lyrics-fix-pick-btn"
-                      onClick={() => void applyCandidate(cand)}
+                      disabled={saving}
+                      onClick={() => void save(buildLyricsFromCandidate(cand, duration))}
                     >
                       <Check size={13} /> Usar
                     </button>
@@ -327,20 +336,21 @@ function LyricsFixModal({
             </p>
             <textarea
               className="lyrics-fix-textarea custom-scroll"
+              aria-label="Letra de reemplazo"
               value={manualText}
               onChange={e => setManualText(e.target.value)}
               placeholder="[00:12.00] Escribe o pega la letra aquí..."
               rows={11}
             />
             <div className="lyrics-fix-footer-actions">
-              <button type="button" className="btn-secondary" onClick={onClose}>
+              <button type="button" className="btn-secondary" disabled={saving} onClick={onClose}>
                 Cancelar
               </button>
               <button
                 type="button"
                 className="btn-primary"
-                disabled={!manualText.trim()}
-                onClick={() => void applyManual()}
+                disabled={saving || !manualText.trim()}
+                onClick={() => void save(buildLyricsFromManualInput(manualText, duration))}
               >
                 <Sparkles size={13} /> Guardar letra
               </button>
@@ -348,8 +358,8 @@ function LyricsFixModal({
           </div>
         )}
       </div>
-    </div>,
-    document.body
+    </dialog>,
+    document.fullscreenElement || document.body
   );
 }
 
@@ -357,11 +367,13 @@ function LyricsPanel({
   onHide,
   suspended = false,
   fullscreen = false,
+  dockTarget,
   onTranslationActiveChange,
 }: {
   onHide?: () => void;
   suspended?: boolean;
   fullscreen?: boolean;
+  dockTarget?: HTMLElement | null;
   onTranslationActiveChange?: (active: boolean) => void;
 }) {
   const a = useAppSlice([
@@ -376,6 +388,7 @@ function LyricsPanel({
     'isPlayingMusic',
   ]);
   const track = a.tracks.find(t => t.id === a.currentTrackId);
+  const highlightMode = a.settings.lyricsHighlightMode || 'character';
   const [lyrics, setLyrics] = useState<Lyrics | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -432,12 +445,15 @@ function LyricsPanel({
       setLocalOffset(0);
       return;
     }
-    const persisted = getPersistedLyricsOffset(track.id, track.title, track.artist);
-    const fromTrack = typeof track.lyricsOffsetSeconds === 'number' && Number.isFinite(track.lyricsOffsetSeconds)
-      ? track.lyricsOffsetSeconds
-      : 0;
-    const resolved = fromTrack !== 0 ? fromTrack : persisted;
-    setLocalOffset(Math.max(-30, Math.min(30, Math.round(resolved * 10) / 10)));
+    const sync = () => {
+      const resolved = typeof track.lyricsOffsetSeconds === 'number' && Number.isFinite(track.lyricsOffsetSeconds)
+        ? track.lyricsOffsetSeconds
+        : getPersistedLyricsOffset(track.id, track.title, track.artist);
+      setLocalOffset(Math.max(-30, Math.min(30, Math.round(resolved * 10) / 10)));
+    };
+    sync();
+    window.addEventListener(LYRICS_OFFSETS_CHANGED, sync);
+    return () => window.removeEventListener(LYRICS_OFFSETS_CHANGED, sync);
   }, [track?.id, track?.title, track?.artist, track?.lyricsOffsetSeconds]);
   const offset = localOffset;
   const seekDuration = a.musicDuration || duration;
@@ -567,34 +583,30 @@ function LyricsPanel({
       cumWeights: new Float32Array(0),
       totalWeight: 1,
     };
-  }, [active, lyrics, track?.id]);
+  }, [active, lyrics, track?.id, highlightMode]);
 
+  const lastCharPaintRef = useRef(0);
   const handleLineProgress = useCallback((lineIdx: number, progress: number) => {
     const el = scroller.current;
     if (!el) return;
     let cache = charCacheRef.current;
-    if (cache.index !== lineIdx || !cache.nodes.length) {
+    const lineSwitched = cache.index !== lineIdx || !cache.nodes.length;
+    const now = performance.now();
+    // Smooth 30fps character paint cadence (zero perceptible difference, half the DOM style mutations)
+    if (!lineSwitched && progress > 0.01 && progress < 0.99 && now - lastCharPaintRef.current < 32) {
+      return;
+    }
+    lastCharPaintRef.current = now;
+    if (lineSwitched) {
       const row = el.querySelector<HTMLElement>(`button.lyrics-row[data-line-index="${lineIdx}"][data-active="true"]`);
       if (!row) return;
       const nodes = Array.from(row.querySelectorAll<HTMLElement>('.lyric-char'));
       if (!nodes.length) return;
-      // Speech-cadence weighting: vowels/syllables carry steady weight, spaces flow quickly, commas & periods breathe.
       const cumWeights = new Float32Array(nodes.length);
       let acc = 0;
       for (let i = 0; i < nodes.length; i++) {
-        const ch = nodes[i].textContent || '';
-        const w =
-          ch === ' '
-            ? 0.42
-            : /[,;:]/.test(ch)
-              ? 2.4
-              : /[.!?…]/.test(ch)
-                ? 3.1
-                : /[aeiouáéíóúüAEIOUÁÉÍÓÚÜ]/.test(ch)
-                  ? 1.15
-                  : 0.95;
         cumWeights[i] = acc;
-        acc += w;
+        acc += nodes[i].textContent?.length || 1;
       }
       cache = {
         index: lineIdx,
@@ -608,9 +620,10 @@ function LyricsPanel({
     const total = cache.nodes.length;
     if (!total) return;
     const clampedProgress = Math.max(0, Math.min(1, progress));
-    const feather = Math.max(3.2, Math.min(5.2, cache.totalWeight * 0.11));
-    const head = clampedProgress * (cache.totalWeight + feather);
+    const head = clampedProgress * cache.totalWeight;
     for (let i = 0; i < total; i++) {
+      const end = i + 1 < total ? cache.cumWeights[i + 1] : cache.totalWeight;
+      const feather = Math.max(1, end - cache.cumWeights[i]);
       const raw = (head - cache.cumWeights[i]) / feather;
       const lit = raw <= 0 ? 0 : raw >= 1 ? 1 : raw * raw * (3 - 2 * raw); // smoothstep
       if (Math.abs(lit - cache.values[i]) > 0.006) {
@@ -618,7 +631,7 @@ function LyricsPanel({
         cache.nodes[i].style.setProperty('--c', lit.toFixed(3));
       }
     }
-  }, []);
+  }, [highlightMode]);
 
   const recenter = useCallback((smooth = false) => {
     const el = scroller.current;
@@ -776,18 +789,19 @@ function LyricsPanel({
         } as React.CSSProperties
       }
       aria-label="Letra de la canción"
+      data-highlight-mode={highlightMode}
     >
-      {track && lyrics && !suspended && (
+      {track && !!lyrics?.lines.length && !suspended && (
         <LyricsPlaybackClock
           trackId={track.id}
-          youtube={!!a.youtubeVideoUrl}
-          enabled={visible && a.isPlayingMusic}
+          youtube={!!a.youtubeVideoUrl && generalYtControl.directAudioTrackId !== track.id}
+          enabled={visible && a.isPlayingMusic && !fixModalOpen}
           lines={lyrics.lines}
           duration={a.musicDuration || duration}
           recordingDuration={lyrics.recordingDuration}
           offset={offset}
           onActive={setActive}
-          onLineProgress={handleLineProgress}
+          onLineProgress={highlightMode === 'phrase' ? undefined : handleLineProgress}
         />
       )}
 
@@ -913,6 +927,7 @@ function LyricsPanel({
                 showTranslation={showSplitTranslation}
                 time={line.time}
                 state={state}
+                highlightMode={highlightMode}
                 distance={active < 0 ? i : Math.abs(i - active)}
                 disabled={!seekDuration}
                 onSeek={handleSeekLine}
@@ -1002,7 +1017,7 @@ function LyricsPanel({
       )}
 
       {/* Fullscreen hover-revealed bottom dock (Sync + Fix + Translate) */}
-      {fullscreen && track && (
+      {fullscreen && track && dockTarget && createPortal(
         <div
           className={`lyrics-hover-dock-zone ${syncTrayOpen || fixModalOpen ? 'is-pinned' : ''}`}
           aria-label="Controles de letra"
@@ -1082,11 +1097,12 @@ function LyricsPanel({
               </div>
             )}
           </div>
-        </div>
+        </div>, dockTarget
       )}
 
       {fixModalOpen && track && (
         <LyricsFixModal
+          key={track.id}
           trackId={track.id}
           initialTitle={track.title}
           initialArtist={track.artist}

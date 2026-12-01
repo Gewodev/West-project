@@ -627,7 +627,7 @@ export function saveScheduleStore(state: ScheduleStoreState): ScheduleStoreState
 
 export function hydrateScheduleStoreFromBackup(): Promise<ScheduleStoreState | null> {
   if (typeof window === 'undefined') return Promise.resolve(null);
-  if (scheduleHydrationPromise) return scheduleHydrationPromise;
+  if (scheduleHydrationPromise) return scheduleHydrationPromise.then(initial => lastHydratedSchedule || initial);
   scheduleHydrationPromise = (async () => {
     try {
       const candidate = readLocalScheduleCandidate();

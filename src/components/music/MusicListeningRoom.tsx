@@ -16,6 +16,7 @@ import {
 import { useAppSlice } from '../../store/AppContext';
 import { useCoverPalette } from '../../hooks/useCoverPalette';
 import { useMusicTransport } from '../../lib/musicTransport';
+import SongArtwork from './SongArtwork';
 import LyricsPanel from './LyricsPanel';
 import MusicTimeline from './MusicTimeline';
 import SymbioteAuraBackground from './SymbioteAuraBackground';
@@ -23,6 +24,17 @@ import SymbioteAuraBackground from './SymbioteAuraBackground';
 export default function MusicListeningRoom({ onBack }: { onBack: () => void }) {
   const [lyrics, setLyrics] = useState(() => sessionStorage.getItem('apheka_room_lyrics') === 'true');
   const [splitTranslation, setSplitTranslation] = useState(false);
+  const [isHalfScreen, setIsHalfScreen] = useState(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(max-width: 980px)').matches : false
+  );
+
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 980px)');
+    const sync = () => setIsHalfScreen(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
 
   useEffect(() => {
     const update = () => setLyrics(sessionStorage.getItem('apheka_room_lyrics') === 'true');
@@ -46,6 +58,11 @@ export default function MusicListeningRoom({ onBack }: { onBack: () => void }) {
   const palette = useCoverPalette(cover);
   const transport = useMusicTransport();
   const dialog = useRef<HTMLElement>(null);
+  const [dockTarget, setDockTarget] = useState<HTMLElement | null>(null);
+  const attachRoom = useCallback((element: HTMLElement | null) => {
+    dialog.current = element;
+    if (element) setDockTarget(element);
+  }, []);
 
   useEffect(() => {
     const root = document.querySelector('.single-environment') as HTMLElement | null;
@@ -90,17 +107,19 @@ export default function MusicListeningRoom({ onBack }: { onBack: () => void }) {
     });
   }, [track?.id, track?.lyricsHidden, a.updateTrack]);
 
-  const trackSeed = `${track?.id || 'none'}|${track?.title || ''}|${track?.artist || ''}`;
+  const halfLyricsOnly = isHalfScreen;
+  const effectiveLyricsVisible = halfLyricsOnly || lyrics;
 
   return createPortal(
     <section
-      ref={dialog}
+      ref={attachRoom}
       className="music-listening-room quiet-room"
       role="dialog"
       aria-modal="true"
       aria-label="Sala de escucha"
-      data-lyrics={lyrics}
-      data-translated={lyrics && splitTranslation}
+      data-lyrics={effectiveLyricsVisible}
+      data-half-screen={halfLyricsOnly}
+      data-translated={effectiveLyricsVisible && splitTranslation}
       data-ambient={visible && a.isPlayingMusic}
       style={
         {
@@ -112,13 +131,11 @@ export default function MusicListeningRoom({ onBack }: { onBack: () => void }) {
         } as React.CSSProperties
       }
     >
-      {/* Living multi-color opaque symbiote aura driven by cover palette & track rhythm */}
       <SymbioteAuraBackground
-        trackSeed={trackSeed}
+        coverUrl={cover}
         colors={palette?.symbioteColors}
         surfaceColor={palette?.surfaceColor}
         isPlaying={a.isPlayingMusic}
-        isYouTube={Boolean(a.youtubeVideoUrl)}
         visible={visible}
       />
 
@@ -128,126 +145,199 @@ export default function MusicListeningRoom({ onBack }: { onBack: () => void }) {
         </button>
       </div>
 
+      {halfLyricsOnly && track && (
+        <div className="room-half-header" aria-label="Canción actual">
+          <strong>{track.title}</strong>
+          <span>{track.artist}</span>
+        </div>
+      )}
+
       <div className="quiet-room-body">
-        <div className="quiet-room-track">
-          {/* Borderless enlarged cover with hover-revealed playback controls inside */}
-          <div
-            className="quiet-room-cover-stage"
-            onClick={e => {
-              if ((e.target as HTMLElement).closest('button, input')) return;
-              toggleLyrics();
-            }}
-          >
-            <div className="quiet-room-cover-media">
-              {cover ? (
-                <img src={cover} alt={'Portada de ' + (track?.title || 'canción')} decoding="async" />
-              ) : (
-                <div className="quiet-room-cover-placeholder">
-                  <Music size={74} />
+        {!halfLyricsOnly && (
+          <div className="quiet-room-track">
+            {/* Borderless enlarged cover with hover-revealed playback controls inside */}
+            <div
+              className="quiet-room-cover-stage"
+              onClick={e => {
+                if ((e.target as HTMLElement).closest('button, input')) return;
+                toggleLyrics();
+              }}
+            >
+              <div className="quiet-room-cover-media">
+                {track ? (
+                  <SongArtwork track={track} size="fill" eager />
+                ) : (
+                  <div className="quiet-room-cover-placeholder">
+                    <Music size={74} />
+                  </div>
+                )}
+              </div>
+
+              {track && (
+                <div className="quiet-room-cover-overlay">
+                  <div className="cover-overlay-top">
+                    <button
+                      type="button"
+                      className={`cover-pill-btn ${lyrics ? 'is-active' : ''}`}
+                      aria-label={lyrics ? 'Ocultar letra' : 'Mostrar letra'}
+                      aria-pressed={lyrics}
+                      onClick={toggleLyrics}
+                      title={lyrics ? 'Ocultar letra' : 'Mostrar letra'}
+                    >
+                      <AlignLeft size={15} />
+                      <span>{lyrics ? 'Letra activa' : 'Letra'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={`cover-icon-btn ${track.isFavorite ? 'is-fav' : ''}`}
+                      aria-label="Favorita en la sala de escucha"
+                      aria-pressed={track.isFavorite}
+                      onClick={() => a.toggleTrackFavorite(track.id)}
+                      title={track.isFavorite ? 'Quitar de favoritas' : 'Guardar en favoritas'}
+                    >
+                      <Heart size={18} fill={track.isFavorite ? 'currentColor' : 'none'} />
+                    </button>
+                  </div>
+
+                  <div className="cover-overlay-transport">
+                    <button
+                      type="button"
+                      className="cover-transport-btn"
+                      aria-label="Anterior en sala de escucha"
+                      disabled={!transport.hasPrevious}
+                      onClick={transport.previous}
+                      title="Anterior"
+                    >
+                      <SkipBack size={24} />
+                    </button>
+                    <button
+                      type="button"
+                      className="cover-play-btn"
+                      aria-label={a.isPlayingMusic ? 'Pausar en sala de escucha' : 'Reproducir en sala de escucha'}
+                      onClick={a.toggleMusicPlayback}
+                      title={a.isPlayingMusic ? 'Pausar' : 'Reproducir'}
+                    >
+                      {a.isPlayingMusic ? <Pause size={28} /> : <Play size={28} style={{ marginLeft: 3 }} />}
+                    </button>
+                    <button
+                      type="button"
+                      className="cover-transport-btn"
+                      aria-label="Siguiente en sala de escucha"
+                      disabled={!transport.hasNext}
+                      onClick={transport.next}
+                      title="Siguiente"
+                    >
+                      <SkipForward size={24} />
+                    </button>
+                  </div>
+
+                  <div className="cover-overlay-volume">
+                    <button
+                      type="button"
+                      className="cover-vol-btn"
+                      aria-label={a.musicVolume ? 'Silenciar en la sala' : 'Activar sonido en la sala'}
+                      onClick={() => a.setMusicVolume(a.musicVolume ? 0 : 0.5)}
+                    >
+                      {a.musicVolume ? <Volume2 size={16} /> : <VolumeX size={16} />}
+                    </button>
+                    <input
+                      aria-label="Volumen en la sala"
+                      style={{ '--range-fill': a.musicVolume * 100 + '%' } as React.CSSProperties}
+                      type="range"
+                      min="0"
+                      max="1"
+                      step=".01"
+                      value={a.musicVolume}
+                      onChange={e => a.setMusicVolume(Number(e.target.value))}
+                    />
+                  </div>
                 </div>
               )}
             </div>
 
-            {track && (
-              <div className="quiet-room-cover-overlay">
-                <div className="cover-overlay-top">
-                  <button
-                    type="button"
-                    className={`cover-pill-btn ${lyrics ? 'is-active' : ''}`}
-                    aria-label={lyrics ? 'Ocultar letra' : 'Mostrar letra'}
-                    aria-pressed={lyrics}
-                    onClick={toggleLyrics}
-                    title={lyrics ? 'Ocultar letra' : 'Mostrar letra'}
-                  >
-                    <AlignLeft size={15} />
-                    <span>{lyrics ? 'Letra activa' : 'Letra'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`cover-icon-btn ${track.isFavorite ? 'is-fav' : ''}`}
-                    aria-label="Favorita en la sala de escucha"
-                    aria-pressed={track.isFavorite}
-                    onClick={() => a.toggleTrackFavorite(track.id)}
-                    title={track.isFavorite ? 'Quitar de favoritas' : 'Guardar en favoritas'}
-                  >
-                    <Heart size={18} fill={track.isFavorite ? 'currentColor' : 'none'} />
-                  </button>
-                </div>
-
-                <div className="cover-overlay-transport">
-                  <button
-                    type="button"
-                    className="cover-transport-btn"
-                    aria-label="Anterior en sala de escucha"
-                    disabled={!transport.hasPrevious}
-                    onClick={transport.previous}
-                    title="Anterior"
-                  >
-                    <SkipBack size={24} />
-                  </button>
-                  <button
-                    type="button"
-                    className="cover-play-btn"
-                    aria-label={a.isPlayingMusic ? 'Pausar en sala de escucha' : 'Reproducir en sala de escucha'}
-                    onClick={a.toggleMusicPlayback}
-                    title={a.isPlayingMusic ? 'Pausar' : 'Reproducir'}
-                  >
-                    {a.isPlayingMusic ? <Pause size={28} /> : <Play size={28} style={{ marginLeft: 3 }} />}
-                  </button>
-                  <button
-                    type="button"
-                    className="cover-transport-btn"
-                    aria-label="Siguiente en sala de escucha"
-                    disabled={!transport.hasNext}
-                    onClick={transport.next}
-                    title="Siguiente"
-                  >
-                    <SkipForward size={24} />
-                  </button>
-                </div>
-
-                <div className="cover-overlay-volume">
-                  <button
-                    type="button"
-                    className="cover-vol-btn"
-                    aria-label={a.musicVolume ? 'Silenciar en la sala' : 'Activar sonido en la sala'}
-                    onClick={() => a.setMusicVolume(a.musicVolume ? 0 : 0.5)}
-                  >
-                    {a.musicVolume ? <Volume2 size={16} /> : <VolumeX size={16} />}
-                  </button>
-                  <input
-                    aria-label="Volumen en la sala"
-                    style={{ '--range-fill': a.musicVolume * 100 + '%' } as React.CSSProperties}
-                    type="range"
-                    min="0"
-                    max="1"
-                    step=".01"
-                    value={a.musicVolume}
-                    onChange={e => a.setMusicVolume(Number(e.target.value))}
-                  />
-                </div>
-              </div>
-            )}
+            <div className="quiet-room-details">
+              <h2>{track?.title || 'Elige una canción'}</h2>
+              <p>{track?.artist}</p>
+              {track && <MusicTimeline fallbackDuration={track.duration || 0} />}
+            </div>
           </div>
+        )}
 
-          <div className="quiet-room-details">
-            <h2>{track?.title || 'Elige una canción'}</h2>
-            <p>{track?.artist}</p>
-            {track && <MusicTimeline fallbackDuration={track.duration || 0} />}
-          </div>
-        </div>
-
-        {lyrics && (
+        {effectiveLyricsVisible && (
           <div className="quiet-room-lyrics">
             <LyricsPanel
+              dockTarget={dockTarget}
               key={track?.id}
               fullscreen
               onTranslationActiveChange={setSplitTranslation}
-              onHide={() => setLyrics(false)}
+              onHide={halfLyricsOnly ? undefined : () => setLyrics(false)}
             />
           </div>
         )}
       </div>
+
+      {/* Half-screen hover-revealed bottom playback bar */}
+      {halfLyricsOnly && track && (
+        <div className="room-half-dock-zone" aria-label="Controles de reproducción">
+          <div className="room-half-dock-hint" aria-hidden="true" />
+          <div className="room-half-dock">
+            <div className="room-half-dock-top">
+              <div className="room-half-dock-meta">
+                <strong>{track.title}</strong>
+                <span>{track.artist}</span>
+              </div>
+              <div className="room-half-dock-controls">
+                <button
+                  type="button"
+                  className={`room-half-btn ${track.isFavorite ? 'is-fav' : ''}`}
+                  aria-label="Favorita"
+                  aria-pressed={track.isFavorite}
+                  onClick={() => a.toggleTrackFavorite(track.id)}
+                >
+                  <Heart size={16} fill={track.isFavorite ? 'currentColor' : 'none'} />
+                </button>
+                <button
+                  type="button"
+                  className="room-half-btn"
+                  aria-label="Anterior"
+                  disabled={!transport.hasPrevious}
+                  onClick={transport.previous}
+                >
+                  <SkipBack size={18} />
+                </button>
+                <button
+                  type="button"
+                  className="room-half-play"
+                  aria-label={a.isPlayingMusic ? 'Pausar' : 'Reproducir'}
+                  onClick={a.toggleMusicPlayback}
+                >
+                  {a.isPlayingMusic ? <Pause size={19} /> : <Play size={19} style={{ marginLeft: 2 }} />}
+                </button>
+                <button
+                  type="button"
+                  className="room-half-btn"
+                  aria-label="Siguiente"
+                  disabled={!transport.hasNext}
+                  onClick={transport.next}
+                >
+                  <SkipForward size={18} />
+                </button>
+                <button
+                  type="button"
+                  className="room-half-btn"
+                  aria-label={a.musicVolume ? 'Silenciar' : 'Activar sonido'}
+                  onClick={() => a.setMusicVolume(a.musicVolume ? 0 : 0.5)}
+                >
+                  {a.musicVolume ? <Volume2 size={16} /> : <VolumeX size={16} />}
+                </button>
+              </div>
+            </div>
+            <div className="room-half-dock-timeline">
+              <MusicTimeline fallbackDuration={track.duration || 0} />
+            </div>
+          </div>
+        </div>
+      )}
     </section>,
     document.body
   );

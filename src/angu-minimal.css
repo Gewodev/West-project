@@ -20,6 +20,21 @@
   scroll-behavior: auto !important;
 }
 
+/* 60 FPS resize & split-screen performance guard: pause expensive GPU backdrop blurs only while actively dragging window edges */
+html[data-window-resizing="true"] *,
+html[data-window-resizing="true"] *::before,
+html[data-window-resizing="true"] *::after {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  transition-duration: 0ms !important;
+}
+
+/* Avoid needless backdrop-filter compositor readbacks on solid themes without custom wallpaper */
+html:not([data-has-bg="true"]) :is(.bento-card, .orca-sidebar, .window-title-bar, .angu-topbar) {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
 /* ─── Global Box Sizing & Overflow Containment ─── */
 .app-layout,
 .main-area,
@@ -133,6 +148,7 @@ body .single-environment.app-layout {
   display: flex;
   flex-direction: row;
   position: relative;
+  z-index: 2;
   overflow: hidden;
 }
 
@@ -1439,6 +1455,15 @@ select:not(.unstyled-input):focus {
   transition: background-color 120ms var(--ease), color 120ms var(--ease);
 }
 
+.angu-settings-nav-groups,
+.angu-settings-nav-group {
+  display: flex;
+  flex-direction: column;
+}
+
+.angu-settings-nav-groups { gap: 14px; flex: 1; }
+.angu-settings-nav-group { gap: 2px; }
+
 .angu-settings-nav-item:hover:not(.active) {
   background: color-mix(in srgb, var(--ink) 4.5%, transparent) !important;
   color: var(--ink) !important;
@@ -1763,14 +1788,60 @@ body .single-environment .settings-profile-content > div:first-child {
 
   .angu-settings-nav {
     width: 100%;
-    max-height: 164px;
+    max-height: none;
     border-right: none;
     border-bottom: 1px solid var(--line);
-    padding: 10px 12px;
+    padding: 8px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    overflow: hidden;
+    flex-shrink: 0;
+    box-sizing: border-box;
+  }
+
+  .angu-settings-nav-heading { display: none !important; }
+  .angu-settings-nav-search { margin-bottom: 0 !important; }
+
+  .angu-settings-nav-groups {
+    flex-direction: row;
+    gap: 8px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding-bottom: 2px;
+    scrollbar-width: none;
+  }
+
+  .angu-settings-nav-group {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    margin-bottom: 0;
+    flex: 0 0 auto;
+  }
+
+  .angu-settings-nav-label {
+    display: none;
+  }
+
+  .angu-settings-nav-item {
+    flex-shrink: 0;
+    white-space: nowrap;
+    padding: 6px 10px;
+    font-size: 12px;
+    width: auto !important;
   }
 
   .angu-settings-content {
     padding: 18px 16px 40px;
+    min-height: 0;
+  }
+
+  .integrated-player {
+    width: calc(100% - 16px) !important;
+    max-width: calc(100vw - 16px) !important;
+    gap: 8px !important;
   }
 }
 
@@ -1789,6 +1860,15 @@ body .single-environment .settings-profile-content > div:first-child {
 
   .west-topbar-rail-controls {
     padding: 0 6px 0 8px !important;
+  }
+
+  .west-desktop-topbar {
+    padding-right: 4px !important;
+  }
+
+  .page-container {
+    padding-left: 12px !important;
+    padding-right: 12px !important;
   }
 }
 
@@ -2843,17 +2923,17 @@ body .app-command-panel.west-command-panel > header {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  padding: 16px 18px !important;
+  padding: 15px 17px !important;
   border-radius: 14px !important;
-  border: 1px solid color-mix(in srgb, var(--line) 88%, transparent) !important;
+  border: 1px solid color-mix(in srgb, var(--line) 84%, transparent) !important;
   background: linear-gradient(
     180deg,
-    color-mix(in srgb, var(--surface-1) 42%, var(--canvas)) 0%,
+    color-mix(in srgb, var(--surface-1) 52%, var(--canvas)) 0%,
     var(--canvas) 100%
   ) !important;
   box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--ink) 5%, transparent),
-    0 1px 3px rgba(0, 0, 0, 0.05) !important;
+    inset 0 1px 0 color-mix(in srgb, var(--ink) 6%, transparent),
+    0 1px 4px rgba(0, 0, 0, 0.06) !important;
   overflow: hidden;
   transition: border-color 150ms var(--ease), box-shadow 150ms var(--ease), opacity 150ms var(--ease), transform 150ms var(--ease);
 }
@@ -2861,8 +2941,8 @@ body .app-command-panel.west-command-panel > header {
 .west-bento-card:hover {
   border-color: var(--line-strong) !important;
   box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--ink) 7%, transparent),
-    0 4px 16px rgba(0, 0, 0, 0.08) !important;
+    inset 0 1px 0 color-mix(in srgb, var(--ink) 8%, transparent),
+    0 6px 20px rgba(0, 0, 0, 0.1) !important;
 }
 
 .west-bento-card.is-editable {
@@ -2879,6 +2959,7 @@ body .app-command-panel.west-command-panel > header {
 
 .west-bento-card.is-editable > .west-bento-inner {
   pointer-events: none;
+  padding-top: 4px;
 }
 
 .west-bento-card.is-active-drag {
@@ -3167,13 +3248,14 @@ body .app-command-panel.west-command-panel > header {
   color: var(--ink);
 }
 
-/* Integrated borderless custom app hairline when window is restored (zero Windows OS border) */
-html[data-window-maximized="false"] .single-environment::after {
+/* Integrated borderless custom app hairline when window is restored (never collides with .app-layout::after) */
+html[data-window-maximized="false"] body::after {
   content: '';
   position: fixed;
   inset: 0;
   pointer-events: none;
   z-index: 99999;
+  background: transparent !important;
   border: 1px solid color-mix(in srgb, var(--ink) 14%, transparent);
   box-sizing: border-box;
 }
@@ -3656,10 +3738,15 @@ html[data-window-maximized="false"] .single-environment::after {
 .west-frame-task-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 7px;
   flex: 1;
   min-height: 0;
-  overflow: hidden;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
+}
+.west-frame-task-list::-webkit-scrollbar {
+  display: none;
 }
 
 .west-bento-card:not(.is-editable) {
@@ -3670,12 +3757,13 @@ html[data-window-maximized="false"] .single-environment::after {
 .west-frame-task-row {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 9px 12px;
-  border-radius: 11px;
+  gap: 5px;
+  padding: 8px 11px;
+  border-radius: 10px;
   border: 1px solid var(--line-soft);
-  background: color-mix(in srgb, var(--surface-1) 84%, var(--canvas));
+  background: color-mix(in srgb, var(--surface-1) 86%, var(--canvas));
   cursor: pointer;
+  flex-shrink: 0;
   transition: border-color 130ms var(--ease), background-color 130ms var(--ease), transform 130ms var(--ease);
 }
 
@@ -5608,3 +5696,140 @@ details.notes-toggle[open] > summary::before {
   -webkit-overflow-scrolling: touch;
 }
 
+/* ═══════════════════════════════════════════════════════════════════════════
+   WALLPAPER & EFFECTS VISIBILITY (Authoritative [data-has-bg] Overrides)
+   Ensures background image / live video + brightness / blur / darkening overlay
+   + panel translucency work visibly and coherently across ALL views.
+   ═══════════════════════════════════════════════════════════════════════════ */
+[data-has-bg] body,
+[data-has-bg] #root,
+[data-has-bg] .app-layout,
+[data-has-bg] .single-environment,
+[data-has-bg] .studio-environment,
+[data-has-bg] .app-shell,
+[data-has-bg] .main-area,
+[data-has-bg] .desktop-stage,
+[data-has-bg] [data-apheka-view],
+[data-has-bg] .cursos-root-view,
+[data-has-bg] .music-studio,
+[data-has-bg] .grabadora-studio {
+  background: transparent !important;
+  background-color: transparent !important;
+}
+
+[data-has-bg] .app-layout::before {
+  content: '' !important;
+  position: fixed !important;
+  inset: -28px !important;
+  z-index: 0 !important;
+  background-image: var(--app-bg-image, none) !important;
+  background-size: var(--bg-size, cover) !important;
+  background-repeat: var(--bg-repeat, no-repeat) !important;
+  background-position: center center !important;
+  filter: brightness(var(--bg-brightness, 100%)) blur(var(--bg-blur, 0px)) !important;
+  opacity: 1 !important;
+  pointer-events: none !important;
+  transform: translateZ(0);
+}
+
+[data-has-bg] .app-layout::after {
+  content: '' !important;
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 0 !important;
+  background: rgba(0, 0, 0, var(--bg-overlay, 0.18)) !important;
+  pointer-events: none !important;
+}
+
+[data-has-bg] .desktop-live-wallpaper {
+  position: fixed !important;
+  inset: -20px !important;
+  width: calc(100vw + 40px) !important;
+  height: calc(100vh + 40px) !important;
+  object-fit: cover !important;
+  z-index: 0 !important;
+  filter: brightness(var(--bg-brightness, 100%)) blur(var(--bg-blur, 0px)) !important;
+  pointer-events: none !important;
+}
+
+/* Keep page canvas clear so wallpaper shines cleanly behind cards and gutters */
+[data-has-bg] .single-environment .page-container,
+[data-has-bg] .studio-environment .page-container,
+[data-has-bg] .page-container {
+  background: color-mix(in srgb, var(--bg-base-raw, var(--bg-base)) calc(max(0, (var(--ui-opacity, 0.72) - 0.56)) * 65%), transparent) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* Translucent chrome: topbar & sidebar */
+[data-has-bg] .west-desktop-topbar,
+[data-has-bg] .west-titlebar {
+  background: color-mix(in srgb, var(--frame) calc(clamp(0.28, var(--ui-opacity, 0.72), 0.96) * 100%), transparent) !important;
+  backdrop-filter: blur(14px) saturate(1.12) !important;
+  -webkit-backdrop-filter: blur(14px) saturate(1.12) !important;
+}
+
+[data-has-bg] .single-environment #apheka-navigation-dock.sidebar,
+[data-has-bg] .studio-environment #apheka-navigation-dock.sidebar {
+  background: color-mix(in srgb, var(--frame) calc(clamp(0.26, var(--ui-opacity, 0.72), 0.96) * 100%), transparent) !important;
+  backdrop-filter: blur(14px) saturate(1.12) !important;
+  -webkit-backdrop-filter: blur(14px) saturate(1.12) !important;
+}
+
+/* Translucent glass cards & blocks across every workspace */
+[data-has-bg] .single-environment [data-apheka-view] .bento-card,
+[data-has-bg] .single-environment .bento-card,
+[data-has-bg] .west-bento-card,
+[data-has-bg] .angu-block,
+[data-has-bg] .card,
+[data-has-bg] .stat-card,
+[data-has-bg] .course-card,
+[data-has-bg] .task-card,
+[data-has-bg] .habit-card,
+[data-has-bg] .music-panel,
+[data-has-bg] .planner-card,
+[data-has-bg] .marketplace-card,
+[data-has-bg] .west-settings-nav {
+  background: color-mix(in srgb, var(--canvas) calc(clamp(0.38, var(--ui-opacity, 0.72), 0.98) * 100%), transparent) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border-color: color-mix(in srgb, var(--line-strong) 72%, transparent) !important;
+  contain: layout style;
+}
+
+[data-has-bg] [data-planner-month-grid] {
+  background: color-mix(in srgb, var(--bg-base-raw, var(--canvas)) calc(clamp(0.58, var(--ui-opacity, 0.72), 0.98) * 100%), transparent);
+}
+
+[data-has-bg] [data-grabadora-studio] {
+  background: color-mix(in srgb, var(--canvas) calc(clamp(0.28, var(--ui-opacity, 0.72), 0.96) * 100%), transparent) !important;
+  backdrop-filter: blur(12px) !important;
+  -webkit-backdrop-filter: blur(12px) !important;
+}
+[data-has-bg] [data-grabadora-studio] > aside,
+[data-has-bg] [data-grabadora-studio] > section {
+  background: transparent !important;
+}
+
+[data-has-bg] .single-environment .owa-player-bar,
+[data-has-bg] .integrated-player {
+  background: color-mix(in srgb, var(--canvas) calc(clamp(0.45, var(--ui-opacity, 0.72) + 0.12, 0.96) * 100%), transparent) !important;
+  backdrop-filter: blur(18px) saturate(1.15) !important;
+  -webkit-backdrop-filter: blur(18px) saturate(1.15) !important;
+}
+
+
+
+.profile-usage{padding:20px 22px;border:1px solid var(--border-subtle)}
+.profile-usage h3{font-size:14px;margin:0 0 16px}
+.profile-usage dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:12px;margin:0 0 18px}
+.profile-usage dt,.profile-usage-chart,.profile-usage-legend{font-size:11px;color:var(--text-secondary)}
+.profile-usage dd{margin:4px 0 0;font-size:19px;color:var(--text-primary);font-variant-numeric:tabular-nums}
+.profile-usage-chart{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px}
+.profile-usage-day{text-align:center;min-width:0}
+.profile-usage-bars{display:flex;height:78px;justify-content:center;align-items:end;gap:3px;border-bottom:1px solid var(--border-subtle);margin-bottom:5px}
+.profile-usage-bars span{width:min(30%,13px);border-radius:3px 3px 0 0;background:var(--accent)}
+.profile-usage-bars span+span{background:#6aa9c4}
+.profile-usage-legend{display:flex;justify-content:center;gap:14px;margin-top:12px}
+.profile-usage-legend span::before{content:'';display:inline-block;width:7px;height:7px;border-radius:2px;background:var(--accent);margin-right:5px}
+.profile-usage-legend span+span::before{background:#6aa9c4}

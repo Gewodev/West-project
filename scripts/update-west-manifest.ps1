@@ -1,5 +1,6 @@
 param(
-  [string]$Version = '6.39.0'
+  [string]$Version = '6.41.0',
+  [string]$Notes = ''
 )
 
 # Publica el instalador NSIS como release/west_FINAL.exe, release/West_${Version}_x64-setup.exe,
@@ -65,14 +66,9 @@ $utf8NoBom = New-Object Text.UTF8Encoding($false)
 $json = $manifest | ConvertTo-Json -Depth 6
 [IO.File]::WriteAllText($manifestPath, $json, $utf8NoBom)
 
-$iAcute = [char]0x00ED
-$uAcute = [char]0x00FA
 $oAcute = [char]0x00F3
 $updaterUrl = "https://github.com/Gewodev/West-project/releases/download/v${Version}/West_${Version}_x64-setup.exe"
-$aAcute = [char]0x00E1
-$eAcute = [char]0x00E9
-$nTilde = [char]0x00F1
-$notesText = "West ${Version}: ruta de instalaci${oAcute}n corregida a AppData\Local\Programs\West; men${uAcute} Ajustar Pomodoro sin recortes; selectores WestDatePicker y WestColorPicker en toda la app; carga de imagen de horario nativa y Orden r${aAcute}pida por audio directo en Grabadora; visualizador musical, Complementos y Apariencia redise${nTilde}ados con fondo transl${uAcute}cido coherente en todas las vistas; Inicio depurado (Racha compacta sin anillo, Clima minimalista, sin Nota expr${eAcute}s); biblioteca musical sin vista extra; portada a pantalla completa fluida y letras con precisi${oAcute}n r${iAcute}tmica."
+$notesText = if ($Notes.Trim()) { $Notes.Trim() } else { "Actualizaci${oAcute}n de West ${Version}." }
 $platformEntry = [ordered]@{
   signature = $sig
   url       = $updaterUrl
@@ -90,4 +86,3 @@ $latestJson = $latestManifest | ConvertTo-Json -Depth 6
 [IO.File]::WriteAllText($releaseLatestPath, $latestJson, $utf8NoBom)
 [IO.File]::WriteAllText($rootLatestPath, $latestJson, $utf8NoBom)
 Write-Output "release/west_FINAL.exe ($bytes bytes) y latest.json listos (v$Version)"
-

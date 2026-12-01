@@ -46,6 +46,11 @@ function fisherYates<T>(items:T[],random:()=>number):T[]{
  return out;
 }
 
+export function randomMusicQueue(ids: string[], excluded: Iterable<string>, random = Math.random): string[] {
+ const seen = new Set(excluded);
+ return fisherYates([...new Set(ids)].filter(id => !seen.has(id)), random);
+}
+
 function artistKey(track?:Track|null):string{
  return (track?.artist||'').trim().toLocaleLowerCase();
 }
@@ -204,13 +209,26 @@ export function sequentialUnseenOrder(poolIds:string[],currentId:string|null,cyc
  return unseen.length?unseen:rotated.filter(id=>id!==currentId);
 }
 
-export type MusicSequence={tracks:Track[];currentId:string|null;queue:string[];sourcePool?:string[];shuffle:boolean;repeat:'none'|'all'|'one';history?:string[];counts?:Record<string,number>;offline?:boolean;cyclePlayed?:string[]};
+export const MUSIC_REPEAT_MODES = ['none', 'all', 'one', 'once'] as const;
+export type MusicRepeatMode = typeof MUSIC_REPEAT_MODES[number];
+export const MUSIC_REPEAT_LABELS: Record<MusicRepeatMode, string> = {
+ none: 'Repetición desactivada',
+ all: 'Repetir colección',
+ one: 'Repetir esta canción siempre',
+ once: 'Repetir esta canción una vez',
+};
+export function nextRepeatMode(mode: MusicRepeatMode): MusicRepeatMode {
+ return MUSIC_REPEAT_MODES[(MUSIC_REPEAT_MODES.indexOf(mode) + 1) % MUSIC_REPEAT_MODES.length];
+}
+
+export type MusicSequence={tracks:Track[];currentId:string|null;queue:string[];sourcePool?:string[];shuffle:boolean;repeat:MusicRepeatMode;history?:string[];counts?:Record<string,number>;offline?:boolean;cyclePlayed?:string[]};
 
 /** A cycle strictly exhausts all unseen songs in scope before allowing any previously played song to repeat. */
 export function renewMusicCycle(state:MusicSequence){
  const tracks=radioTracks(state.tracks,state.sourcePool).filter(t=>canPlayTrack(t,!!state.offline));
  const poolIds=tracks.map(t=>t.id);
  if(!poolIds.length)return [];
+ if(state.shuffle&&!state.sourcePool)return randomMusicQueue(poolIds,[...(state.cyclePlayed||[]),state.currentId||'']);
  if(!state.shuffle){
   // Even in sequential mode, if pool is the full library (no explicit playlist/album), keep artist variety healthy
   if(!state.sourcePool&&tracks.length>4){
@@ -230,7 +248,7 @@ export function nextMusicSelection(state:MusicSequence,manual=false):{id:string|
  if(state.currentId)seen.add(state.currentId);
  const queue=[...new Set(state.queue)].filter(id=>playable.has(id)&&id!==state.currentId);
  const current=state.tracks.find(track=>track.id===state.currentId);
- if(!manual&&state.repeat==='one'&&current&&canPlayTrack(current,!!state.offline))return {id:current.id,queue};
+ if(!manual&&(state.repeat==='one'||state.repeat==='once')&&current&&canPlayTrack(current,!!state.offline))return {id:current.id,queue};
 
  // Prefer unseen items in queue first so already-played songs don't jump ahead while unplayed options exist.
  const unseenQueue=queue.filter(id=>!seen.has(id));
@@ -239,7 +257,7 @@ export function nextMusicSelection(state:MusicSequence,manual=false):{id:string|
   recordRecentMusicPlay(nextId);
   return {id:nextId,queue:queue.filter(id=>id!==nextId)};
  }
- if(queue.length&&state.repeat!=='none'){
+ if(manual&&queue.length&&state.repeat!=='none'){
   // Only play already-seen queued tracks if zero unseen tracks remain anywhere in the pool.
   const pool=(state.sourcePool||playableLibrary(state.tracks,!!state.offline).map(t=>t.id)).filter(id=>playable.has(id));
   const unseenInPool=pool.filter(id=>!seen.has(id));
@@ -265,8 +283,15 @@ export function nextMusicSelection(state:MusicSequence,manual=false):{id:string|
    return {id:nextUnseen[0],queue:nextUnseen.slice(1)};
   }
  }
- // All playable tracks in scope have been played at least once!
- // Always expand seamlessly to unseen songs across the rest of the library (preventing single-artist lockout or dead-end queue)
+ if(!manual){
+  if(state.repeat==='none'||state.repeat==='once')return {id:null,queue:[]};
+  const order=renewMusicCycle({...state,cyclePlayed:[]});
+  const id=order[0]||((pool.length===1&&pool[0]===state.currentId)?state.currentId:null);
+  recordRecentMusicPlay(id);
+  return {id,queue:order.slice(1),cycleReset:!!id};
+ }
+
+ // A deliberate skip can still look outside an exhausted collection.
  if(state.sourcePool&&state.repeat!=='one'){
   const fullLibrary=playableLibrary(state.tracks,!!state.offline);
   const unseenLibrary=fullLibrary.filter(t=>!seen.has(t.id)&&t.id!==state.currentId);

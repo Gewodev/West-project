@@ -27,6 +27,7 @@ mod catalog_download;
 mod windows_identity;
 mod data_migration;
 mod west_ai;
+mod storage_audit;
 use std::collections::HashMap;
 use std::io::{BufRead, Write};
 use std::process::{Command, Stdio};
@@ -185,7 +186,7 @@ async fn download_yt_dlp(app_handle: tauri::AppHandle) -> Result<String, String>
 
 fn youtube_source(url:&str)->Result<(),String>{let url=reqwest::Url::parse(url).map_err(|_|"Enlace de música no válido")?;if url.scheme()!="https"||!url.username().is_empty()||url.password().is_some()||!matches!(url.host_str(),Some("youtube.com"|"www.youtube.com"|"music.youtube.com"|"m.youtube.com"|"youtu.be")){return Err("Usa un enlace HTTPS de YouTube o YouTube Music".into());}Ok(())}
 fn run_ytdlp(app:&tauri::AppHandle,args:&[&str],proxy:Option<&str>)->Result<String,String>{let bin=resolve_binary(app,"yt-dlp")?;let mut cmd=Command::new(&bin);cmd.args(["--ignore-config","--no-cache-dir","--socket-timeout","15","--retries","1","--extractor-retries","1","--playlist-end","200"]);if let Some(proxy)=proxy{cmd.args(["--proxy",proxy]);}let output=quiet(cmd.args(args)).output().map_err(|_|"No se pudo iniciar la herramienta de audio")?;if !output.status.success(){return Err("No se pudo consultar ese enlace. Revisa la conexión y la disponibilidad del audio.".into());}let stdout=String::from_utf8_lossy(&output.stdout).trim().to_string();if stdout.is_empty(){return Err("El enlace no devolvió audio disponible".into());}Ok(stdout)}
-async fn media_query(app:tauri::AppHandle,value:String,kind:&'static str,mode:Option<String>,proxy:Option<String>)->Result<String,String>{if kind=="stream"{youtube_source(&value)?;}else if kind!="search"{media_source::validate(&value)?;}let proxy=music_network::proxy_value(mode.as_deref(),proxy.as_deref())?;static SLOTS:std::sync::OnceLock<std::sync::Arc<tokio::sync::Semaphore>>=std::sync::OnceLock::new();let permit=SLOTS.get_or_init(||std::sync::Arc::new(tokio::sync::Semaphore::new(2))).clone().acquire_owned().await.map_err(|_|"Consulta de audio cerrada")?;tauri::async_runtime::spawn_blocking(move||{let _permit=permit;match kind{"stream"=>run_ytdlp(&app,&["-f","bestaudio[ext=m4a]/bestaudio","-g","--no-playlist","--no-warnings","--",&value],proxy.as_deref()).map(|s|s.lines().next().unwrap_or("").trim().to_string()),"search"=>{let search=format!("ytsearch10:{}",value.chars().take(200).collect::<String>());run_ytdlp(&app,&["-J","--flat-playlist","--no-warnings",&search],proxy.as_deref())},_=>run_ytdlp(&app,&["-J","--flat-playlist","--no-warnings","--",&value],proxy.as_deref())}}).await.map_err(|_|"No se pudo completar la consulta de audio")?}
+async fn media_query(app:tauri::AppHandle,value:String,kind:&'static str,mode:Option<String>,proxy:Option<String>)->Result<String,String>{if kind=="stream"{youtube_source(&value)?;}else if kind!="search"{media_source::validate(&value)?;}let proxy=music_network::proxy_value(mode.as_deref(),proxy.as_deref())?;static SLOTS:std::sync::OnceLock<std::sync::Arc<tokio::sync::Semaphore>>=std::sync::OnceLock::new();let permit=SLOTS.get_or_init(||std::sync::Arc::new(tokio::sync::Semaphore::new(2))).clone().acquire_owned().await.map_err(|_|"Consulta de audio cerrada")?;tauri::async_runtime::spawn_blocking(move||{let _permit=permit;match kind{"stream"=>run_ytdlp(&app,&["-f","bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio/best","-g","--no-playlist","--no-warnings","--",&value],proxy.as_deref()).map(|s|s.lines().next().unwrap_or("").trim().to_string()),"search"=>{let search=format!("ytsearch10:{}",value.chars().take(200).collect::<String>());run_ytdlp(&app,&["-J","--flat-playlist","--no-warnings",&search],proxy.as_deref())},_=>run_ytdlp(&app,&["-J","--flat-playlist","--no-warnings","--",&value],proxy.as_deref())}}).await.map_err(|_|"No se pudo completar la consulta de audio")?}
 #[tauri::command]
 async fn stream_youtube_audio(app_handle:tauri::AppHandle,url:String,proxy_mode:Option<String>,proxy_url:Option<String>)->Result<String,String>{
     static STREAM_CACHE: std::sync::OnceLock<Mutex<HashMap<String, (std::time::Instant, String)>>> = std::sync::OnceLock::new();
@@ -855,21 +856,89 @@ fn apply_native_window_chrome(window: &tauri::WebviewWindow, dark: bool) {
 #[cfg(not(windows))]
 fn apply_native_window_chrome(_window: &tauri::WebviewWindow, _dark: bool) {}
 
+#[cfg(windows)]
+fn preserve_main_window_frame(window: &tauri::WebviewWindow) -> Result<(), String> {
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongPtrW, IsIconic, SetWindowLongPtrW, SetWindowPos, GWL_STYLE, STYLESTRUCT,
+        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WM_NCACTIVATE,
+        WM_NCDESTROY, WM_NCPAINT, WM_STYLECHANGING, WS_CAPTION,
+    };
+
+    unsafe extern "system" fn app_frame(
+        hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM, id: usize, _data: usize,
+    ) -> LRESULT {
+        if message == WM_STYLECHANGING && wparam as i32 == GWL_STYLE && lparam != 0 {
+            // Tao can restore the caption bits on focus, maximize and fullscreen exit.
+            // Keep the resize frame and all unrelated styles.
+            (*(lparam as *mut STYLESTRUCT)).styleNew &= !WS_CAPTION;
+        }
+        if message == WM_NCDESTROY {
+            RemoveWindowSubclass(hwnd, Some(app_frame), id);
+        }
+        if message == WM_NCACTIVATE && IsIconic(hwnd) == 0 {
+            // Keep Tao's focus handling while suppressing Win32's activation repaint.
+            return DefSubclassProc(hwnd, message, wparam, -1);
+        }
+        if message == WM_NCPAINT && IsIconic(hwnd) == 0 {
+            return 0;
+        }
+        DefSubclassProc(hwnd, message, wparam, lparam)
+    }
+
+    let hwnd = window.hwnd().map_err(|error| error.to_string())?.0 as HWND;
+    // Setup runs on the window's thread, as required by SetWindowSubclass.
+    unsafe {
+        if SetWindowSubclass(hwnd, Some(app_frame), 1, 0) == 0 {
+            return Err("No se pudo configurar el marco de la ventana principal".into());
+        }
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        if style & WS_CAPTION as isize != 0 {
+            SetWindowLongPtrW(hwnd, GWL_STYLE, style & !(WS_CAPTION as isize));
+            SetWindowPos(hwnd, std::ptr::null_mut(), 0, 0, 0, 0,
+                SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER);
+        }
+    }
+    Ok(())
+}
+
 #[tauri::command]
 fn set_window_chrome_theme(window: tauri::WebviewWindow, dark: bool) {
     apply_native_window_chrome(&window, dark);
 }
 
+fn apply_half_screen_min_size(window: &tauri::WebviewWindow) {
+    let fallback_w = 640.0_f64;
+    let fallback_h = 520.0_f64;
+    let (min_w, min_h) = match window.current_monitor() {
+        Ok(Some(monitor)) => {
+            let scale = monitor.scale_factor().max(1.0);
+            let logical_w = (monitor.size().width as f64) / scale;
+            let logical_h = (monitor.size().height as f64) / scale;
+            // Allow clean Windows 50% snap (-8px for invisible DWM resize borders),
+            // while preventing shrinking narrower than half of the monitor width.
+            let w = ((logical_w * 0.5).floor() - 8.0).clamp(fallback_w, 1280.0);
+            let h = (logical_h * 0.5).floor().clamp(fallback_h, 720.0);
+            (w, h)
+        }
+        _ => (fallback_w, fallback_h),
+    };
+    let _ = window.set_min_size(Some(tauri::Size::Logical(tauri::LogicalSize::new(
+        min_w, min_h,
+    ))));
+}
+
 fn main() {
     if std::env::args().nth(1).as_deref()==Some("--apheka-asr-worker"){local_asr::worker_main();return;}
     if std::env::args().any(|arg| arg == "--mcp") { mcp::stdio_main(); return; }
-    // Migrate legacy com.owa.studio & Downloads/OWA Music data into com.west.studio
-    // BEFORE WebView2 or Windows identity touches the new data folders.
-    data_migration::ensure_migrated();
     let context=tauri::generate_context!();
-    // The Windows shell must know the identity before any window or toast is
-    // created, otherwise notifications fall back to the generic WebView2 icon.
-    windows_identity::init();
+    // Only the installed product owns the real Windows identity and data migration.
+    // A separate profile for native tests must never migrate that user's data.
+    if context.config().identifier == data_migration::CURRENT_IDENTIFIER {
+        data_migration::ensure_migrated();
+        windows_identity::init();
+    }
     let rendering=rendering::configure(&context.config().identifier);
     let default_download_path = dirs::download_dir()
         .unwrap_or_else(|| std::path::PathBuf::from("."))
@@ -884,7 +953,12 @@ fn main() {
             let _=retire_legacy_media_windows(app.handle().clone());
             let _=media_controls::media_controls_clear(app.handle().clone());
             if let Some(main_win) = app.get_webview_window("main") {
+                #[cfg(windows)]
+                if let Err(error) = preserve_main_window_frame(&main_win) {
+                    eprintln!("{error}");
+                }
                 apply_native_window_chrome(&main_win, true);
+                apply_half_screen_min_size(&main_win);
             }
             Ok(())
         })
@@ -918,6 +992,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             native_notifications::send_workspace_notification,
             playlist_import::read_external_playlist,
+            playlist_import::search_spotify_tracks,
             retire_legacy_media_windows,
             music_network::music_catalog_request, music_network::cancel_music_catalog_request,
             jev::jev_status, jev::jev_connect, jev::jev_disconnect, jev::jev_decide,
@@ -952,11 +1027,17 @@ fn main() {
             app_update::update_state, app_update::relaunch_app, app_update::apply_update, app_update::check_github_release, app_update::download_and_apply_release,
             asr_setup::asr_status, asr_setup::asr_prepare,
             whisper_asr::whisper_asr_status, whisper_asr::whisper_asr_prepare, whisper_asr::whisper_local_transcribe, whisper_asr::whisper_asr_cancel,
-            west_ai::west_ai_parse_schedule_image, west_ai::west_ai_plan_voice_actions, west_ai::west_ai_plan_voice_audio,
+            west_ai::west_ai_parse_schedule_image, west_ai::west_ai_plan_voice_actions, west_ai::west_ai_plan_voice_audio, west_ai::west_ai_transcribe_voice,
             rendering::graphics_status, rendering::graphics_set_mode,
+            storage_audit::inspect_storage_usage, storage_audit::clean_app_storage,
             download_yt_dlp,
         ])
         .on_window_event(|window,event| {
+            if window.label()=="main" && matches!(event,tauri::WindowEvent::ScaleFactorChanged { .. }) {
+                if let Some(main_win) = window.app_handle().get_webview_window("main") {
+                    apply_half_screen_min_size(&main_win);
+                }
+            }
             if window.label()=="floating-timer" && matches!(event,tauri::WindowEvent::Destroyed) {
                 workspace_pointer::recover_after_timer_close(window.app_handle());
             }

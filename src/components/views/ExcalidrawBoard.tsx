@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useRef, useEffect, useLayoutEffect, useMemo, useCallback } from 'react';
 import {
   Menu, Lock, Unlock, Hand, MousePointer, Square, Diamond, Circle,
   ArrowRight, Minus, Pencil, Type, Image as ImageIcon,
@@ -16,6 +16,8 @@ import {
 } from '../../lib/pizarraMath';
 import toast from 'react-hot-toast';
 import WestColorPicker from '../ui/WestColorPicker';
+import { loadBoardProjects, saveBoardProjects } from '../../lib/boardProjects';
+import { saveBlobWithDialog, saveTextWithDialog } from '../../lib/fileExport';
 import './pizarra.css';
 
 export type ExcaliTool =
@@ -81,6 +83,7 @@ export interface ExcaliBoardDoc {
 }
 
 const STORAGE_KEY = 'west_angu_excalidraw_v1';
+let pendingBoardSave: Promise<boolean> = Promise.resolve(true);
 
 const STROKE_SWATCHES = ['#1e1e1e', '#e03131', '#2f9e44', '#1971c2', '#f08c00'];
 const STROKE_SWATCHES_DARK = ['#f1f3f5', '#ff6b6b', '#51cf66', '#4dabf7', '#fcc419'];
@@ -363,6 +366,14 @@ function buildRoughShapePaths(el: ExcaliElement): { fillPath: string; strokePath
   return { fillPath, strokePath: d };
 }
 
+function boardColor(value: unknown, fallback: string): string {
+  return typeof value === 'string' && CSS.supports('color', value) && !/[<>&"'\\]/.test(value) ? value : fallback;
+}
+
+function boardCoordinate(value: unknown, fallback = 0): number {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.max(-1e7, Math.min(1e7, value)) : fallback;
+}
+
 function migrateElement(raw: any): ExcaliElement | null {
   if (!raw || typeof raw !== 'object') return null;
   const rawType = String(raw.type || 'rectangle');
@@ -381,14 +392,16 @@ function migrateElement(raw: any): ExcaliElement | null {
   return {
     id: String(raw.id || 'el-' + crypto.randomUUID().slice(0, 8)),
     type,
-    x: Number(raw.x) || 0,
-    y: Number(raw.y) || 0,
-    width: Number(raw.width) || (type === 'arrow' || type === 'line' ? 90 : type === 'graph' ? 380 : 120),
-    height: Number(raw.height) || (type === 'arrow' || type === 'line' ? 0 : type === 'graph' ? 270 : 80),
-    strokeColor: String(raw.strokeColor || '#1e1e1e'),
-    fillColor: String(raw.fillColor || 'transparent'),
+    x: boardCoordinate(raw.x),
+    y: boardCoordinate(raw.y),
+    width: type === 'line' || type === 'arrow' ? boardCoordinate(raw.width, 90)
+      : Math.max(0, boardCoordinate(raw.width, type === 'graph' ? 380 : 120)),
+    height: type === 'line' || type === 'arrow' ? boardCoordinate(raw.height)
+      : Math.max(0, boardCoordinate(raw.height, type === 'graph' ? 270 : 80)),
+    strokeColor: boardColor(raw.strokeColor, '#1e1e1e'),
+    fillColor: boardColor(raw.fillColor ?? raw.backgroundColor, 'transparent'),
     fillStyle: raw.fillStyle === 'solid' || raw.fillStyle === 'cross-hatch' ? raw.fillStyle : 'hachure',
-    strokeWidth: Number(raw.strokeWidth) || 2,
+    strokeWidth: Math.max(0, Math.min(100, boardCoordinate(raw.strokeWidth, 2))),
     strokeStyle: raw.strokeStyle === 'dashed' || raw.strokeStyle === 'dotted' ? raw.strokeStyle : 'solid',
     roughness: raw.roughness === 0 || raw.roughness === 2 ? raw.roughness : 1,
     roundness: raw.roundness === 'sharp' ? 'sharp' : 'round',
@@ -398,7 +411,8 @@ function migrateElement(raw: any): ExcaliElement | null {
     fontSize: typeof raw.fontSize === 'number' ? raw.fontSize : 20,
     fontFamily: raw.fontFamily === 'sans' || raw.fontFamily === 'mono' ? raw.fontFamily : 'hand',
     textAlign: raw.textAlign === 'center' || raw.textAlign === 'right' ? raw.textAlign : 'left',
-    points: Array.isArray(raw.points) ? raw.points : undefined,
+    points: Array.isArray(raw.points) ? raw.points.filter((point: unknown) => point && typeof point === 'object')
+      .map((point: any) => ({ x: boardCoordinate(point.x ?? point[0]), y: boardCoordinate(point.y ?? point[1]) })) : undefined,
     imageData: typeof raw.imageData === 'string' ? raw.imageData : undefined,
     latex: typeof raw.latex === 'string' ? raw.latex : undefined,
     graphExpr: typeof raw.graphExpr === 'string' ? raw.graphExpr : undefined,
@@ -522,12 +536,12 @@ function loadBoards(): ExcaliBoardDoc[] {
         id: String(b.id || `board-${i + 1}`),
         title: String(b.title || `Proyecto ${i + 1}`),
         updatedAt: String(b.updatedAt || new Date().toISOString()),
-        canvasBg: String(b.canvasBg || 'auto'),
+        canvasBg: boardColor(b.canvasBg, 'auto'),
         showDots: bgPattern === 'dots',
         bgPattern,
         folder: typeof b.folder === 'string' && b.folder ? b.folder : 'General',
         pinned: Boolean(b.pinned),
-        mathMode: false,
+        mathMode: Boolean(b.mathMode),
         elements: Array.isArray(b.elements)
           ? b.elements.map(migrateElement).filter((x: ExcaliElement | null): x is ExcaliElement => Boolean(x))
           : [],
@@ -545,7 +559,7 @@ function isDarkThemeActive(): boolean {
 }
 
 export default function ExcalidrawBoard() {
-  const { addNote } = useAppSlice(['addNote']);
+  const { addNote, settings } = useAppSlice(['addNote', 'settings']);
   const pluginCfg = pluginsStore.getPluginConfig('pizarra');
   const [isDark, setIsDark] = useState<boolean>(isDarkThemeActive);
 
@@ -557,7 +571,9 @@ export default function ExcalidrawBoard() {
     return () => obs.disconnect();
   }, []);
 
-  const [boards, setBoards] = useState<ExcaliBoardDoc[]>(loadBoards);
+  const [boards, setBoards] = useState<ExcaliBoardDoc[]>([]);
+  const [projectsReady, setProjectsReady] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
   const [activeBoardId, setActiveBoardId] = useState<string>(() => {
     try {
       const savedId = localStorage.getItem('west_pizarra_active_board_v1');
@@ -619,7 +635,8 @@ export default function ExcalidrawBoard() {
   const [spacePressed, setSpacePressed] = useState(false);
 
   // Cursor & Laser Pointer State
-  const [cursorWorld, setCursorWorld] = useState<{ x: number; y: number } | null>(null);
+  const cursorPreviewRef = useRef<HTMLDivElement>(null);
+  const cursorReadoutRef = useRef<HTMLSpanElement>(null);
   const [laserTrail, setLaserTrail] = useState<{ x: number; y: number; ts: number }[]>([]);
   const laserDrawingRef = useRef(false);
 
@@ -652,6 +669,9 @@ export default function ExcalidrawBoard() {
     prevSnapshot?: ExcaliElement[];
     snapshotSaved?: boolean;
   } | null>(null);
+  const pointerFrame = useRef(0);
+  const queuedPointer = useRef<React.PointerEvent | null>(null);
+  useEffect(() => () => cancelAnimationFrame(pointerFrame.current), []);
 
   const activeBoard = useMemo(
     () => boards.find(b => b.id === activeBoardId) || boards[0],
@@ -664,19 +684,79 @@ export default function ExcalidrawBoard() {
   );
   const primarySelected = selectedElements.length === 1 ? selectedElements[0] : selectedElements[0] || null;
 
+  const pendingBoards = useRef(boards);
+  const savedBoards = useRef<ExcaliBoardDoc[]>([]);
+  const storageOpen = useRef(false);
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(boards));
-      setLastSavedAt(new Date());
-    } catch {
-      /* ignore quota */
-    }
-  }, [boards]);
+    let alive = true;
+    void pendingBoardSave.then(loadBoardProjects).then(stored => {
+      if (!alive) return;
+      const initial = stored?.length ? stored : loadBoards();
+      let selected: string | null = null;
+      try { selected = localStorage.getItem('west_pizarra_active_board_v1'); } catch { /* optional preference */ }
+      savedBoards.current = stored ?? [];
+      storageOpen.current = true;
+      setBoards(initial);
+      setActiveBoardId(initial.find(board => board.id === selected)?.id ?? initial[0].id);
+      setProjectsReady(true);
+    }).catch(() => {
+      if (!alive) return;
+      setBoards(loadBoards());
+      setSaveFailed(true);
+      setProjectsReady(true);
+    });
+    return () => { alive = false; };
+  }, []);
+
+  const persistBoards = useCallback((showTimestamp: boolean) => {
+    if (!storageOpen.current) return Promise.resolve(false);
+    pendingBoardSave = pendingBoardSave.then(async () => {
+      if (!storageOpen.current) return false;
+      const snapshot = pendingBoards.current;
+      if (snapshot === savedBoards.current) return true;
+      try {
+        await saveBoardProjects(snapshot, savedBoards.current);
+        savedBoards.current = snapshot;
+        if (showTimestamp) {
+          setLastSavedAt(new Date());
+          setSaveFailed(false);
+        }
+        return true;
+      } catch {
+        if (showTimestamp) setSaveFailed(true);
+        return false;
+      }
+    });
+    return pendingBoardSave;
+  }, []);
+
+  useLayoutEffect(() => { pendingBoards.current = boards; }, [boards]);
+  useEffect(() => {
+    if (!projectsReady || interactionRef.current) return;
+    const timer = window.setTimeout(() => { void persistBoards(true); }, 180);
+    return () => window.clearTimeout(timer);
+  }, [boards, persistBoards, projectsReady]);
+  useEffect(() => {
+    const flush = () => { persistBoards(false); };
+    const onVisibility = () => { if (document.hidden) flush(); };
+    const onPurge = (event: Event) => {
+      if ((event as CustomEvent).detail?.id === 'pizarra') storageOpen.current = false;
+    };
+    window.addEventListener('pagehide', flush);
+    window.addEventListener('west:purge-plugin-content', onPurge);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      window.removeEventListener('west:purge-plugin-content', onPurge);
+      document.removeEventListener('visibilitychange', onVisibility);
+      flush();
+    };
+  }, [persistBoards]);
 
   const prevBoardIdRef = useRef<string>(activeBoardId);
   useEffect(() => {
     try {
-      if (activeBoardId) localStorage.setItem('west_pizarra_active_board_v1', activeBoardId);
+      if (projectsReady && activeBoardId) localStorage.setItem('west_pizarra_active_board_v1', activeBoardId);
     } catch { /* ignore */ }
     if (prevBoardIdRef.current !== activeBoardId) {
       prevBoardIdRef.current = activeBoardId;
@@ -687,7 +767,7 @@ export default function ExcalidrawBoard() {
       setEditingText('');
       setMarquee(null);
     }
-  }, [activeBoardId]);
+  }, [activeBoardId, projectsReady]);
 
   // Smooth fade-out for laser pointer trail
   useEffect(() => {
@@ -714,7 +794,7 @@ export default function ExcalidrawBoard() {
 
   useEffect(() => {
     resetView();
-  }, [activeBoardId, resetView]);
+  }, [activeBoardId, projectsReady, resetView]);
 
   // Close popups on outside click
   useEffect(() => {
@@ -866,11 +946,10 @@ export default function ExcalidrawBoard() {
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
-        try {
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(boards));
-          setLastSavedAt(new Date());
-          toast.success(`Proyecto "${activeBoard?.title || 'Sin título'}" guardado`);
-        } catch { /* noop */ }
+        void persistBoards(true).then(saved => {
+          if (saved) toast.success('Proyecto guardado');
+          else toast.error('No se pudo guardar el tablero.');
+        });
         return;
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
@@ -929,7 +1008,7 @@ export default function ExcalidrawBoard() {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [selectedIds, activeBoard, boards, deleteSelected, duplicateSelected, handleUndo, handleRedo, toggleToolLocked]);
+  }, [selectedIds, activeBoard, persistBoards, deleteSelected, duplicateSelected, handleUndo, handleRedo, toggleToolLocked]);
 
   const snapCoord = useCallback(
     (v: number) => (snapToGrid ? Math.round(v / 20) * 20 : Math.round(v)),
@@ -1044,6 +1123,7 @@ export default function ExcalidrawBoard() {
       if (tool !== 'text') return;
     }
     const world = screenToWorld(e.clientX, e.clientY, tool !== 'laser' && tool !== 'hand' && tool !== 'select' && tool !== 'eraser');
+    if (e.button === 0 || e.button === 1) e.currentTarget.setPointerCapture(e.pointerId);
 
     if (tool === 'hand' || spacePressed || e.button === 1) {
       interactionRef.current = {
@@ -1251,7 +1331,16 @@ export default function ExcalidrawBoard() {
 
   const handlePointerMove = (e: React.PointerEvent) => {
     const rawWorld = screenToWorld(e.clientX, e.clientY, false);
-    setCursorWorld(rawWorld);
+    const preview = cursorPreviewRef.current;
+    if (preview) {
+      preview.style.visibility = 'visible';
+      preview.style.transform = `translate3d(${rawWorld.x}px, ${rawWorld.y}px, 0)`;
+    }
+    const readout = cursorReadoutRef.current;
+    if (readout) {
+      const label = snapToGrid ? `${snapCoord(rawWorld.x)}, ${snapCoord(rawWorld.y)}` : `${rawWorld.x}, ${rawWorld.y}`;
+      if (readout.textContent !== label) readout.textContent = label;
+    }
 
     if (tool === 'laser' && laserDrawingRef.current) {
       setLaserTrail(prev => [...prev.slice(-48), { x: rawWorld.x, y: rawWorld.y, ts: Date.now() }]);
@@ -1416,6 +1505,13 @@ export default function ExcalidrawBoard() {
   };
 
   const handlePointerUp = () => {
+    if (pointerFrame.current) {
+      cancelAnimationFrame(pointerFrame.current);
+      pointerFrame.current = 0;
+      const pending = queuedPointer.current;
+      queuedPointer.current = null;
+      if (pending) handlePointerMove(pending);
+    }
     laserDrawingRef.current = false;
     const act = interactionRef.current;
     if (!act) return;
@@ -1439,32 +1535,16 @@ export default function ExcalidrawBoard() {
     }
 
     if (act.mode === 'create' && act.elementId) {
-      const created = activeBoard?.elements.find(el => el.id === act.elementId);
-      if (created && (created.type === 'rectangle' || created.type === 'diamond' || created.type === 'ellipse')) {
-        if (created.width < 14 && created.height < 14) {
-          updateBoard(
-            b => ({
-              ...b,
-              elements: b.elements.map(el =>
-                el.id === created.id ? { ...el, width: 120, height: 84 } : el
-              ),
-            }),
-            false
-          );
-        }
-      } else if (created && (created.type === 'arrow' || created.type === 'line')) {
-        if (Math.hypot(created.width, created.height) < 10) {
-          updateBoard(
-            b => ({
-              ...b,
-              elements: b.elements.map(el =>
-                el.id === created.id ? { ...el, width: 110, height: 0 } : el
-              ),
-            }),
-            false
-          );
-        }
-      }
+      updateBoard(b => ({
+        ...b,
+        elements: b.elements.map(el => {
+          if (el.id !== act.elementId) return el;
+          if (el.type === 'arrow' || el.type === 'line') {
+            return Math.hypot(el.width, el.height) < 10 ? { ...el, width: 110, height: 0 } : el;
+          }
+          return el.width < 14 && el.height < 14 ? { ...el, width: 120, height: 84 } : el;
+        }),
+      }), false);
       if (!toolLocked) setTool('select');
     }
 
@@ -1486,6 +1566,7 @@ export default function ExcalidrawBoard() {
     }
 
     interactionRef.current = null;
+    window.setTimeout(() => { void persistBoards(true); }, 0);
   };
 
   const handleImagePicked = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1532,20 +1613,17 @@ export default function ExcalidrawBoard() {
     reader.readAsDataURL(file);
   };
 
-  const exportJson = (board = activeBoard) => {
+  const exportJson = async (board = activeBoard) => {
     if (!board) return;
-    const blob = new Blob([JSON.stringify(board, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${(board.title || 'pizarra').toLowerCase().replace(/\s+/g, '-')}.pizarra.json`;
-    a.click();
-    URL.revokeObjectURL(url);
     setMenuOpen(false);
-    toast.success('Proyecto guardado (.pizarra.json)');
+    const saved = await saveTextWithDialog(JSON.stringify(board), {
+      defaultName: `${board.title || 'Pizarra'}.pizarra.json`, mime: 'application/json',
+      filters: [{ name: 'Proyecto de Pizarra', extensions: ['json'] }],
+    });
+    if (saved) toast.success('Proyecto exportado');
   };
 
-  const exportSvg = (board = activeBoard) => {
+  const exportSvg = async (board = activeBoard) => {
     if (!board) return;
     const els = board.elements;
     const pad = 36;
@@ -1613,15 +1691,12 @@ export default function ExcalidrawBoard() {
     }).join('');
 
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${minX - pad} ${minY - pad} ${width} ${height}" width="${width}" height="${height}"><rect x="${minX - pad}" y="${minY - pad}" width="${width}" height="${height}" fill="${bgHex}"/>${nodes}</svg>`;
-    const blob = new Blob([svg], { type: 'image/svg+xml' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${(board.title || 'pizarra').toLowerCase().replace(/\s+/g, '-')}.svg`;
-    a.click();
-    URL.revokeObjectURL(url);
     setMenuOpen(false);
-    toast.success('Vector SVG exportado');
+    const saved = await saveTextWithDialog(svg, {
+      defaultName: `${board.title || 'Pizarra'}.svg`, mime: 'image/svg+xml',
+      filters: [{ name: 'Vector SVG', extensions: ['svg'] }],
+    });
+    if (saved) toast.success('Vector SVG exportado');
   };
 
   const handleImportJson = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1632,15 +1707,20 @@ export default function ExcalidrawBoard() {
     reader.onload = ev => {
       try {
         const parsed = JSON.parse(String(ev.target?.result || '{}'));
-        const elements = Array.isArray(parsed.elements)
-          ? parsed.elements.map(migrateElement).filter((x: ExcaliElement | null): x is ExcaliElement => Boolean(x))
-          : [];
+        if (!Array.isArray(parsed?.elements)) throw new Error('Proyecto sin elementos');
+        const elements = parsed.elements.filter((element: any) => !element?.isDeleted)
+          .map(migrateElement).filter((x: ExcaliElement | null): x is ExcaliElement => Boolean(x));
+        const elementIds = new Set<string>();
+        for (const element of elements) {
+          if (elementIds.has(element.id)) element.id = crypto.randomUUID();
+          elementIds.add(element.id);
+        }
         const id = 'board-' + crypto.randomUUID().slice(0, 8);
         const doc: ExcaliBoardDoc = {
           id,
           title: String(parsed.title || file.name.replace(/\.(pizarra|excalidraw)(\.json)?$/i, '') || 'Importado'),
           updatedAt: new Date().toISOString(),
-          canvasBg: String(parsed.canvasBg || 'auto'),
+          canvasBg: boardColor(parsed.canvasBg ?? parsed.appState?.viewBackgroundColor, 'auto'),
           showDots: Boolean(parsed.showDots),
           bgPattern:
             parsed.bgPattern === 'none' || parsed.bgPattern === 'dots' || parsed.bgPattern === 'grid' || parsed.bgPattern === 'lines'
@@ -1650,6 +1730,7 @@ export default function ExcalidrawBoard() {
                 : 'none',
           folder: typeof parsed.folder === 'string' && parsed.folder ? parsed.folder : 'General',
           pinned: Boolean(parsed.pinned),
+          mathMode: Boolean(parsed.mathMode),
           elements,
         };
         setBoards(prev => [doc, ...prev]);
@@ -1660,12 +1741,17 @@ export default function ExcalidrawBoard() {
         toast.error('Archivo de proyecto inválido');
       }
     };
-    reader.readAsText(file);
+    reader.onerror = () => toast.error('No se pudo leer el proyecto');
+    if (file.size > 64 * 1024 * 1024) toast.error('El proyecto supera los 64 MB');
+    else reader.readAsText(file);
   };
 
-  const exportPng = async () => {
+  const exportPng = async (strokesOnly = false) => {
     if (!activeBoard) return;
-    const els = activeBoard.elements;
+    const els = strokesOnly
+      ? activeBoard.elements.filter(el => el.type === 'freedraw' || el.type === 'line' || el.type === 'arrow')
+      : activeBoard.elements;
+    if (strokesOnly && !els.length) { toast.error('No hay trazos para exportar'); return; }
     const pad = 40;
     let minX = 0, minY = 0, maxX = 800, maxY = 500;
     if (els.length > 0) {
@@ -1681,19 +1767,22 @@ export default function ExcalidrawBoard() {
     const width = Math.max(320, Math.round(maxX - minX + pad * 2));
     const height = Math.max(240, Math.round(maxY - minY + pad * 2));
     const canvas = document.createElement('canvas');
-    canvas.width = width * 2;
-    canvas.height = height * 2;
+    const scale = Math.min(2, 8192 / Math.max(width, height), Math.sqrt(24_000_000 / (width * height)));
+    canvas.width = Math.max(1, Math.floor(width * scale));
+    canvas.height = Math.max(1, Math.floor(height * scale));
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    ctx.scale(2, 2);
+    ctx.scale(scale, scale);
     const bgHex =
       activeBoard.canvasBg && activeBoard.canvasBg !== 'auto'
         ? activeBoard.canvasBg
         : isDark
           ? '#121212'
           : '#ffffff';
-    ctx.fillStyle = bgHex;
-    ctx.fillRect(0, 0, width, height);
+    if (!strokesOnly) {
+      ctx.fillStyle = bgHex;
+      ctx.fillRect(0, 0, width, height);
+    }
     ctx.translate(-minX + pad, -minY + pad);
 
     for (const el of els) {
@@ -1740,6 +1829,11 @@ export default function ExcalidrawBoard() {
         }
       } else if (el.type === 'freedraw' && el.points?.length) {
         ctx.beginPath();
+        if (el.points.length === 1) {
+          ctx.fillStyle = el.strokeColor;
+          ctx.arc(el.x + el.points[0].x, el.y + el.points[0].y, el.strokeWidth / 2, 0, Math.PI * 2);
+          ctx.fill();
+        }
         el.points.forEach((p, idx) => {
           if (idx === 0) ctx.moveTo(el.x + p.x, el.y + p.y);
           else ctx.lineTo(el.x + p.x, el.y + p.y);
@@ -1747,7 +1841,7 @@ export default function ExcalidrawBoard() {
         ctx.stroke();
       }
 
-      if (el.text) {
+      if (el.text && !strokesOnly) {
         const fs = el.fontSize || 20;
         const lineH = Math.round(fs * 1.32);
         const align = el.type === 'text' ? (el.textAlign || 'left') : 'center';
@@ -1768,13 +1862,18 @@ export default function ExcalidrawBoard() {
       ctx.restore();
     }
 
-    const url = canvas.toDataURL('image/png');
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${(activeBoard.title || 'pizarra').toLowerCase().replace(/\s+/g, '-')}.png`;
-    a.click();
     setMenuOpen(false);
-    toast.success('Imagen PNG exportada');
+    try {
+      const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/png'));
+      if (!blob) throw new Error('Lienzo no exportable');
+      const saved = await saveBlobWithDialog(blob, {
+        defaultName: `${activeBoard.title || 'Pizarra'}${strokesOnly ? '-trazos' : ''}.png`,
+        filters: [{ name: 'Imagen PNG', extensions: ['png'] }],
+      });
+      if (saved) toast.success('Imagen PNG exportada');
+    } catch {
+      toast.error('No se pudo preparar la imagen');
+    }
   };
 
   const exportBoardToNotes = () => {
@@ -1872,6 +1971,8 @@ export default function ExcalidrawBoard() {
 
   const elementCursor = tool === 'select' && !spacePressed ? 'move' : 'inherit';
 
+  if (!projectsReady) return <p role="status" className="wb-loading">Abriendo Pizarra…</p>;
+
   return (
     <div
       style={{
@@ -1895,11 +1996,23 @@ export default function ExcalidrawBoard() {
         data-wb-tool={tool}
         data-wb-panning={spacePressed || tool === 'hand' ? '1' : '0'}
         onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
+        onPointerMove={event => {
+          queuedPointer.current = event;
+          if (pointerFrame.current) return;
+          pointerFrame.current = requestAnimationFrame(() => {
+            pointerFrame.current = 0;
+            const pending = queuedPointer.current;
+            queuedPointer.current = null;
+            if (pending) handlePointerMove(pending);
+          });
+        }}
         onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
+        onLostPointerCapture={handlePointerUp}
         onPointerLeave={() => {
           laserDrawingRef.current = false;
-          setCursorWorld(null);
+          if (cursorPreviewRef.current) cursorPreviewRef.current.style.visibility = 'hidden';
+          if (cursorReadoutRef.current) cursorReadoutRef.current.textContent = '';
         }}
         onWheel={e => {
           e.preventDefault();
@@ -2491,12 +2604,14 @@ export default function ExcalidrawBoard() {
               })}
             </svg>
           )}
-          {tool === 'laser' && cursorWorld && (
+          {tool === 'laser' && (
             <div
+              ref={cursorPreviewRef}
               style={{
                 position: 'absolute',
-                left: cursorWorld.x - 6,
-                top: cursorWorld.y - 6,
+                left: -6,
+                top: -6,
+                visibility: 'hidden',
                 width: 12,
                 height: 12,
                 borderRadius: '50%',
@@ -2507,14 +2622,16 @@ export default function ExcalidrawBoard() {
               }}
             />
           )}
-          {tool === 'eraser' && cursorWorld && (() => {
+          {tool === 'eraser' && (() => {
             const r = Math.max(8, 10 / zoom);
             return (
               <div
+                ref={cursorPreviewRef}
                 style={{
                   position: 'absolute',
-                  left: cursorWorld.x - r,
-                  top: cursorWorld.y - r,
+                  left: -r,
+                  top: -r,
+                  visibility: 'hidden',
                   width: r * 2,
                   height: r * 2,
                   borderRadius: '50%',
@@ -2612,8 +2729,10 @@ export default function ExcalidrawBoard() {
               whiteSpace: 'nowrap',
             }}
           >
-            <Check size={11} style={{ color: '#22c55e' }} />
-            {lastSavedAt.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })}
+            {saveFailed ? 'Guardado pendiente' : <>
+              <Check size={11} style={{ color: '#22c55e' }} />
+              {lastSavedAt.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit', hour12: settings?.timeFormat === '12h' })}
+            </>}
           </span>
         </div>
 
@@ -2636,22 +2755,21 @@ export default function ExcalidrawBoard() {
               zIndex: 40,
             }}
           >
-            <ExcaliMenuItem icon={FolderOpen} label="Importar proyecto (.json)..." onClick={() => jsonInputRef.current?.click()} />
+            <ExcaliMenuItem icon={FolderOpen} label="Importar proyecto…" onClick={() => jsonInputRef.current?.click()} />
             <ExcaliMenuItem
               icon={Save}
               label="Guardar ahora (Ctrl+S)"
-              onClick={() => {
-                try {
-                  localStorage.setItem(STORAGE_KEY, JSON.stringify(boards));
-                  setLastSavedAt(new Date());
+              onClick={async () => {
+                if (await persistBoards(true)) {
                   setMenuOpen(false);
                   toast.success(`Proyecto "${activeBoard?.title || 'Sin título'}" guardado`);
-                } catch { /* noop */ }
+                } else toast.error('No se pudo guardar el tablero.');
               }}
             />
-            <ExcaliMenuItem icon={FileCode2} label="Descargar archivo (.json)" onClick={() => exportJson()} />
+            <ExcaliMenuItem icon={FileCode2} label="Exportar proyecto (.json)" onClick={() => void exportJson()} />
             <ExcaliMenuItem icon={FileCode2} label="Exportar vector SVG" onClick={() => exportSvg()} />
-            <ExcaliMenuItem icon={ImageDown} label="Exportar imagen PNG" onClick={exportPng} />
+            <ExcaliMenuItem icon={ImageDown} label="Exportar imagen PNG" onClick={() => void exportPng()} />
+            <ExcaliMenuItem icon={ImageDown} label="Exportar trazos sin fondo" onClick={() => void exportPng(true)} />
             <ExcaliMenuItem icon={FileText} label="Enviar resumen a Notas" onClick={exportBoardToNotes} />
             <div style={{ height: 1, background: 'var(--line)', margin: '5px 4px' }} />
             <div style={{ padding: '4px 10px 6px' }}>
@@ -3639,8 +3757,9 @@ export default function ExcalidrawBoard() {
           </button>
         </div>
 
-        {(cursorWorld || snapToGrid) && (
           <div
+            className="wb-cursor-status"
+            data-grid={snapToGrid}
             style={{
               display: 'inline-flex',
               alignItems: 'center',
@@ -3656,16 +3775,11 @@ export default function ExcalidrawBoard() {
               color: 'var(--ink-3)',
             }}
           >
-            {cursorWorld && (
-              <span>
-                {snapToGrid ? snapCoord(cursorWorld.x) : cursorWorld.x}, {snapToGrid ? snapCoord(cursorWorld.y) : cursorWorld.y}
-              </span>
-            )}
+            <span ref={cursorReadoutRef} className="wb-cursor-coordinates"/>
             {snapToGrid && (
               <span style={{ color: 'var(--accent)', fontWeight: 600 }}>Cuadrícula</span>
             )}
           </div>
-        )}
       </div>
 
     </div>

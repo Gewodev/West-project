@@ -1,5 +1,22 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import type { AppContextType, Course, NoteFolder, ScheduleEvent, Task } from '../store/AppContext';
+import type {
+  AppContextType,
+  Course,
+  Habit,
+  NoteFolder,
+  ScheduleEvent,
+  SubjectMaterial,
+  SubjectTopic,
+  Task,
+} from '../store/AppContext';
+import {
+  DEFAULT_TEMPORALITIES,
+  loadScheduleStore,
+  saveScheduleStore,
+  SCHEDULE_BLOCK_COLORS,
+} from './scheduleProfiles';
+import type { ToolDeckMode } from '../components/views/cursos/ToolDecks';
+import { millilitersToGlasses } from './habitMetrics';
 
 export interface AiScheduleBlockRaw {
   title: string;
@@ -66,6 +83,45 @@ export type VoiceAppAction =
       type: 'create_folder';
       name: string;
       color?: string;
+    }
+  | {
+      type: 'add_schedule_block';
+      title: string;
+      day: number; // 0=Lunes..6=Domingo
+      startTime: string;
+      endTime: string;
+      room?: string;
+      courseName?: string;
+      color?: string;
+    }
+  | {
+      type: 'start_study_session';
+      title: string;
+      durationMinutes: number;
+      mode: 'pomodoro' | 'chrono';
+      courseName?: string;
+      autoStart?: boolean;
+    }
+  | {
+      type: 'create_course';
+      name: string;
+      color?: string;
+    }
+  | {
+      type: 'create_study_tool';
+      courseId?: string;
+      courseName: string;
+      topicTitle: string;
+      toolMode: ToolDeckMode;
+      title: string;
+      items: Record<string, unknown>[];
+    }
+  | {
+      type: 'log_habit';
+      habitName: string;
+      done?: boolean;
+      amount?: number;
+      metricKind?: 'water' | 'exercise' | 'binary';
     };
 
 export interface VoiceActionPlan {
@@ -81,7 +137,34 @@ const ALLOWED_TYPES = new Set<VoiceAppAction['type']>([
   'create_course_note',
   'create_event',
   'create_folder',
+  'add_schedule_block',
+  'start_study_session',
+  'create_course',
+  'create_study_tool',
+  'log_habit',
 ]);
+
+const VALID_TOOL_MODES = new Set<ToolDeckMode>([
+  'flashcardsDeck',
+  'quizDeck',
+  'matchDeck',
+  'clozeDeck',
+  'feynmanDeck',
+  'vfDeck',
+  'seqDeck',
+  'catDeck',
+]);
+
+const TOOL_MODE_COLORS: Record<ToolDeckMode, string> = {
+  flashcardsDeck: '#8B5CF6',
+  quizDeck: '#F59E0B',
+  matchDeck: '#10B981',
+  clozeDeck: '#3B82F6',
+  feynmanDeck: '#EC4899',
+  vfDeck: '#06B6D4',
+  seqDeck: '#F97316',
+  catDeck: '#A855F7',
+};
 
 const API_KEY_OVERRIDE_STORAGE = 'west_gemini_key_override_v1';
 
@@ -174,6 +257,14 @@ function matchFolder(
   );
 }
 
+function normalizeHHMM(raw: unknown, fallback = '09:00'): string {
+  const m = String(raw || '').trim().match(/^(\d{1,2}):(\d{2})/);
+  if (!m) return fallback;
+  const h = Math.max(0, Math.min(23, Number(m[1]) || 0));
+  const min = Math.max(0, Math.min(59, Number(m[2]) || 0));
+  return `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
+}
+
 function todayIsoWithWeekday(): string {
   const now = new Date();
   const y = now.getFullYear();
@@ -183,23 +274,109 @@ function todayIsoWithWeekday(): string {
   return `${y}-${m}-${d} (${weekday})`;
 }
 
+function todayYmd(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+}
+
 function buildCompactContext(state: {
   courses: Course[];
   noteFolders: NoteFolder[];
   tasks: Task[];
   events: ScheduleEvent[];
+  habits?: Habit[];
 }) {
+  const sched = loadScheduleStore();
+  const activeProfile = sched.profiles.find(p => p.id === sched.activeProfileId) || sched.profiles[0];
   return {
     courses: state.courses.slice(0, 30).map(c => ({ id: c.id, name: c.name })),
     folders: state.noteFolders.slice(0, 30).map(f => ({ id: f.id, name: f.name, courseId: f.courseId })),
     activeTasks: state.tasks
       .filter(t => t.status !== 'completado')
-      .slice(0, 25)
+      .slice(0, 22)
       .map(t => ({ id: t.id, title: t.title, course: t.course, dueDate: t.dueDate, priority: t.priority })),
     upcomingEvents: state.events
-      .slice(-15)
+      .slice(-12)
       .map(e => ({ id: e.id, title: e.title, date: e.date, startTime: e.startTime, course: e.course })),
+    habits: (state.habits || [])
+      .filter(h => !h.isArchived)
+      .slice(0, 15)
+      .map(h => ({ id: h.id, name: h.name, metricKind: h.metricKind || 'binary', dailyGoal: h.dailyGoal })),
+    scheduleBlocks: (activeProfile?.blocks || []).slice(0, 18).map(b => ({
+      title: b.title,
+      day: b.day,
+      startTime: b.startTime,
+      endTime: b.endTime,
+    })),
   };
+}
+
+function buildDeckPayload(toolMode: ToolDeckMode, rawItems: Record<string, unknown>[]): { key: string; entries: Record<string, unknown>[] } {
+  const cleanText = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+  const cleanStrings = (v: unknown) =>
+    Array.isArray(v) ? v.map(x => cleanText(x)).filter(Boolean) : [];
+
+  if (toolMode === 'flashcardsDeck') {
+    const entries = rawItems
+      .map(it => ({ q: cleanText(it.q || it.question || it.front), a: cleanText(it.a || it.answer || it.back) }))
+      .filter(it => it.q && it.a);
+    return { key: 'cards', entries };
+  }
+  if (toolMode === 'quizDeck') {
+    const entries = rawItems
+      .map(it => {
+        const q = cleanText(it.q || it.question);
+        const options = cleanStrings(it.options).slice(0, 4);
+        const correct = Math.max(0, Math.min(Math.max(0, options.length - 1), Number(it.correct) || 0));
+        return { q, options, correct };
+      })
+      .filter(it => it.q && it.options.length >= 2);
+    return { key: 'questions', entries };
+  }
+  if (toolMode === 'matchDeck') {
+    const entries = rawItems
+      .map(it => ({ a: cleanText(it.a || it.term || it.left), b: cleanText(it.b || it.definition || it.right) }))
+      .filter(it => it.a && it.b);
+    return { key: 'pairs', entries };
+  }
+  if (toolMode === 'clozeDeck') {
+    const entries = rawItems
+      .map(it => {
+        const text = cleanText(it.text || it.sentence);
+        const bracketed = [...text.matchAll(/\[([^\]]+)\]/g)].map(m => m[1].trim()).filter(Boolean);
+        const answers = bracketed.length > 0 ? bracketed : cleanStrings(it.answers);
+        return { text, answers };
+      })
+      .filter(it => it.text && it.answers.length > 0);
+    return { key: 'items', entries };
+  }
+  if (toolMode === 'feynmanDeck') {
+    const entries = rawItems
+      .map(it => ({
+        concept: cleanText(it.concept || it.title),
+        source: cleanText(it.source || it.explanation),
+        points: cleanStrings(it.points),
+      }))
+      .filter(it => it.concept && it.points.length > 0);
+    return { key: 'concepts', entries };
+  }
+  if (toolMode === 'vfDeck') {
+    const entries = rawItems
+      .map(it => ({ text: cleanText(it.text || it.statement), answer: Boolean(it.answer) }))
+      .filter(it => it.text);
+    return { key: 'items', entries };
+  }
+  if (toolMode === 'seqDeck') {
+    const entries = rawItems
+      .map(it => ({ name: cleanText(it.name || it.title), steps: cleanStrings(it.steps) }))
+      .filter(it => it.steps.length >= 2);
+    return { key: 'seqs', entries };
+  }
+  // catDeck
+  const entries = rawItems
+    .map(it => ({ item: cleanText(it.item || it.name), cat: cleanText(it.cat || it.category) }))
+    .filter(it => it.item && it.cat);
+  return { key: 'items', entries };
 }
 
 function sanitizeClientPlan(raw: unknown): VoiceActionPlan {
@@ -211,7 +388,7 @@ function sanitizeClientPlan(raw: unknown): VoiceActionPlan {
   const summary =
     typeof obj.summary === 'string' && obj.summary.trim()
       ? obj.summary.trim()
-      : 'Acciones detectadas listas para revisar.';
+      : 'Acciones listas para confirmar en West.';
   const rawActions = Array.isArray(obj.actions) ? obj.actions : [];
   const actions: VoiceAppAction[] = [];
 
@@ -220,6 +397,7 @@ function sanitizeClientPlan(raw: unknown): VoiceActionPlan {
     const rec = item as Record<string, unknown>;
     const kind = String(rec.type || '').trim() as VoiceAppAction['type'];
     if (!ALLOWED_TYPES.has(kind)) continue;
+
     if (kind === 'create_task' && typeof rec.title === 'string' && rec.title.trim()) {
       actions.push({
         type: 'create_task',
@@ -259,15 +437,15 @@ function sanitizeClientPlan(raw: unknown): VoiceActionPlan {
         content: typeof rec.content === 'string' ? rec.content.trim() : '',
       });
     } else if (kind === 'create_event' && typeof rec.title === 'string' && rec.title.trim()) {
-      const dateStr = typeof rec.date === 'string' && /^\d{4}-\d{2}-\d{2}/.test(rec.date)
-        ? rec.date.slice(0, 10)
-        : new Date().toISOString().slice(0, 10);
+      const dateStr = typeof rec.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(rec.date) ? rec.date : '';
+      const date = new Date(`${dateStr}T00:00:00Z`);
+      if (!dateStr || !Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== dateStr) continue;
       actions.push({
         type: 'create_event',
         title: rec.title.trim(),
         date: dateStr,
-        startTime: typeof rec.startTime === 'string' && /^\d{1,2}:\d{2}/.test(rec.startTime) ? rec.startTime.slice(0, 5) : undefined,
-        endTime: typeof rec.endTime === 'string' && /^\d{1,2}:\d{2}/.test(rec.endTime) ? rec.endTime.slice(0, 5) : undefined,
+        startTime: typeof rec.startTime === 'string' && /^\d{1,2}:\d{2}/.test(rec.startTime) ? normalizeHHMM(rec.startTime) : undefined,
+        endTime: typeof rec.endTime === 'string' && /^\d{1,2}:\d{2}/.test(rec.endTime) ? normalizeHHMM(rec.endTime) : undefined,
         description: typeof rec.description === 'string' ? rec.description.trim() : undefined,
         courseId: typeof rec.courseId === 'string' ? rec.courseId : undefined,
         courseName: typeof rec.courseName === 'string' ? rec.courseName.trim() : undefined,
@@ -281,6 +459,66 @@ function sanitizeClientPlan(raw: unknown): VoiceActionPlan {
         type: 'create_folder',
         name: rec.name.trim(),
         color: typeof rec.color === 'string' && /^#[0-9a-f]{3,8}$/i.test(rec.color) ? rec.color : '#5468d4',
+      });
+    } else if (kind === 'add_schedule_block' && typeof rec.title === 'string' && rec.title.trim()) {
+      const dayNum = Math.max(0, Math.min(6, Math.round(Number(rec.day) || 0)));
+      const startTime = normalizeHHMM(rec.startTime, '08:00');
+      let endTime = normalizeHHMM(rec.endTime, '09:30');
+      if (endTime <= startTime) {
+        const [h, m] = startTime.split(':').map(Number);
+        endTime = `${String(Math.min(23, h + 1)).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+      }
+      actions.push({
+        type: 'add_schedule_block',
+        title: rec.title.trim(),
+        day: dayNum,
+        startTime,
+        endTime,
+        room: typeof rec.room === 'string' && rec.room.trim() ? rec.room.trim() : undefined,
+        courseName: typeof rec.courseName === 'string' && rec.courseName.trim() ? rec.courseName.trim() : undefined,
+        color: typeof rec.color === 'string' && /^#[0-9a-f]{3,8}$/i.test(rec.color) ? rec.color : SCHEDULE_BLOCK_COLORS[dayNum % SCHEDULE_BLOCK_COLORS.length],
+      });
+    } else if (kind === 'start_study_session') {
+      const dur = Math.max(1, Math.min(180, Math.round(Number(rec.durationMinutes) || 25)));
+      const mode = rec.mode === 'chrono' ? 'chrono' : 'pomodoro';
+      actions.push({
+        type: 'start_study_session',
+        title: typeof rec.title === 'string' && rec.title.trim() ? rec.title.trim() : mode === 'chrono' ? 'Sesión con cronómetro' : `Pomodoro de ${dur} min`,
+        durationMinutes: dur,
+        mode,
+        courseName: typeof rec.courseName === 'string' && rec.courseName.trim() ? rec.courseName.trim() : undefined,
+        autoStart: rec.autoStart !== false,
+      });
+    } else if (kind === 'create_course' && typeof rec.name === 'string' && rec.name.trim()) {
+      actions.push({
+        type: 'create_course',
+        name: rec.name.trim(),
+        color: typeof rec.color === 'string' && /^#[0-9a-f]{3,8}$/i.test(rec.color) ? rec.color : '#5468d4',
+      });
+    } else if (kind === 'create_study_tool') {
+      const toolMode = VALID_TOOL_MODES.has(rec.toolMode as ToolDeckMode)
+        ? (rec.toolMode as ToolDeckMode)
+        : 'flashcardsDeck';
+      const rawItems = Array.isArray(rec.items) ? rec.items.filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object')) : [];
+      const built = buildDeckPayload(toolMode, rawItems);
+      if (built.entries.length > 0) {
+        actions.push({
+          type: 'create_study_tool',
+          courseId: typeof rec.courseId === 'string' ? rec.courseId : undefined,
+          courseName: typeof rec.courseName === 'string' && rec.courseName.trim() ? rec.courseName.trim() : 'General',
+          topicTitle: typeof rec.topicTitle === 'string' && rec.topicTitle.trim() ? rec.topicTitle.trim() : 'Repaso rápido',
+          toolMode,
+          title: typeof rec.title === 'string' && rec.title.trim() ? rec.title.trim() : 'Mazo de estudio',
+          items: built.entries,
+        });
+      }
+    } else if (kind === 'log_habit' && typeof rec.habitName === 'string' && rec.habitName.trim()) {
+      actions.push({
+        type: 'log_habit',
+        habitName: rec.habitName.trim(),
+        done: typeof rec.done === 'boolean' ? rec.done : true,
+        amount: typeof rec.amount === 'number' && Number.isFinite(rec.amount) && rec.amount > 0 ? Math.round(rec.amount) : undefined,
+        metricKind: rec.metricKind === 'water' || rec.metricKind === 'exercise' ? rec.metricKind : 'binary',
       });
     }
   }
@@ -330,6 +568,20 @@ export async function parseScheduleImagePathWithAi(
   return raw;
 }
 
+export async function transcribeVoiceAudioWithAi(audioDataUrl: string): Promise<string> {
+  if (!isTauri()) {
+    throw new Error('La transcripción directa por IA requiere West de escritorio.');
+  }
+  const mimeMatch = audioDataUrl.match(/^data:([^;]+);base64,/i);
+  const mimeType = mimeMatch?.[1] || 'audio/webm';
+  const raw = await invoke<{ transcript?: string }>('west_ai_transcribe_voice', {
+    audioBase64: audioDataUrl,
+    mimeType,
+    apiKeyOverride: getStoredAiKeyOverride() ?? null,
+  });
+  return String(raw?.transcript || '').trim();
+}
+
 export async function planVoiceActionsWithAi(
   transcript: string,
   state: {
@@ -337,6 +589,7 @@ export async function planVoiceActionsWithAi(
     noteFolders: NoteFolder[];
     tasks: Task[];
     events: ScheduleEvent[];
+    habits?: Habit[];
   },
   mode: 'audio_analysis' | 'quick_order'
 ): Promise<VoiceActionPlan> {
@@ -360,6 +613,7 @@ export async function planVoiceAudioWithAi(
     noteFolders: NoteFolder[];
     tasks: Task[];
     events: ScheduleEvent[];
+    habits?: Habit[];
   },
   mode: 'audio_analysis' | 'quick_order'
 ): Promise<VoiceActionPlan> {
@@ -379,23 +633,78 @@ export async function planVoiceAudioWithAi(
   return sanitizeClientPlan(raw);
 }
 
+export type VoiceActionExecutionContext = Pick<
+  AppContextType,
+  | 'courses'
+  | 'noteFolders'
+  | 'tasks'
+  | 'habits'
+  | 'addTask'
+  | 'updateTask'
+  | 'addNote'
+  | 'addNoteFolder'
+  | 'addEvent'
+  | 'addCourse'
+  | 'updateCourse'
+  | 'addHabit'
+  | 'recordHabitMetric'
+  | 'updateHabit'
+  | 'updateSettings'
+  | 'setSessionType'
+  | 'setSessionTime'
+  | 'setIsTimerActive'
+  | 'setNavigateTo'
+>;
+
 export function executeVoiceActions(
   actions: VoiceAppAction[],
-  ctx: Pick<
-    AppContextType,
-    'courses' | 'noteFolders' | 'tasks' | 'addTask' | 'updateTask' | 'addNote' | 'addNoteFolder' | 'addEvent'
-  >
-): { applied: number; details: string[] } {
+  ctx: VoiceActionExecutionContext
+): { applied: number; details: string[]; navigateTo?: string } {
   let applied = 0;
   const details: string[] = [];
+  let navigateTo: string | undefined;
 
-  // Create folders first so notes in the same batch can reference them if needed
+  // Local working clone of courses so newly created courses in the same batch can receive notes/tools/blocks immediately
+  const workingCourses: Course[] = [...ctx.courses];
+  const createdScheduleBlocks: Array<Extract<VoiceAppAction, { type: 'add_schedule_block' }>> = [];
+
+  // Order: courses → folders → everything else
   const ordered = [
+    ...actions.filter(a => a.type === 'create_course'),
     ...actions.filter(a => a.type === 'create_folder'),
-    ...actions.filter(a => a.type !== 'create_folder'),
+    ...actions.filter(a => a.type !== 'create_course' && a.type !== 'create_folder'),
   ];
 
   for (const action of ordered) {
+    if (action.type === 'create_course') {
+      const existing = matchCourse(workingCourses, undefined, action.name);
+      if (!existing) {
+        const newId = ctx.addCourse({
+          name: action.name,
+          color: action.color || '#5468d4',
+          progress: 0,
+          totalTasks: 0,
+          completedTasks: 0,
+          hoursStudied: 0,
+          studyTopics: [],
+        });
+        workingCourses.push({
+          id: newId,
+          name: action.name,
+          color: action.color || '#5468d4',
+          sortOrder: workingCourses.length,
+          progress: 0,
+          totalTasks: 0,
+          completedTasks: 0,
+          hoursStudied: 0,
+          studyTopics: [],
+        });
+        applied++;
+        details.push(`Curso «${action.name}»`);
+      }
+      continue;
+    }
+
     if (action.type === 'create_folder') {
       const exists = ctx.noteFolders.some(f => normalizeMatch(f.name) === normalizeMatch(action.name));
       if (!exists) {
@@ -411,7 +720,7 @@ export function executeVoiceActions(
     }
 
     if (action.type === 'create_task') {
-      const course = matchCourse(ctx.courses, action.courseId, action.courseName);
+      const course = matchCourse(workingCourses, action.courseId, action.courseName);
       const priority = action.priority || 'medium';
       ctx.addTask({
         title: action.title,
@@ -452,7 +761,7 @@ export function executeVoiceActions(
     }
 
     if (action.type === 'create_note') {
-      const course = matchCourse(ctx.courses, undefined, action.courseName);
+      const course = matchCourse(workingCourses, undefined, action.courseName);
       const folder = matchFolder(ctx.noteFolders, action.folderId, action.folderName);
       ctx.addNote({
         title: action.title,
@@ -461,7 +770,7 @@ export function executeVoiceActions(
         courseColor: course?.color || folder?.color || '#5468d4',
         folderId: folder?.id,
         isPinned: false,
-        tags: action.tags && action.tags.length > 0 ? action.tags : ['grabadora'],
+        tags: action.tags && action.tags.length > 0 ? action.tags : ['orden-rapida'],
       });
       applied++;
       details.push(`Nota «${action.title}»`);
@@ -469,7 +778,7 @@ export function executeVoiceActions(
     }
 
     if (action.type === 'create_course_note') {
-      const course = matchCourse(ctx.courses, action.courseId, action.courseName);
+      const course = matchCourse(workingCourses, action.courseId, action.courseName);
       const courseFolder = course
         ? ctx.noteFolders.find(f => f.courseId === course.id || normalizeMatch(f.name) === normalizeMatch(course.name))
         : undefined;
@@ -481,7 +790,7 @@ export function executeVoiceActions(
         folderId: courseFolder?.id,
         isPinned: false,
         isCoursePrivate: Boolean(course),
-        tags: ['apunte', 'grabadora'],
+        tags: ['apunte', 'orden-rapida'],
       });
       applied++;
       details.push(`Apunte en ${course?.name || action.courseName} «${action.title}»`);
@@ -489,7 +798,7 @@ export function executeVoiceActions(
     }
 
     if (action.type === 'create_event') {
-      const course = matchCourse(ctx.courses, action.courseId, action.courseName);
+      const course = matchCourse(workingCourses, action.courseId, action.courseName);
       const startTime = action.startTime || '09:00';
       let endTime = action.endTime;
       if (!endTime) {
@@ -512,14 +821,191 @@ export function executeVoiceActions(
             : action.eventType === 'deadline'
               ? '#f59e0b'
               : '#5468d4'),
-        tags: action.eventType ? [action.eventType, 'grabadora'] : ['grabadora'],
+        tags: action.eventType ? [action.eventType, 'orden-rapida'] : ['orden-rapida'],
         files: [],
         recurring: 'none',
       });
       applied++;
       details.push(`Evento «${action.title}» (${action.date})`);
+      continue;
+    }
+
+    if (action.type === 'add_schedule_block') {
+      createdScheduleBlocks.push(action);
+      continue;
+    }
+
+    if (action.type === 'create_study_tool') {
+      let targetCourse: Course | undefined = matchCourse(workingCourses, action.courseId, action.courseName);
+      if (!targetCourse) {
+        const createdId = ctx.addCourse({
+          name: action.courseName || 'General',
+          color: TOOL_MODE_COLORS[action.toolMode] || '#5468d4',
+          progress: 0,
+          totalTasks: 0,
+          completedTasks: 0,
+          hoursStudied: 0,
+          studyTopics: [],
+        });
+        const createdCourse: Course = {
+          id: createdId,
+          name: action.courseName || 'General',
+          color: TOOL_MODE_COLORS[action.toolMode] || '#5468d4',
+          sortOrder: workingCourses.length,
+          progress: 0,
+          totalTasks: 0,
+          completedTasks: 0,
+          hoursStudied: 0,
+          studyTopics: [],
+        };
+        workingCourses.push(createdCourse);
+        targetCourse = createdCourse;
+      }
+      const courseObj: Course = targetCourse;
+
+      const built = buildDeckPayload(action.toolMode, action.items);
+      if (built.entries.length === 0) continue;
+
+      const mat: SubjectMaterial = {
+        id: `tool-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
+        type: 'concept',
+        createdAt: Date.now(),
+        columnIndex: 0,
+        name: action.title,
+        title: action.title,
+        toolMode: action.toolMode,
+        color: TOOL_MODE_COLORS[action.toolMode] || courseObj.color,
+        content: JSON.stringify({ [built.key]: built.entries }),
+      };
+
+      const topics = Array.isArray(courseObj.studyTopics) ? [...courseObj.studyTopics] : [];
+      const topicMatchIdx = topics.findIndex(t => normalizeMatch(t.title) === normalizeMatch(action.topicTitle));
+      if (topicMatchIdx >= 0) {
+        const existingTopic = topics[topicMatchIdx];
+        topics[topicMatchIdx] = {
+          ...existingTopic,
+          materials: [...(existingTopic.materials || []), mat],
+        };
+      } else {
+        const newTopic: SubjectTopic = {
+          id: `topic-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+          title: action.topicTitle,
+          status: 'studying',
+          createdAt: Date.now(),
+          reviewLevel: 1,
+          nextReview: Date.now() + 86400_000,
+          materials: [mat],
+        };
+        topics.push(newTopic);
+      }
+      courseObj.studyTopics = topics;
+      ctx.updateCourse(courseObj.id, { studyTopics: topics });
+      applied++;
+      details.push(`Herramienta «${action.title}» en ${courseObj.name}`);
+      continue;
+    }
+
+    if (action.type === 'log_habit') {
+      const today = todayYmd();
+      const targetName = normalizeMatch(action.habitName);
+      const requestedMetric = action.metricKind === 'water' || action.metricKind === 'exercise'
+        ? action.metricKind
+        : undefined;
+      const found = ctx.habits.find(h => {
+        if (h.isArchived) return false;
+        if (requestedMetric) return h.metricKind === requestedMetric;
+        const hn = normalizeMatch(h.name);
+        return hn === targetName || hn.includes(targetName) || targetName.includes(hn);
+      });
+      const metric = requestedMetric || found?.metricKind;
+      if (metric) {
+        if (action.done === false) continue;
+        const amount = metric === 'water'
+          ? (action.amount ? millilitersToGlasses(action.amount) : 1)
+          : (action.amount || 5);
+        if (!amount) continue;
+        ctx.recordHabitMetric(metric, today, amount, found?.id, action.habitName);
+        applied++;
+        details.push(`Hábito «${found?.name || action.habitName}» registrado hoy`);
+        continue;
+      }
+      if (found) {
+        const prevDays = Array.isArray(found.completedOn) ? found.completedOn : [];
+        const nextDays = action.done === false ? prevDays.filter(day => day !== today) : [...new Set([...prevDays, today])];
+        ctx.updateHabit(found.id, { completedOn: nextDays });
+        applied++;
+        details.push(
+          action.amount
+            ? `Hábito «${found.name}» (+${action.amount})`
+            : `Hábito «${found.name}» registrado hoy`
+        );
+      } else {
+        ctx.addHabit(action.habitName);
+        applied++;
+        details.push(`Hábito «${action.habitName}» creado`);
+      }
+      continue;
+    }
+
+    if (action.type === 'start_study_session') {
+      ctx.setSessionType(action.mode);
+      if (action.mode === 'pomodoro') {
+        ctx.updateSettings({ pomodoroTime: action.durationMinutes * 60, pomodoroEndAt: undefined });
+      }
+      ctx.setSessionTime(0);
+      if (action.autoStart !== false) {
+        ctx.setIsTimerActive(true);
+      }
+      navigateTo = 'estudio';
+      applied++;
+      details.push(
+        action.mode === 'chrono'
+          ? `Cronómetro iniciado (${action.title})`
+          : `Pomodoro ${action.durationMinutes} min iniciado`
+      );
+      continue;
     }
   }
 
-  return { applied, details };
+  // Persist schedule blocks cleanly in one atomic store write
+  if (createdScheduleBlocks.length > 0) {
+    const store = loadScheduleStore();
+    const activeId = store.profiles.some(p => p.id === store.activeProfileId)
+      ? store.activeProfileId
+      : store.profiles[0]?.id;
+    const nextProfiles = store.profiles.map(p => {
+      if (p.id !== activeId) return p;
+      const added = createdScheduleBlocks.map((b, i) => {
+        const matchedCourse = matchCourse(workingCourses, undefined, b.courseName);
+        return {
+          id: `blk-${Date.now().toString(36)}-${i}`,
+          title: b.title,
+          day: b.day,
+          startTime: b.startTime,
+          endTime: b.endTime,
+          room: b.room || '',
+          color: matchedCourse?.color || b.color || SCHEDULE_BLOCK_COLORS[b.day % SCHEDULE_BLOCK_COLORS.length],
+          courseId: matchedCourse?.id,
+        };
+      });
+      return {
+        ...p,
+        temporalities: p.temporalities || { ...DEFAULT_TEMPORALITIES },
+        blocks: [...p.blocks, ...added],
+      };
+    });
+    saveScheduleStore({ ...store, profiles: nextProfiles });
+    applied += createdScheduleBlocks.length;
+    details.push(
+      createdScheduleBlocks.length === 1
+        ? `Bloque horario «${createdScheduleBlocks[0].title}»`
+        : `${createdScheduleBlocks.length} bloques en Horario`
+    );
+  }
+
+  if (navigateTo) {
+    ctx.setNavigateTo(navigateTo as any);
+  }
+
+  return { applied, details, navigateTo };
 }

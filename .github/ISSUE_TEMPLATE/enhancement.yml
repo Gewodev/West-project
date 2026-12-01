@@ -1,0 +1,18 @@
+name: Propuesta de mejora
+description: Propón un cambio para un flujo de trabajo en West.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: workflow
+    attributes:
+      label: Flujo de trabajo
+      description: Indica qué intentas hacer y en qué área trabajas.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Cambio propuesto
+      description: Describe cómo se comprobaría que funciona.
+    validations:
+      required: true

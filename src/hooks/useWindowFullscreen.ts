@@ -2,38 +2,11 @@ import { useEffect, useSyncExternalStore } from 'react';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
+import { createFullscreenController } from '../lib/fullscreen';
 import { createPointerRecovery } from '../lib/workspacePointer';
 
 const native = isTauri();
 const recoverPointer = createPointerRecovery(() => invoke('restore_workspace_pointer'));
-
-interface DisabledFullscreenState {
-  active: boolean;
-  busy: boolean;
-  error: string | null;
-}
-
-const STATIC_STATE: DisabledFullscreenState = Object.freeze({
-  active: false,
-  busy: false,
-  error: null,
-});
-
-const listeners = new Set<() => void>();
-
-/** Fullscreen is intentionally disabled across the entire app. */
-export const windowFullscreen = {
-  getSnapshot: () => STATIC_STATE,
-  subscribe: (fn: () => void) => {
-    listeners.add(fn);
-    return () => { listeners.delete(fn); };
-  },
-  refresh: async () => false,
-  enter: async () => false,
-  exit: async () => false,
-  toggle: async () => false,
-  set: async (_active: boolean) => false,
-};
 
 const recoverFocusedContent = createPointerRecovery(async () => {
   if (!native) return;
@@ -48,7 +21,19 @@ export function resumeFullscreenInput(force = false) {
   return native && document.visibilityState === 'visible' ? recoverFocusedContent(force) : Promise.resolve();
 }
 
-export function useFullscreenLifecycle(_onError: (message: string) => void) {
+export const windowFullscreen = createFullscreenController({
+  read: async () => native ? getCurrentWindow().isFullscreen() : !!document.fullscreenElement,
+  write: async active => {
+    if (native) await getCurrentWindow().setFullscreen(active);
+    else if (active) await document.documentElement.requestFullscreen();
+    else await document.exitFullscreen();
+  },
+  focusContent: () => resumeFullscreenInput(true),
+});
+
+export function useFullscreenLifecycle(onError: (message: string) => void) {
+  const error = useWindowFullscreen().error;
+  useEffect(() => { if (error) onError(error); }, [error, onError]);
   useEffect(() => {
     let disposed = false;
     const unlisten: (() => void)[] = [];
@@ -57,18 +42,25 @@ export function useFullscreenLifecycle(_onError: (message: string) => void) {
     };
     const resume = () => { if (native) void resumeFullscreenInput(); };
     const visible = () => { if (document.visibilityState === 'visible' && native) void resumeFullscreenInput(true); };
-    // Ensure window is never stuck in fullscreen
+    const refresh = () => { void windowFullscreen.refresh(); };
+    const shortcut = (event: KeyboardEvent) => {
+      if (event.key !== 'F11' || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      event.preventDefault();
+      if (!event.repeat) void windowFullscreen.toggle();
+    };
+    refresh();
     if (native) {
-      void getCurrentWindow().isFullscreen().then(isFs => {
-        if (isFs) void getCurrentWindow().setFullscreen(false);
-      }).catch(() => {});
       attach(getCurrentWindow().onFocusChanged(({ payload }) => { if (payload) void resumeFullscreenInput(true); }));
+      window.addEventListener('keydown', shortcut);
     }
+    document.addEventListener('fullscreenchange', refresh);
     window.addEventListener('focus', resume);
     document.addEventListener('visibilitychange', visible);
     return () => {
       disposed = true;
       unlisten.forEach(stop => stop());
+      window.removeEventListener('keydown', shortcut);
+      document.removeEventListener('fullscreenchange', refresh);
       window.removeEventListener('focus', resume);
       document.removeEventListener('visibilitychange', visible);
     };

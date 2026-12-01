@@ -7,6 +7,7 @@ import { isTauri } from '@tauri-apps/api/core';
  */
 
 const DIR_NAME = 'west-prefs';
+const pendingDiskWrites = new Map<string, Promise<void>>();
 
 export interface MirroredPayload<T> {
   data: T;
@@ -92,7 +93,14 @@ export function writeMirroredState<T>(
   void import('idb-keyval')
     .then(({ set }) => set(idbKey, payload))
     .catch(() => {});
-  void writeDiskJson(fileKey, payload);
+  const cleanKey = normalizeFileKey(fileKey);
+  if (!isTauri() || !cleanKey) return;
+  const previous = pendingDiskWrites.get(cleanKey) || Promise.resolve();
+  const write = previous.then(() => writeDiskJson(cleanKey, payload));
+  pendingDiskWrites.set(cleanKey, write);
+  void write.finally(() => {
+    if (pendingDiskWrites.get(cleanKey) === write) pendingDiskWrites.delete(cleanKey);
+  });
 }
 
 export async function readNewestMirroredState<T>(

@@ -1,4 +1,4 @@
-import { readCommandShortcuts, shortcutCommand, COMMAND_SHORTCUT_EVENT } from '../../lib/commandShortcuts';
+import { readCommandShortcuts, shortcutCommand, formatShortcutDisplay, COMMAND_SHORTCUT_EVENT } from '../../lib/commandShortcuts';
 import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import {
@@ -8,6 +8,7 @@ import {
 import { useAppSlice, useAppSnapshot } from '../../store/AppContext';
 import { useDialogFocus } from '../../hooks/useDialogFocus';
 import type { WorkspaceView } from '../../lib/desktopWorkspace';
+import WestSelect from './WestSelect';
 
 export const APP_COMMANDS = [
   ['new-note', 'Crear nota o apunte'],
@@ -241,7 +242,7 @@ function Panel({ initial, onClose, ...p }: Props & { initial: string; onClose: (
                       <strong>{label}</strong>
                       <small>{COMMAND_META[id].description}</small>
                     </span>
-                    {sc && <kbd className="west-command-card-kbd">{sc}</kbd>}
+                    {sc && <kbd className="west-command-card-kbd">{formatShortcutDisplay(sc).join(' + ')}</kbd>}
                   </button>
                 );
               })}
@@ -250,15 +251,19 @@ function Panel({ initial, onClose, ...p }: Props & { initial: string; onClose: (
           </>
         ) : (
           <form onSubmit={create}>
-            <label>
-              Curso
-              <select aria-label="Curso del comando" value={course} onChange={e => setCourse(e.target.value)}>
-                <option value="">{action === 'open-note' ? 'Todos los cursos' : 'Sin curso'}</option>
-                {a.courses.map(c => (
-                  <option key={c.id} value={c.id}>{c.name}</option>
-                ))}
-              </select>
-            </label>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+              <span style={{ fontSize: 12, color: 'var(--ink-2)' }}>Curso</span>
+              <WestSelect
+                ariaLabel="Curso del comando"
+                value={course}
+                onChange={setCourse}
+                options={[
+                  { value: '', label: action === 'open-note' ? 'Todos los cursos' : 'Sin curso' },
+                  ...a.courses.map(c => ({ value: c.id, label: c.name, color: c.color })),
+                ]}
+                style={{ width: '100%' }}
+              />
+            </div>
             {action === 'open-note' ? (
               <>
                 <label>
@@ -292,14 +297,20 @@ function Panel({ initial, onClose, ...p }: Props & { initial: string; onClose: (
                   <input aria-label="Nombre del comando" required maxLength={200} value={title} onChange={e => setTitle(e.target.value)} />
                 </label>
                 {action === 'new-task' && (
-                  <label>
-                    Prioridad
-                    <select aria-label="Prioridad del comando" value={priority} onChange={e => setPriority(e.target.value as typeof priority)}>
-                      <option value="high">Alta</option>
-                      <option value="medium">Media</option>
-                      <option value="low">Baja</option>
-                    </select>
-                  </label>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                    <span style={{ fontSize: 12, color: 'var(--ink-2)' }}>Prioridad</span>
+                    <WestSelect
+                      ariaLabel="Prioridad del comando"
+                      value={priority}
+                      onChange={val => setPriority(val as typeof priority)}
+                      options={[
+                        { value: 'high', label: 'Alta', color: '#E11D48' },
+                        { value: 'medium', label: 'Media', color: '#F59E0B' },
+                        { value: 'low', label: 'Baja', color: '#10B981' },
+                      ]}
+                      style={{ width: '100%' }}
+                    />
+                  </div>
                 )}
                 <footer>
                   <button type="button" className="btn-secondary" onClick={onClose}>Cancelar</button>

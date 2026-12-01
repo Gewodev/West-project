@@ -45,9 +45,6 @@ import toast, { Toaster } from 'react-hot-toast';
 import ErrorBoundary from './components/ErrorBoundary';
 import { ensureYouTubeApi, extractYouTubeId, extractPlaylistId, generalYtControl } from './lib/ytEngine';
 import InicioComponent from './components/views/Inicio';
-import AjustesComponent from './components/views/Ajustes';
-import LienzoComponent from './components/views/Lienzo';
-import MarketplaceComponent from './components/views/Marketplace';
 
 const Inicio = React.memo(InicioComponent);
 const Estudio = React.memo(lazy(() => import('./components/views/Estudio')));
@@ -55,16 +52,17 @@ const Tareas = React.memo(lazy(() => import('./components/views/Tareas')));
 const Notas = React.memo(lazy(() => import('./components/views/Notas')));
 const Musica = React.memo(lazy(() => import('./components/views/Musica')));
 const Planificacion = React.memo(lazy(() => import('./components/views/Planificacion')));
-const Ajustes = React.memo(AjustesComponent);
+const Ajustes = React.memo(lazy(() => import('./components/views/Ajustes')));
 const Cursos = React.memo(lazy(() => import('./components/views/Cursos')));
 const CursosHub = React.memo(lazy(() => import('./components/views/CursosHub')));
 const CharvisSidebar = React.memo(lazy(() => import('./components/ui/CharvisSidebar')));
 const IA = React.memo(lazy(() => import('./components/views/IA')));
-const Lienzo = React.memo(LienzoComponent);
-const Marketplace = React.memo(MarketplaceComponent);
+const Lienzo = React.memo(lazy(() => import('./components/views/Lienzo')));
+const Marketplace = React.memo(lazy(() => import('./components/views/Marketplace')));
 import OAuthCallback from './components/OAuthCallback';
 import GlobalPlayer from './components/GlobalPlayer';
 import SchedulePeek from './components/ui/SchedulePeek';
+import { openScheduleEditor } from './lib/scheduleShortcut';
 import AppCommandsPanel, { APP_COMMAND_EVENT } from './components/ui/AppCommandsPanel';
 import DownloadManager from './components/ui/DownloadManager';
 import TrackArtworkDialog from './components/music/TrackArtworkDialog';
@@ -155,20 +153,33 @@ export function AppContent() {
     e.stopPropagation();
     const startX = e.clientX;
     const startW = sidebarWidth;
+    const shell = e.currentTarget.closest<HTMLElement>('.app-layout');
+    let nextWidth = startW;
+    let pendingFrame = 0;
     setIsResizingSidebar(true);
     const onMove = (ev: PointerEvent) => {
-      const next = Math.min(340, Math.max(190, Math.round(startW + (ev.clientX - startX))));
-      setSidebarWidth(next);
+      nextWidth = Math.min(340, Math.max(190, Math.round(startW + ev.clientX - startX)));
+      if (pendingFrame) return;
+      pendingFrame = requestAnimationFrame(() => {
+        pendingFrame = 0;
+        shell?.style.setProperty('--navigation-width', `${nextWidth}px`);
+      });
     };
-    const onUp = (ev: PointerEvent) => {
+    const finish = () => {
+      if (pendingFrame) cancelAnimationFrame(pendingFrame);
       window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointerup', finish);
+      window.removeEventListener('pointercancel', finish);
+      window.removeEventListener('blur', finish);
+      shell?.style.setProperty('--navigation-width', `${nextWidth}px`);
+      setSidebarWidth(nextWidth);
       setIsResizingSidebar(false);
-      const finalW = Math.min(340, Math.max(190, Math.round(startW + (ev.clientX - startX))));
-      try { localStorage.setItem('west_sidebar_width_v1', String(finalW)); } catch {}
+      try { localStorage.setItem('west_sidebar_width_v1', String(nextWidth)); } catch {}
     };
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointermove', onMove, { passive: true });
+    window.addEventListener('pointerup', finish);
+    window.addEventListener('pointercancel', finish);
+    window.addEventListener('blur', finish);
   }, [sidebarWidth]);
 
   const [courseBadges, setCourseBadges] = useState<Record<string, string>>(() => {
@@ -216,15 +227,32 @@ export function AppContent() {
     getTrack:()=>readState().tracks.find(track=>track.id===readState().currentTrackId),
     url:youtubeVideoUrl,
     onUrl:setYoutubeVideoUrl,
-    onDirectStream:(streamUrl)=>{
-      try { ytPlayerRef.current?.stopVideo?.(); } catch { /* noop */ }
-      setYoutubeVideoUrl(null);
-      globalAudio.crossOrigin = 'anonymous';
+    onDirectStream:async (streamUrl, track)=>{
+      const seconds = generalYtControl.getTime?.();
+      try { ytPlayerRef.current?.pauseVideo?.(); } catch { /* noop */ }
+      try { globalAudio.removeAttribute('crossorigin'); } catch { /* noop */ }
+      globalAudio.crossOrigin = null;
+      generalYtControl.directAudioTrackId = track.id;
+      generalYtControl.directAudioPending = streamUrl;
       globalAudio.src = streamUrl;
       globalAudio.volume = Math.max(0, Math.min(1, musicVolumeRef.current));
       globalAudio.load();
-      setIsPlayingMusic(true);
-      void globalAudio.play().catch(()=>{ setIsPlayingMusic(false); });
+      try {
+        if (Number.isFinite(seconds) && seconds! > 0) globalAudio.currentTime = seconds!;
+        if (isPlayingMusicRef.current) await globalAudio.play();
+        if (readState().currentTrackId !== track.id || globalAudio.getAttribute('src') !== streamUrl) return false;
+        setYoutubeVideoUrl(null);
+        return true;
+      } catch {
+        if (globalAudio.getAttribute('src') === streamUrl) {
+          generalYtControl.directAudioTrackId = undefined;
+          globalAudio.removeAttribute('src');
+          globalAudio.load();
+        }
+        return false;
+      } finally {
+        if (generalYtControl.directAudioPending === streamUrl) generalYtControl.directAudioPending = undefined;
+      }
     },
     onStop:()=>setIsPlayingMusic(false),
     onNotice:text=>addNotification(text,'error'),
@@ -262,7 +290,8 @@ export function AppContent() {
   const handleYtEnded = useCallback(() => {
     const s=readState();
     // Repetir 1: la misma canción vuelve a empezar, sin avanzar en la cola.
-    if (s.repeatMode === 'one' && s.currentTrackId) {
+    if ((s.repeatMode === 'one' || s.repeatMode === 'once') && s.currentTrackId) {
+      if (s.repeatMode === 'once') s.setRepeatMode('none');
       if (youtubeVideoUrl && generalYtControl.seekTo && generalYtControl.playVideo) {
         generalYtControl.seekTo(0);
         generalYtControl.playVideo();
@@ -299,24 +328,29 @@ export function AppContent() {
     let cancelled = false;
     ensureYouTubeApi().then((ok) => {
       if (cancelled) return;
-      if (!ok || !wrap) { setYtMode('fallback'); return; }
+      if (!ok || !wrap) {
+        if (isTauri() && extractYouTubeId(youtubeSourceRef.current || '')) ytRecovery.onError({ data: 5 });
+        else setYtMode('fallback');
+        return;
+      }
       if (cancelled) return;
       try {
         const w = window as any;
         wrap.innerHTML = '';
         const holder = document.createElement('div');
-        holder.style.width = '640px';
-        holder.style.height = '360px';
+        holder.style.width = '200px';
+        holder.style.height = '200px';
         wrap.appendChild(holder);
         const ytId = extractYouTubeId(url);
         const ytList = extractPlaylistId(url);
         const cfg: any = {
-          width: '640px', height: '360px',
+          width: '200px', height: '200px',
           playerVars: { origin:window.location.origin,widget_referrer:'https://com.west.studio/', autoplay: isPlayingMusicRef.current ? 1 : 0, loop: 0, rel: 0, modestbranding: 1, controls: 0, playsinline: 1, disablekb: 1, fs: 0 },
           events: {
             onReady: (e: any) => {
               if (cancelled) return;
               ytPlayerRef.current = e.target;ytReadyRef.current=true;e.target.setVolume?.(Math.round(musicVolumeRef.current*100));
+              try { e.target.setPlaybackQuality?.('small'); } catch { /* noop */ }
               e.target.getIframe?.()?.setAttribute('tabindex', '-1');e.target.getIframe?.()?.setAttribute('referrerpolicy','strict-origin-when-cross-origin');e.target.getIframe?.()?.setAttribute('allow','autoplay; encrypted-media');
               const d = e.target.getDuration?.() || 0;
               if (d) setMusicDuration(d);
@@ -397,7 +431,12 @@ export function AppContent() {
         }
         const player = new w.YT.Player(holder, cfg);
         if (player && player.getIframe) ytPlayerRef.current = player;
-      } catch { if (!cancelled) setYtMode('fallback'); }
+      } catch {
+        if (!cancelled) {
+          if (isTauri() && extractYouTubeId(youtubeSourceRef.current || '')) ytRecovery.onError({ data: 5 });
+          else setYtMode('fallback');
+        }
+      }
     });
     return () => {
       cancelled = true;
@@ -426,7 +465,9 @@ export function AppContent() {
   // A second-resolution clock avoids redrawing the whole workspace five times a second.
   useEffect(() => {
     if (!youtubeVideoUrl || !isPlayingMusic) return;
+    let lastDur = 0;
     const t = window.setInterval(() => {
+      if (document.hidden) return;
       const p = ytPlayerRef.current;
       if (!p || typeof p.getCurrentTime !== 'function') return;
       const cur = generalYtControl.getTime?.();
@@ -434,7 +475,10 @@ export function AppContent() {
       const d = p.getDuration?.() || 0;
       if (d > 0) {
         setMusicProgressRaw(Math.min(1, cur! / d));
-        setMusicDuration(d);
+        if (Math.abs(d - lastDur) > 0.5) {
+          lastDur = d;
+          setMusicDuration(d);
+        }
       }
     }, 1000);
     return () => window.clearInterval(t);
@@ -459,15 +503,45 @@ export function AppContent() {
   }, [navigateTo, setNavigateTo, courseDeepLink, setActiveView]);
 
   const autoNav=settings.navigationMode==='auto',isCollapsed=!autoNav&&!!settings.navigationCollapsed;
-  const [viewportWidth, setViewportWidth] = useState<number>(() => (typeof window !== 'undefined' ? window.innerWidth : 1440));
+  const [wideViewport, setWideViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(min-width: 561px)').matches : true
+  );
+  const [narrowViewport, setNarrowViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(max-width: 900px)').matches : false
+  );
   const [narrowSidebarExpanded, setNarrowSidebarExpanded] = useState(false);
   useEffect(() => {
-    const onResize = () => setViewportWidth(window.innerWidth);
-    window.addEventListener('resize', onResize, { passive: true });
-    return () => window.removeEventListener('resize', onResize);
+    const mqWide = window.matchMedia('(min-width: 561px)');
+    const mqNarrow = window.matchMedia('(max-width: 900px)');
+    const syncWide = () => setWideViewport(mqWide.matches);
+    const syncNarrow = () => setNarrowViewport(mqNarrow.matches);
+    mqWide.addEventListener('change', syncWide);
+    mqNarrow.addEventListener('change', syncNarrow);
+
+    // Lightweight CSS-only resize guard: suspends heavy backdrop-filter blurs during active drag/split without re-rendering React!
+    let resizeTimer: number | null = null;
+    const onWindowResize = () => {
+      const root = document.documentElement;
+      if (root.dataset.windowResizing !== 'true') {
+        root.dataset.windowResizing = 'true';
+      }
+      if (resizeTimer) window.clearTimeout(resizeTimer);
+      resizeTimer = window.setTimeout(() => {
+        delete document.documentElement.dataset.windowResizing;
+        resizeTimer = null;
+      }, 180);
+    };
+    window.addEventListener('resize', onWindowResize, { passive: true });
+    return () => {
+      mqWide.removeEventListener('change', syncWide);
+      mqNarrow.removeEventListener('change', syncNarrow);
+      window.removeEventListener('resize', onWindowResize);
+      if (resizeTimer) window.clearTimeout(resizeTimer);
+      delete document.documentElement.dataset.windowResizing;
+    };
   }, []);
-  const isDesktopShell = isTauri() || viewportWidth > 560;
-  const isNarrowDesktop = isDesktopShell && viewportWidth <= 900;
+  const isDesktopShell = isTauri() || wideViewport;
+  const isNarrowDesktop = isDesktopShell && narrowViewport;
   useEffect(() => {
     if (!isNarrowDesktop) setNarrowSidebarExpanded(false);
   }, [isNarrowDesktop]);
@@ -802,21 +876,37 @@ export function AppContent() {
       root.style.removeProperty('--app-bg-blend');
     };
 
-    if (settings.backgroundImage && settings.appearanceMode!=='colors') {
-      applyBg(settings.backgroundImage);
+    const hasVideoBg = Boolean(
+      settings.appearanceMode !== 'colors' &&
+      settings.backgroundMotion === 'smart' &&
+      settings.backgroundVideoPath
+    );
+    const activeBgUrl = settings.appearanceMode !== 'colors' ? (settings.backgroundImage || '') : '';
+
+    if (activeBgUrl) {
+      applyBg(activeBgUrl);
+      document.documentElement.dataset.hasBg = 'true';
+    } else if (hasVideoBg) {
+      removeBg();
       document.documentElement.dataset.hasBg = 'true';
     } else {
       removeBg();
       delete document.documentElement.dataset.hasBg;
     }
     
-    root.style.setProperty('--ui-opacity', (settings.uiOpacity ?? 0.85).toString());
+    root.style.setProperty('--ui-opacity', (settings.uiOpacity ?? 0.72).toString());
     root.style.setProperty('--bg-brightness', `${settings.backgroundBrightness ?? 100}%`);
     root.style.setProperty('--bg-blur', `${settings.backgroundBlur ?? 0}px`);
-    root.style.setProperty('--bg-overlay', `${(settings.backgroundOverlay ?? 0) / 100}`);
-    root.style.setProperty('--bg-size', settings.backgroundSize === 'tile' ? 'auto' : (settings.backgroundSize || 'cover'));
+    root.style.setProperty('--bg-overlay', `${(settings.backgroundOverlay ?? 18) / 100}`);
+    const mappedBgSize =
+      settings.backgroundSize === 'tile'
+        ? 'auto'
+        : settings.backgroundSize === 'fill'
+          ? '100% 100%'
+          : (settings.backgroundSize || 'cover');
+    root.style.setProperty('--bg-size', mappedBgSize);
     root.style.setProperty('--bg-repeat', settings.backgroundSize === 'tile' ? 'repeat' : 'no-repeat');
-  }, [settings.theme, settings.accentColor, settings.fontFamily, settings.backgroundImage, settings.uiOpacity, settings.backgroundBrightness, settings.backgroundBlur, settings.backgroundOverlay, settings.backgroundSize,settings.appearanceMode, settings.useThreeColors, settings.secondaryColor, settings.surfaceColor]);
+  }, [settings.theme, settings.accentColor, settings.fontFamily, settings.backgroundImage, settings.backgroundMotion, settings.backgroundVideoPath, settings.uiOpacity, settings.backgroundBrightness, settings.backgroundBlur, settings.backgroundOverlay, settings.backgroundSize, settings.appearanceMode, settings.useThreeColors, settings.secondaryColor, settings.surfaceColor]);
 
   const initials = settings.userName.split(' ').map(n => n[0]).join('').toUpperCase().slice(0, 2);
 
@@ -860,6 +950,8 @@ export function AppContent() {
       .filter((b): b is NonNullable<typeof b> => !!b && b.enabled)
       .filter(b => !(musicSuspended && b.id === 'musica') && !(aiSuspended && b.id === 'ia'));
   }, [pluginsState, musicSuspended, aiSuspended]);
+  const [draggedNavId, setDraggedNavId] = useState<string | null>(null);
+  const [dragOverNavId, setDragOverNavId] = useState<string | null>(null);
 
   const handleCourseClick = (courseId: string) => {
     setSelectedCourseId(courseId);
@@ -1044,8 +1136,53 @@ export function AppContent() {
               }
             };
 
+            const isDraggingNav = draggedNavId === block.id;
+            const isDragOverNav = dragOverNavId === block.id && draggedNavId !== block.id;
+
             return (
-              <div key={block.id} style={{ position: 'relative' }}
+              <div
+                key={block.id}
+                draggable
+                onDragStart={e => {
+                  cancelCoursesHold();
+                  setDraggedNavId(block.id);
+                  e.dataTransfer.effectAllowed = 'move';
+                  e.dataTransfer.setData('text/plain', block.id);
+                }}
+                onDragOver={e => {
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = 'move';
+                  if (draggedNavId && draggedNavId !== block.id) setDragOverNavId(block.id);
+                }}
+                onDragLeave={() => {
+                  if (dragOverNavId === block.id) setDragOverNavId(null);
+                }}
+                onDrop={e => {
+                  e.preventDefault();
+                  const srcId = draggedNavId || e.dataTransfer.getData('text/plain');
+                  setDraggedNavId(null);
+                  setDragOverNavId(null);
+                  if (!srcId || srcId === block.id) return;
+                  const visibleIds = enabledNavBlocks.map(b => b.id);
+                  const fromIdx = visibleIds.indexOf(srcId);
+                  const toIdx = visibleIds.indexOf(block.id);
+                  if (fromIdx === -1 || toIdx === -1) return;
+                  const nextVisible = [...visibleIds];
+                  const [moved] = nextVisible.splice(fromIdx, 1);
+                  nextVisible.splice(toIdx, 0, moved);
+                  pluginsStore.reorderSidebarBlocks(nextVisible);
+                }}
+                onDragEnd={() => {
+                  setDraggedNavId(null);
+                  setDragOverNavId(null);
+                }}
+                style={{
+                  position: 'relative',
+                  opacity: isDraggingNav ? 0.45 : 1,
+                  transition: 'opacity 140ms ease',
+                  boxShadow: isDragOverNav ? 'inset 0 2px 0 0 var(--accent)' : undefined,
+                  borderRadius: 9,
+                }}
                 onContextMenu={block.id==='ia'?(e=>{e.preventDefault();e.stopPropagation();setCharvisEnabled(false);}):block.id === 'musica' ? (e => { e.preventDefault(); e.stopPropagation(); setMusicSuspended(true); if (activeView === 'musica') setNavigateTo('inicio'); }) : block.id === 'cursos' ? (e => { e.preventDefault(); e.stopPropagation(); setShowCoursesPopup(true); }) : undefined}>
                 <button
                     onPointerDown={block.id === 'cursos' ? (e => {
@@ -1337,17 +1474,17 @@ export function AppContent() {
           </button>
         </nav>
         {launcherOpen&&<WorkspaceLauncher onClose={()=>setLauncherOpen(false)} onNavigate={(view,courseId)=>{if(courseId){setSelectedCourseId(courseId);setSelectedCourseTab('overview');}setActiveView(view);}} onOpenNote={openNote} onOpenTask={openTask}/>}
-        {youtubeVideoUrl && <div inert aria-hidden="true" ref={ytHolderRef} style={{ position: 'fixed', top: 0, left: -10000, width: 640, height: 360, zIndex: -1, opacity: 0.01, pointerEvents: 'none' }} />}
+        {youtubeVideoUrl && <div inert aria-hidden="true" ref={ytHolderRef} style={{ position: 'fixed', top: 0, left: -10000, width: 200, height: 200, zIndex: -1, opacity: 0.01, pointerEvents: 'none', contain: 'strict' }} />}
         {ytFallbackSrc && (
           <iframe tabIndex={-1} aria-hidden="true" inert src={ytFallbackSrc} title="YouTube" allow="autoplay; encrypted-media"
-            style={{ position: 'fixed', top: 0, left: -10000, width: 640, height: 360, border: 0, zIndex: -1, opacity: 0.01, pointerEvents: 'none' }} />
+            style={{ position: 'fixed', top: 0, left: -10000, width: 200, height: 200, border: 0, zIndex: -1, opacity: 0.01, pointerEvents: 'none', contain: 'strict' }} />
         )}
         <ReleaseNotice/>
         <UpdateNotice/>
         <UpdateDialog/>
         <MediaDownloadBridge/><GlobalPlayer sidebarCollapsed={isCollapsed} />
         <TrackArtworkDialog/>
-        <HabitReminderHost/><SchedulePeek onConfigure={()=>{try{localStorage.setItem('owa_show_schedule','true');}catch{}setActiveView('planificacion');window.dispatchEvent(new Event('apheka:open-schedule'));}}/>
+        <HabitReminderHost/><SchedulePeek onConfigure={() => openScheduleEditor(setActiveView)}/>
         <AppCommandsPanel onNavigate={view=>setActiveView(view)} onOpenNote={openNote} onOpenTask={openTask}/>
 
         {/* Contenedor global de avisos (react-hot-toast) — ubicado abajo a la derecha para no cubrir widgets ni cabeceras */}
@@ -1376,8 +1513,8 @@ export function AppContent() {
       </main>
       </div>
 
-      {/* Floating Full-Screen Settings Modal (ANGU / Orca IDE Style) — mounted at root level above sidebar */}
-      {settingsModalOpen && (
+      {/* Floating Full-Screen Settings Modal (ANGU / Orca IDE Style) — portaled to document.body */}
+      {settingsModalOpen && typeof document !== 'undefined' && createPortal(
         <div
           className="angu-settings-backdrop"
           role="dialog"
@@ -1388,7 +1525,8 @@ export function AppContent() {
           <Suspense fallback={<div style={{ color: '#fff' }}>Cargando Ajustes...</div>}>
             <Ajustes isModal={true} onClose={() => setSettingsModalOpen(false)} />
           </Suspense>
-        </div>
+        </div>,
+        document.body
       )}
 
       {importState.active && (

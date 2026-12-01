@@ -1,7 +1,251 @@
-export const COMMAND_SHORTCUT_EVENT='pohu:command-shortcuts';
-const KEY='pohu_command_shortcuts';
-const COMMAND_IDS=['new-note','open-note','new-task','event','tasks','study','planner','courses','music','settings'];
-export const COMMAND_KEYS=['Desactivado',...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').filter(key=>key!=='H').map(key=>'Ctrl+Alt+'+key)];
-export function readCommandShortcuts():Record<string,string>{try{const v=JSON.parse(localStorage.getItem(KEY)||'{}');return v&&typeof v==='object'&&!Array.isArray(v)?Object.fromEntries(Object.entries(v).filter(([id,key])=>COMMAND_IDS.includes(id)&&typeof key==='string'&&COMMAND_KEYS.includes(key))) as Record<string,string>:{};}catch{return {};}}
-export function saveCommandShortcut(id:string,key:string){const values=readCommandShortcuts();if(!COMMAND_IDS.includes(id))throw Error('Ese comando no está disponible.');if(!COMMAND_KEYS.includes(key))throw Error('Usa Ctrl + Alt y una de las letras disponibles.');if(key!=='Desactivado'&&Object.entries(values).some(([other,value])=>other!==id&&value===key))throw Error('Ese atajo ya pertenece a otro comando.');localStorage.setItem(KEY,JSON.stringify({...values,[id]:key}));if(readCommandShortcuts()[id]!==key)throw Error('No se pudo guardar el atajo. Vuelve a intentarlo.');window.dispatchEvent(new Event(COMMAND_SHORTCUT_EVENT));}
-export function shortcutCommand(event:KeyboardEvent,values:Record<string,string>){if(event.defaultPrevented||event.repeat||event.isComposing||event.getModifierState('AltGraph')||!event.ctrlKey||!event.altKey||event.shiftKey||event.metaKey)return null;return Object.entries(values).find(([,key])=>key!=='Desactivado'&&event.code==='Key'+key.slice(-1))?.[0]||null;}
+export const COMMAND_SHORTCUT_EVENT = 'pohu:command-shortcuts';
+const KEY = 'pohu_command_shortcuts';
+const COMMAND_IDS = [
+  'new-note',
+  'open-note',
+  'new-task',
+  'event',
+  'tasks',
+  'study',
+  'planner',
+  'courses',
+  'music',
+  'settings',
+];
+
+export const COMMAND_KEYS = [
+  'Desactivado',
+  ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').filter(key => key !== 'H').map(key => 'Ctrl+Alt+' + key),
+];
+
+const RESERVED_SHORTCUTS: Record<string, string> = {
+  'Ctrl+C': 'Copiar del sistema',
+  'Ctrl+V': 'Pegar del sistema',
+  'Ctrl+X': 'Cortar del sistema',
+  'Ctrl+Z': 'Deshacer',
+  'Ctrl+Y': 'Rehacer',
+  'Ctrl+A': 'Seleccionar todo',
+  'Alt+F4': 'Cerrar ventana del sistema',
+  'Ctrl+K': 'Búsqueda rápida',
+  'Ctrl+Space': 'Búsqueda rápida',
+  'Ctrl+Shift+P': 'Centro de comandos',
+  'Ctrl+,': 'Abrir ajustes',
+  'Ctrl+B': 'Barra lateral',
+  'Ctrl+1': 'Inicio',
+  'Ctrl+2': 'Notas',
+  'Ctrl+3': 'Estudio',
+  'Ctrl+4': 'Tareas',
+  'Ctrl+5': 'Cursos',
+  'Ctrl+6': 'Planificador',
+};
+
+const MODIFIER_CODES = new Set([
+  'ControlLeft',
+  'ControlRight',
+  'ShiftLeft',
+  'ShiftRight',
+  'AltLeft',
+  'AltRight',
+  'MetaLeft',
+  'MetaRight',
+]);
+
+export function isModifierKey(event: Pick<KeyboardEvent, 'key' | 'code'>): boolean {
+  return (
+    MODIFIER_CODES.has(event.code) ||
+    event.key === 'Control' ||
+    event.key === 'Shift' ||
+    event.key === 'Alt' ||
+    event.key === 'Meta' ||
+    event.key === 'AltGraph'
+  );
+}
+
+/** Converts KeyboardEvent.code / key into a clean canonical key token. */
+export function keyTokenFromEvent(event: Pick<KeyboardEvent, 'key' | 'code'>): string | null {
+  if (isModifierKey(event)) return null;
+  const code = event.code || '';
+  if (/^Key[A-Z]$/.test(code)) return code.slice(3);
+  if (/^Digit[0-9]$/.test(code)) return code.slice(5);
+  if (/^F([1-9]|1[0-2])$/.test(code)) return code;
+  if (code === 'Space') return 'Space';
+  if (code === 'ArrowUp') return 'Up';
+  if (code === 'ArrowDown') return 'Down';
+  if (code === 'ArrowLeft') return 'Left';
+  if (code === 'ArrowRight') return 'Right';
+  if (code === 'Tab') return 'Tab';
+  if (code === 'Backquote') return '`';
+  if (code === 'Minus') return '-';
+  if (code === 'Equal') return '=';
+  if (code === 'BracketLeft') return '[';
+  if (code === 'BracketRight') return ']';
+  if (code === 'Semicolon') return ';';
+  if (code === 'Comma') return ',';
+  if (code === 'Period') return '.';
+  if (code === 'Slash') return '/';
+  if (code === 'Home' || code === 'End' || code === 'PageUp' || code === 'PageDown' || code === 'Insert') {
+    return code;
+  }
+  return null;
+}
+
+export interface ParsedShortcut {
+  ctrl: boolean;
+  shift: boolean;
+  alt: boolean;
+  meta: boolean;
+  key: string;
+}
+
+export function buildShortcutString(mods: { ctrl: boolean; shift: boolean; alt: boolean; meta: boolean }, key: string): string {
+  const parts: string[] = [];
+  if (mods.ctrl) parts.push('Ctrl');
+  if (mods.shift) parts.push('Shift');
+  if (mods.alt) parts.push('Alt');
+  if (mods.meta) parts.push('Meta');
+  if (key) parts.push(key);
+  return parts.join('+');
+}
+
+export function parseShortcutString(raw: string): ParsedShortcut | null {
+  if (!raw || raw === 'Desactivado') return null;
+  const tokens = raw.split('+').map(s => s.trim()).filter(Boolean);
+  if (!tokens.length) return null;
+  let ctrl = false;
+  let shift = false;
+  let alt = false;
+  let meta = false;
+  let key = '';
+  for (const tok of tokens) {
+    const low = tok.toLowerCase();
+    if (low === 'ctrl' || low === 'control') ctrl = true;
+    else if (low === 'shift' || low === 'mayús' || low === 'mayus') shift = true;
+    else if (low === 'alt') alt = true;
+    else if (low === 'meta' || low === 'cmd' || low === 'win') meta = true;
+    else key = tok;
+  }
+  if (!key) return null;
+  return { ctrl, shift, alt, meta, key };
+}
+
+export function normalizeShortcutString(raw: string): string | null {
+  if (raw === 'Desactivado') return 'Desactivado';
+  const parsed = parseShortcutString(raw);
+  if (!parsed) return null;
+  return buildShortcutString(parsed, parsed.key);
+}
+
+/** Validates whether a shortcut chord is ergonomic and safe (never hijacks plain typing). */
+export function validateShortcut(raw: string): { ok: true; normalized: string } | { ok: false; error: string } {
+  if (raw === 'Desactivado') return { ok: true, normalized: 'Desactivado' };
+  const parsed = parseShortcutString(raw);
+  if (!parsed) {
+    return { ok: false, error: 'Mantén al menos un modificador (Ctrl, Shift o Alt) y una tecla.' };
+  }
+  const isFunctionKey = /^F([1-9]|1[0-2])$/.test(parsed.key);
+  const hasPrimaryMod = parsed.ctrl || parsed.alt || parsed.meta;
+  // Standalone F1–F10 or Shift+F1–F12 are fine; any letter/digit/symbol needs Ctrl, Alt or Meta (never bare Shift+A).
+  if (!hasPrimaryMod && !isFunctionKey) {
+    return {
+      ok: false,
+      error: parsed.shift
+        ? 'Shift solo con una letra interfiere al escribir. Añade Ctrl o Alt (ej. Ctrl + Shift + tecla).'
+        : 'Combina al menos Ctrl o Alt con tu tecla (o usa F1–F12).',
+    };
+  }
+  const normalized = buildShortcutString(parsed, parsed.key);
+  if (RESERVED_SHORTCUTS[normalized]) {
+    return {
+      ok: false,
+      error: `${formatShortcutDisplay(normalized).join(' + ')} está reservado para «${RESERVED_SHORTCUTS[normalized]}».`,
+    };
+  }
+  return { ok: true, normalized };
+}
+
+export function formatShortcutDisplay(raw: string): string[] {
+  if (!raw || raw === 'Desactivado') return ['Sin atajo'];
+  const parsed = parseShortcutString(raw);
+  if (!parsed) return [raw];
+  const out: string[] = [];
+  if (parsed.ctrl) out.push('Ctrl');
+  if (parsed.shift) out.push('Mayús');
+  if (parsed.alt) out.push('Alt');
+  if (parsed.meta) out.push('Meta');
+  const keyLabel =
+    parsed.key === 'Space'
+      ? 'Espacio'
+      : parsed.key === 'Up'
+        ? '↑'
+        : parsed.key === 'Down'
+          ? '↓'
+          : parsed.key === 'Left'
+            ? '←'
+            : parsed.key === 'Right'
+              ? '→'
+              : parsed.key;
+  out.push(keyLabel);
+  return out;
+}
+
+export function matchesShortcutEvent(event: KeyboardEvent, shortcut: string): boolean {
+  if (event.defaultPrevented || event.repeat || event.isComposing) return false;
+  const parsed = parseShortcutString(shortcut);
+  if (!parsed) return false;
+  const isAltGr = event.getModifierState?.('AltGraph') ?? false;
+  // On Spanish/ISO keyboards AltGr reports ctrlKey+altKey; allow explicit Ctrl+Alt combos when user binds them.
+  const effCtrl = event.ctrlKey;
+  const effAlt = event.altKey;
+  if (isAltGr && !(parsed.ctrl && parsed.alt)) return false;
+  if (effCtrl !== parsed.ctrl || event.shiftKey !== parsed.shift || effAlt !== parsed.alt || event.metaKey !== parsed.meta) {
+    return false;
+  }
+  const token = keyTokenFromEvent(event);
+  return token !== null && token.toLowerCase() === parsed.key.toLowerCase();
+}
+
+export function readCommandShortcuts(): Record<string, string> {
+  try {
+    const v = JSON.parse(localStorage.getItem(KEY) || '{}');
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return {};
+    const clean: Record<string, string> = {};
+    for (const [id, key] of Object.entries(v)) {
+      if (!COMMAND_IDS.includes(id) || typeof key !== 'string') continue;
+      const check = validateShortcut(key);
+      if (check.ok) clean[id] = check.normalized;
+    }
+    return clean;
+  } catch {
+    return {};
+  }
+}
+
+export function saveCommandShortcut(id: string, key: string, externalTaken?: string[]) {
+  const values = readCommandShortcuts();
+  if (!COMMAND_IDS.includes(id)) throw Error('Ese comando no está disponible.');
+  const check = validateShortcut(key);
+  if (!check.ok) throw Error(check.error);
+  const normalized = check.normalized;
+  if (normalized !== 'Desactivado') {
+    const dupOwn = Object.entries(values).some(([other, value]) => other !== id && value === normalized);
+    const dupExt = (externalTaken || []).some(v => v && v !== 'Desactivado' && normalizeShortcutString(v) === normalized);
+    if (dupOwn || dupExt) {
+      throw Error('Ese atajo ya pertenece a otro comando.');
+    }
+  }
+  localStorage.setItem(KEY, JSON.stringify({ ...values, [id]: normalized }));
+  if (readCommandShortcuts()[id] !== normalized) {
+    throw Error('No se pudo guardar el atajo. Vuelve a intentarlo.');
+  }
+  window.dispatchEvent(new Event(COMMAND_SHORTCUT_EVENT));
+}
+
+export function shortcutCommand(event: KeyboardEvent, values: Record<string, string>): string | null {
+  if (event.defaultPrevented || event.repeat || event.isComposing) return null;
+  for (const [id, key] of Object.entries(values)) {
+    if (key && key !== 'Desactivado' && matchesShortcutEvent(event, key)) {
+      return id;
+    }
+  }
+  return null;
+}

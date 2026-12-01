@@ -4,6 +4,7 @@ import { X, Music, Pencil, ListPlus, ListMusic, Image, Trash2, ArrowLeft, Sparkl
 import { useAppSlice } from '../../store/AppContext';
 import { useDialogFocus } from '../../hooks/useDialogFocus';
 import MusicPlaylistPicker from './MusicPlaylistPicker';
+import SongArtwork from './SongArtwork';
 import { lookupTrackMetadataOnline } from '../../lib/trackMetadataEnrich';
 import toast from 'react-hot-toast';
 
@@ -22,6 +23,7 @@ export default function MusicTrackDialog({ trackId, onClose }: { trackId: string
   const [artist, setArtist] = useState(track?.artist || '');
   const [draftCoverImage, setDraftCoverImage] = useState<string | undefined>(track?.coverImage);
   const [draftCoverUrl, setDraftCoverUrl] = useState<string | undefined>(track?.coverUrl);
+  const [coverChanged, setCoverChanged] = useState(false);
   const [busy, setBusy] = useState(false);
   const [detecting, setDetecting] = useState(false);
   const [remove, setRemove] = useState(false);
@@ -42,7 +44,7 @@ export default function MusicTrackDialog({ trackId, onClose }: { trackId: string
   }, [mode]);
 
   if (!track) return null;
-  const cover = mode === 'edit' ? (draftCoverImage || draftCoverUrl) : (track.coverImage || track.coverUrl);
+  const artwork = mode === 'edit' && coverChanged ? { ...track, coverImage: draftCoverImage, coverUrl: draftCoverUrl } : track;
 
   const handlePickCover = (file: File | undefined) => {
     if (!file) return;
@@ -54,6 +56,7 @@ export default function MusicTrackDialog({ trackId, onClose }: { trackId: string
     reader.onload = () => {
       if (typeof reader.result === 'string') {
         setDraftCoverImage(reader.result);
+        setCoverChanged(true);
       }
     };
     reader.onerror = () => toast.error('No se pudo leer la imagen.');
@@ -75,6 +78,7 @@ export default function MusicTrackDialog({ trackId, onClose }: { trackId: string
       if (hit.coverUrl) {
         setDraftCoverImage(undefined);
         setDraftCoverUrl(hit.coverUrl);
+        setCoverChanged(true);
       }
       toast.success(`Detectado vía ${hit.source}: ${hit.artist} — ${hit.title}`);
     } catch {
@@ -107,8 +111,11 @@ export default function MusicTrackDialog({ trackId, onClose }: { trackId: string
               title: title.trim(),
               artist: artist.trim() || 'Artista desconocido',
             };
-            if (draftCoverImage !== track.coverImage) patch.coverImage = draftCoverImage;
-            if (draftCoverUrl !== track.coverUrl) patch.coverUrl = draftCoverUrl;
+            if (coverChanged) {
+              patch.coverImage = draftCoverImage;
+              patch.coverUrl = draftCoverUrl;
+              patch.coverSource = 'manual';
+            }
             await a.updateTrack(trackId, patch, false);
             toast.success('Canción actualizada');
             onClose();
@@ -150,13 +157,7 @@ export default function MusicTrackDialog({ trackId, onClose }: { trackId: string
 
         {mode !== 'edit' && (
           <div className="music-action-identity">
-            {cover ? (
-              <img src={cover} alt="" />
-            ) : (
-              <div>
-                <Music size={23} />
-              </div>
-            )}
+            <SongArtwork track={track} size={46} eager />
             <div>
               <strong>{track.title}</strong>
               <span>{track.artist || 'Artista desconocido'}</span>
@@ -233,7 +234,7 @@ export default function MusicTrackDialog({ trackId, onClose }: { trackId: string
                 disabled={busy || detecting}
                 title="Cambiar portada desde imagen"
               >
-                {cover ? <img src={cover} alt="" /> : <Music size={28} />}
+                <SongArtwork track={artwork} size="fill" eager />
                 <span className="music-edit-cover-overlay">
                   <ImagePlus size={16} />
                 </span>

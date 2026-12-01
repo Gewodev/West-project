@@ -1,10 +1,85 @@
-import React,{useRef,useState} from 'react';
-import {createPortal} from 'react-dom';
-import {ImagePlus,X,Music} from 'lucide-react';
-import {useAppSlice} from '../../store/AppContext';
-import {useDialogFocus} from '../../hooks/useDialogFocus';
+import { createPortal } from 'react-dom';
+import { useEffect, useRef, useState } from 'react';
+import { ImagePlus, Search, X } from 'lucide-react';
 import toast from 'react-hot-toast';
-export default function TrackArtworkDialog(){const a=useAppSlice(['coverModalTrackId','setCoverModalTrackId','tracks','updateTrack']),track=a.tracks.find(t=>t.id===a.coverModalTrackId),dialog=useRef<HTMLDivElement>(null),file=useRef<HTMLInputElement>(null),[saving,setSaving]=useState(false);const close=()=>a.setCoverModalTrackId(null);useDialogFocus(dialog,!!track,close);if(!track)return null;
- const image=track.coverImage||track.coverUrl;
- return createPortal(<div className="desktop-edit-backdrop" onPointerDown={e=>{if(e.target===e.currentTarget)close();}}><div ref={dialog} className="track-artwork-dialog" role="dialog" aria-modal="true" aria-label="Portada de canción"><header><h2>{track.title}</h2><button aria-label="Cerrar portada" onClick={close}><X size={18}/></button></header><div className="track-artwork-preview">{image?<img src={image} alt={'Portada de '+track.title}/>:<Music size={60} strokeWidth={1}/>}</div><p>{track.artist}</p><input ref={file} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={e=>{const f=e.target.files?.[0];if(!f)return;if(f.size>5_000_000){toast.error('Elige una imagen de hasta 5 MB.');return;}setSaving(true);const reader=new FileReader();reader.onload=async()=>{try{await a.updateTrack(track.id,{coverImage:String(reader.result)},true);toast.success('Portada actualizada');}finally{setSaving(false);}};reader.onerror=()=>{setSaving(false);toast.error('No se pudo leer la imagen.');};reader.readAsDataURL(f);}}/><footer><button className="btn-secondary" disabled={saving} onClick={()=>file.current?.click()}><ImagePlus size={16}/>Cambiar portada</button><button className="btn-primary" onClick={close}>Listo</button></footer></div></div>,document.body);
+import { useAppSlice } from '../../store/AppContext';
+import { useDialogFocus } from '../../hooks/useDialogFocus';
+import { resolveOfficialArtwork } from '../../lib/trackMetadataEnrich';
+import SongArtwork from './SongArtwork';
+
+export default function TrackArtworkDialog() {
+  const { coverModalTrackId, setCoverModalTrackId, tracks, updateTrack, settings } = useAppSlice([
+    'coverModalTrackId', 'setCoverModalTrackId', 'tracks', 'updateTrack', 'settings',
+  ]);
+  const track = tracks.find(item => item.id === coverModalTrackId);
+  const dialog = useRef<HTMLDivElement>(null);
+  const file = useRef<HTMLInputElement>(null);
+  const lookup = useRef<AbortController | null>(null);
+  const [busy, setBusy] = useState(false);
+  const close = () => setCoverModalTrackId(null);
+  useDialogFocus(dialog, !!track, close);
+
+  useEffect(() => {
+    setBusy(false);
+    return () => lookup.current?.abort();
+  }, [coverModalTrackId]);
+
+  if (!track) return null;
+
+  const search = async () => {
+    if (lookup.current && !lookup.current.signal.aborted) return;
+    const request = new AbortController();
+    lookup.current = request;
+    setBusy(true);
+    try {
+      const cover = await resolveOfficialArtwork(track.title, track.artist, track.duration, request.signal, track.url);
+      if (request.signal.aborted) return;
+      if (!cover) {
+        toast.error('No encontramos una portada para esta grabación.');
+        return;
+      }
+      await updateTrack(track.id, { coverImage: undefined, coverUrl: cover, coverSource: 'manual' }, true);
+      if (!request.signal.aborted) toast.success('Portada actualizada');
+    } finally {
+      if (lookup.current === request) {
+        lookup.current = null;
+        if (!request.signal.aborted) setBusy(false);
+      }
+    }
+  };
+
+  return createPortal(
+    <div className="desktop-edit-backdrop" onPointerDown={event => { if (event.target === event.currentTarget) close(); }}>
+      <div ref={dialog} className="track-artwork-dialog" role="dialog" aria-modal="true" aria-label="Portada de canción" aria-busy={busy}>
+        <header><h2>{track.title}</h2><button type="button" aria-label="Cerrar portada" onClick={close}><X size={18} /></button></header>
+        <div className="track-artwork-preview"><SongArtwork track={track} size="fill" eager /></div>
+        <p>{track.artist}</p>
+        <input ref={file} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={async event => {
+          const image = event.currentTarget.files?.[0];
+          event.currentTarget.value = '';
+          if (!image) return;
+          if (image.size > 5_000_000) { toast.error('Elige una imagen de hasta 5 MB.'); return; }
+          const reader = new FileReader();
+          setBusy(true);
+          reader.onload = async () => {
+            try {
+              if (typeof reader.result !== 'string') return;
+              await updateTrack(track.id, { coverImage: reader.result, coverUrl: undefined, coverSource: 'manual' }, true);
+              toast.success('Portada actualizada');
+            } catch {
+              toast.error('No se pudo cambiar la portada.');
+            } finally { setBusy(false); }
+          };
+          reader.onerror = () => { setBusy(false); toast.error('No se pudo leer la imagen.'); };
+          reader.readAsDataURL(image);
+        }} />
+        <footer>
+          <button type="button" className="btn-secondary" disabled={busy} onClick={() => file.current?.click()}><ImagePlus size={15} /> Elegir imagen</button>
+          <button type="button" className="btn-secondary" disabled={busy || settings.musicOffline} onClick={() => void search()}><Search size={15} /> {busy ? 'Actualizando…' : 'Buscar portada'}</button>
+          <button type="button" className="btn-primary" onClick={close}>Listo</button>
+        </footer>
+      </div>
+    </div>,
+    document.body,
+  );
 }

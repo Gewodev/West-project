@@ -11,9 +11,11 @@ import {
   Printer, FileText, Network, Music, Languages,
 } from 'lucide-react';
 import { get as idbGet, set as idbSet } from 'idb-keyval';
-import { useApp } from '../../store/AppContext';
+import { fmtClock, useApp } from '../../store/AppContext';
 import { calculateStreak } from '../../lib/studyStreak';
 import { usePluginsStore } from '../../lib/pluginsStore';
+import WestSelect from './WestSelect';
+import WestTimePicker from './WestTimePicker';
 import toast from 'react-hot-toast';
 
 export {
@@ -70,7 +72,7 @@ function formatRemaining(mins: number): string {
 }
 
 export function FrameSmartSchedulePlugin({ compact = false }: { compact?: boolean }) {
-  const { courses } = useApp();
+  const { courses, settings } = useApp();
   const [store, setStore] = useState(() => loadScheduleStore());
   const [now, setNow] = useState(() => new Date());
   const [activeTzIds, setActiveTzIds] = useState<string[]>(() => {
@@ -320,7 +322,7 @@ export function FrameSmartSchedulePlugin({ compact = false }: { compact?: boolea
               {temporalState.currentBlock ? 'En curso ahora' : `${DAY_LABELS_FULL[todayIdx]} · Libre`}
             </span>
             <span style={{ fontSize: 11, fontFamily: 'var(--font-mono)', fontWeight: 600, color: 'var(--text-secondary)' }}>
-              {now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+              {fmtClock(`${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`, settings?.timeFormat)}
             </span>
           </div>
 
@@ -331,7 +333,7 @@ export function FrameSmartSchedulePlugin({ compact = false }: { compact?: boolea
                   {temporalState.currentBlock.title}
                 </div>
                 <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 2 }}>
-                  {temporalState.currentBlock.startTime} – {temporalState.currentBlock.endTime}
+                  {fmtClock(temporalState.currentBlock.startTime, settings?.timeFormat)} – {fmtClock(temporalState.currentBlock.endTime, settings?.timeFormat)}
                   {temporalState.currentBlock.room ? ` · ${temporalState.currentBlock.room}` : ''}
                   {` · Restan ${formatRemaining(temporalState.remainingMins)}`}
                 </div>
@@ -372,7 +374,7 @@ export function FrameSmartSchedulePlugin({ compact = false }: { compact?: boolea
               Siguiente
             </span>
             <span style={{ fontSize: 10.5, fontFamily: 'var(--font-mono)', color: 'var(--text-tertiary)' }}>
-              {temporalState.nextBlock ? `${temporalState.nextBlock.startTime} – ${temporalState.nextBlock.endTime}` : '—'}
+              {temporalState.nextBlock ? `${fmtClock(temporalState.nextBlock.startTime, settings?.timeFormat)} – ${fmtClock(temporalState.nextBlock.endTime, settings?.timeFormat)}` : '—'}
             </span>
           </div>
           {temporalState.nextBlock ? (
@@ -416,7 +418,7 @@ export function FrameSmartSchedulePlugin({ compact = false }: { compact?: boolea
               timeZone: tz.tz,
               hour: '2-digit',
               minute: '2-digit',
-              hour12: false,
+              hour12: settings?.timeFormat === '12h',
             }).format(now);
           } catch {}
           return (
@@ -441,32 +443,23 @@ export function FrameSmartSchedulePlugin({ compact = false }: { compact?: boolea
         })}
 
         {!compact && (
-          <select
-            value=""
-            onChange={e => {
-              const id = e.target.value;
-              if (!id) return;
-              setActiveTzIds(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]);
-            }}
-            style={{
-              marginLeft: 'auto',
-              height: 26,
-              padding: '0 8px',
-              borderRadius: 6,
-              border: '1px solid var(--border-subtle)',
-              background: 'var(--bg-surface)',
-              color: 'var(--text-secondary)',
-              fontSize: 11,
-              cursor: 'pointer',
-            }}
-          >
-            <option value="">+ Zona horaria</option>
-            {AVAILABLE_TIMEZONES.map(t => (
-              <option key={t.id} value={t.id}>
-                {activeTzIds.includes(t.id) ? '✓ ' : '+ '}{t.city} ({t.label})
-              </option>
-            ))}
-          </select>
+          <div style={{ marginLeft: 'auto' }}>
+            <WestSelect
+              ariaLabel="Añadir zona horaria"
+              compact
+              value=""
+              placeholder="+ Zona horaria"
+              onChange={id => {
+                if (!id) return;
+                setActiveTzIds(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]);
+              }}
+              options={AVAILABLE_TIMEZONES.map(t => ({
+                value: t.id,
+                label: `${activeTzIds.includes(t.id) ? '✓ ' : '+ '}${t.city} (${t.label})`,
+              }))}
+              style={{ height: 26, minHeight: 26, minWidth: 132, fontSize: 11 }}
+            />
+          </div>
         )}
       </div>
 
@@ -524,25 +517,28 @@ export function FrameSmartSchedulePlugin({ compact = false }: { compact?: boolea
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <select
-                value={newBlockDay}
-                onChange={e => setNewBlockDay(Number(e.target.value))}
-                style={{ height: 32, padding: '0 8px', borderRadius: 7, border: '1px solid var(--border-default)', background: 'var(--bg-surface)', color: 'var(--text-primary)', fontSize: 12 }}
-              >
-                {DAY_LABELS_FULL.map((lbl, i) => <option key={lbl} value={i}>{lbl}</option>)}
-              </select>
-              <input
-                type="time"
+              <WestSelect
+                ariaLabel="Día del bloque"
+                compact
+                value={String(newBlockDay)}
+                onChange={val => setNewBlockDay(Number(val))}
+                options={DAY_LABELS_FULL.map((lbl, i) => ({ value: String(i), label: lbl }))}
+                style={{ height: 32, minHeight: 32, minWidth: 112 }}
+              />
+              <WestTimePicker
+                ariaLabel="Hora de inicio del bloque"
+                compact
                 value={newBlockStart}
-                onChange={e => setNewBlockStart(e.target.value)}
-                style={{ height: 32, padding: '0 8px', borderRadius: 7, border: '1px solid var(--border-default)', background: 'var(--bg-surface)', color: 'var(--text-primary)', fontSize: 12 }}
+                onChange={setNewBlockStart}
+                style={{ height: 32, minHeight: 32 }}
               />
               <span style={{ color: 'var(--text-tertiary)', fontSize: 12 }}>a</span>
-              <input
-                type="time"
+              <WestTimePicker
+                ariaLabel="Hora de fin del bloque"
+                compact
                 value={newBlockEnd}
-                onChange={e => setNewBlockEnd(e.target.value)}
-                style={{ height: 32, padding: '0 8px', borderRadius: 7, border: '1px solid var(--border-default)', background: 'var(--bg-surface)', color: 'var(--text-primary)', fontSize: 12 }}
+                onChange={setNewBlockEnd}
+                style={{ height: 32, minHeight: 32 }}
               />
               <button
                 type="button"
@@ -1215,16 +1211,18 @@ ${courses.map(c => `<tr><td>${c.name}</td><td>${c.progress || 0}%</td><td>${c.co
             <span style={{ fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--text-tertiary)' }}>
               Informes Académicos
             </span>
-            <select
-              aria-label="Periodo de informe"
+            <WestSelect
+              ariaLabel="Periodo de informe"
+              compact
               value={reportPeriod}
-              onChange={e => setReportPeriod(e.target.value as any)}
-              style={{ height: 24, minWidth: 84, padding: '0 6px', fontSize: 11, borderRadius: 6, border: '1px solid var(--border-subtle)', background: 'var(--bg-surface)', color: 'var(--text-primary)' }}
-            >
-              <option value="semanal">Semanal</option>
-              <option value="mensual">Mensual</option>
-              <option value="anual">Anual</option>
-            </select>
+              onChange={val => setReportPeriod(val as any)}
+              options={[
+                { value: 'semanal', label: 'Semanal' },
+                { value: 'mensual', label: 'Mensual' },
+                { value: 'anual', label: 'Anual' },
+              ]}
+              style={{ height: 26, minHeight: 26, minWidth: 96, fontSize: 11 }}
+            />
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
             <button
@@ -1405,13 +1403,13 @@ export function FrameHabitRingsPlugin() {
           placeholder="Nuevo hábito diario (ej. Leer 20 págs)..."
           style={{ flex: '1 1 220px', height: 34, padding: '0 11px', fontSize: 12.5 }}
         />
-        <select
+        <WestSelect
+          ariaLabel="Momento del hábito"
           value={newHabitPhase}
-          onChange={e => setNewHabitPhase(e.target.value as HabitPhase)}
-          style={{ height: 34, padding: '0 10px', fontSize: 12 }}
-        >
-          {HABIT_PHASES.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
-        </select>
+          onChange={val => setNewHabitPhase(val as HabitPhase)}
+          options={HABIT_PHASES.map(p => ({ value: p.id, label: p.label, color: p.color }))}
+          style={{ height: 34, minWidth: 116 }}
+        />
         <button type="submit" className="btn-primary" style={{ height: 34, padding: '0 14px', fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
           <Plus size={13} /> Añadir
         </button>
@@ -1447,13 +1445,14 @@ export function FrameHabitRingsPlugin() {
                     {h.name}
                   </span>
                 </button>
-                <select
+                <WestSelect
+                  ariaLabel="Cambiar momento del hábito"
+                  compact
                   value={curPhase}
-                  onChange={e => setPhaseFor(h.id, e.target.value as HabitPhase)}
-                  style={{ height: 26, fontSize: 11, padding: '0 7px' }}
-                >
-                  {HABIT_PHASES.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
-                </select>
+                  onChange={val => setPhaseFor(h.id, val as HabitPhase)}
+                  options={HABIT_PHASES.map(p => ({ value: p.id, label: p.label, color: p.color }))}
+                  style={{ height: 26, minHeight: 26, minWidth: 96, fontSize: 11 }}
+                />
               </div>
             );
           })}
@@ -1531,19 +1530,19 @@ export function FrameLyricsSyncPlugin() {
               Sincronización fina de letras
             </span>
           </div>
-          <select
+          <WestSelect
+            ariaLabel="Canción para sincronizar letra"
+            compact
             value={selectedTrack?.id || ''}
-            onChange={e => setSelectedId(e.target.value)}
-            style={{ height: 30, padding: '0 10px', fontSize: 12, maxWidth: 280 }}
-          >
-            {tracks.length === 0 ? (
-              <option value="">Sin pistas en biblioteca</option>
-            ) : (
-              tracks.map(t => (
-                <option key={t.id} value={t.id}>{t.title}{t.artist ? ` — ${t.artist}` : ''}</option>
-              ))
-            )}
-          </select>
+            onChange={setSelectedId}
+            placeholder="Sin pistas en biblioteca"
+            options={
+              tracks.length === 0
+                ? [{ value: '', label: 'Sin pistas en biblioteca', disabled: true }]
+                : tracks.map(t => ({ value: t.id, label: `${t.title}${t.artist ? ` — ${t.artist}` : ''}` }))
+            }
+            style={{ height: 30, minHeight: 30, maxWidth: 280, minWidth: 190 }}
+          />
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, padding: 12, borderRadius: 9, background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}>
@@ -1792,15 +1791,18 @@ export function FrameLibraryResourcesPlugin() {
                       {course.name}
                     </span>
                   </div>
-                  <select
+                  <WestSelect
+                    ariaLabel="Categoría curricular"
+                    compact
                     value={tag}
-                    onChange={e => setCourseTag(course.id, e.target.value as any)}
-                    style={{ height: 24, fontSize: 10.5, padding: '0 6px' }}
-                  >
-                    <option value="IB">IB</option>
-                    <option value="CNEB">CNEB</option>
-                    <option value="Universidad">Universidad</option>
-                  </select>
+                    onChange={val => setCourseTag(course.id, val as any)}
+                    options={[
+                      { value: 'IB', label: 'IB' },
+                      { value: 'CNEB', label: 'CNEB' },
+                      { value: 'Universidad', label: 'Universidad' },
+                    ]}
+                    style={{ height: 26, minHeight: 26, minWidth: 108, fontSize: 11 }}
+                  />
                 </div>
                 <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', display: 'flex', gap: 10, flexWrap: 'wrap' }}>
                   <span>{resCount} recursos</span>

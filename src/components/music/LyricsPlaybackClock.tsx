@@ -3,7 +3,7 @@ import {globalAudio,useAppSlice} from '../../store/AppContext';
 import {generalYtControl} from '../../lib/ytEngine';
 import {lyricIndex,type LyricLine} from '../../lib/lyrics';
 
-/** High-precision playback clock shared by both lyric views (60fps rAF + smooth drift-compensated YT clock). */
+/** Playback-synced highlighting at a fixed visual cadence. */
 export default function LyricsPlaybackClock({lines,duration,recordingDuration: _recordingDuration,offset,onActive,onLineProgress,enabled,youtube,trackId}:{
   lines:LyricLine[];duration:number;recordingDuration?:number;offset:number;onActive:(index:number)=>void;
   onLineProgress?:(index:number,progress:number)=>void;
@@ -13,15 +13,16 @@ export default function LyricsPlaybackClock({lines,duration,recordingDuration: _
   const progress=useRef(musicProgress);progress.current=musicProgress;
   const updateRef=useRef<()=>void>(()=>{});
   const previous=useRef(-2);
-  const ytAnchorRef=useRef<{raw:number;at:number;smooth:number}>({raw:0,at:0,smooth:0});
+  const ytAnchorRef=useRef<{raw:number;at:number;smooth:number;lastPoll:number}>({raw:0,at:0,smooth:0,lastPoll:0});
   const audioAnchorRef=useRef<{raw:number;at:number;smooth:number}>({raw:-1,at:0,smooth:0});
   const onLineProgressRef=useRef(onLineProgress);
   onLineProgressRef.current=onLineProgress;
 
   useEffect(()=>{
-    ytAnchorRef.current={raw:0,at:0,smooth:0};
+    ytAnchorRef.current={raw:0,at:0,smooth:0,lastPoll:0};
     audioAnchorRef.current={raw:-1,at:0,smooth:0};
-    let rafId=0;
+    let paintTimer=0;
+    const cadence = onLineProgressRef.current ? 33 : 85;
 
     const snapAudioAnchor=()=>{
       const t=globalAudio.currentTime;
@@ -34,6 +35,13 @@ export default function LyricsPlaybackClock({lines,duration,recordingDuration: _
     const readPlaybackSeconds=():number=>{
       const now=performance.now();
       if(youtube){
+        const anchor=ytAnchorRef.current;
+        // Poll the cross-iframe YouTube bridge at most every 240ms and smoothly interpolate via performance.now() in between.
+        const shouldPoll=anchor.at===0||!enabled||(now-anchor.lastPoll>=240);
+        if(!shouldPoll){
+          const elapsed=Math.min(0.65,Math.max(0,(now-anchor.at)/1000));
+          return Math.max(0,anchor.smooth+elapsed);
+        }
         let raw=NaN;
         try {
           const t=generalYtControl.getTime?.();
@@ -44,18 +52,18 @@ export default function LyricsPlaybackClock({lines,duration,recordingDuration: _
         if(!Number.isFinite(raw)){
           return Math.max(0,progress.current*duration);
         }
-        const anchor=ytAnchorRef.current;
         if(anchor.at===0||Math.abs(raw-anchor.raw)>0.003){
           const predicted=anchor.at===0
             ? raw
-            : anchor.smooth+Math.min(0.55,Math.max(0,(now-anchor.at)/1000));
+            : anchor.smooth+Math.min(0.65,Math.max(0,(now-anchor.at)/1000));
           const drift=raw-predicted;
-          const nextSmooth=Math.abs(drift)>0.65||anchor.at===0?raw:predicted+drift*0.38;
-          ytAnchorRef.current={raw,at:now,smooth:Math.max(0,nextSmooth)};
+          const nextSmooth=Math.abs(drift)>0.65||anchor.at===0?raw:predicted+drift*0.42;
+          ytAnchorRef.current={raw,at:now,smooth:Math.max(0,nextSmooth),lastPoll:now};
           return ytAnchorRef.current.smooth;
         }
+        ytAnchorRef.current={...anchor,lastPoll:now};
         if(enabled){
-          const elapsed=Math.min(0.55,Math.max(0,(now-anchor.at)/1000));
+          const elapsed=Math.min(0.65,Math.max(0,(now-anchor.at)/1000));
           return Math.max(0,anchor.smooth+elapsed);
         }
         return Math.max(0,anchor.smooth);
@@ -162,32 +170,47 @@ export default function LyricsPlaybackClock({lines,duration,recordingDuration: _
       update();
     };
     if(!youtube){
-      globalAudio.addEventListener('timeupdate',update);
+      if(!enabled)globalAudio.addEventListener('timeupdate',update);
       for(const event of snapEvents)globalAudio.addEventListener(event,onSnapAndUpdate);
     }
 
     let cancelled=false;
     const tick=()=>{
-      if(cancelled)return;
+      paintTimer=0;
+      if(cancelled||document.hidden)return;
       update();
-      rafId=window.requestAnimationFrame(tick);
+      startTick();
     };
-    if(enabled){
-      rafId=window.requestAnimationFrame(tick);
-    }
+    const startTick=()=>{
+      if(cancelled||!enabled||document.hidden||paintTimer)return;
+      paintTimer=window.setTimeout(tick,cadence);
+    };
+    const onVisibility=()=>{
+      if(document.hidden){
+        if(paintTimer){window.clearTimeout(paintTimer);paintTimer=0;}
+      }else{
+        ytAnchorRef.current.lastPoll=0;
+        snapAudioAnchor();
+        update();
+        startTick();
+      }
+    };
+    document.addEventListener('visibilitychange',onVisibility);
+    startTick();
 
     return()=>{
       cancelled=true;
-      if(rafId)window.cancelAnimationFrame(rafId);
+      document.removeEventListener('visibilitychange',onVisibility);
+      if(paintTimer)window.clearTimeout(paintTimer);
       if(!youtube){
         globalAudio.removeEventListener('timeupdate',update);
         for(const event of snapEvents)globalAudio.removeEventListener(event,onSnapAndUpdate);
       }
       updateRef.current=()=>{};
     };
-  },[lines,duration,offset,onActive,enabled,youtube,trackId]);
+  },[lines,duration,offset,onActive,onLineProgress,enabled,youtube,trackId]);
 
-  useEffect(()=>{updateRef.current();},[musicProgress]);
+  useEffect(()=>{if(!enabled)updateRef.current();},[musicProgress,enabled]);
   return null;
 }
 

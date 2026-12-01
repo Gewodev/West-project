@@ -1913,6 +1913,29 @@ const noteLiveAtts = useMemo(
       return [];
     }
   });
+  const [noteTabStrip, setNoteTabStrip] = useState<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!noteTabStrip) return;
+    const scrollTabs = (event: WheelEvent) => {
+      if (event.ctrlKey || event.shiftKey || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
+      if (noteTabStrip.scrollWidth <= noteTabStrip.clientWidth) return;
+      const start = noteTabStrip.scrollLeft;
+      const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? noteTabStrip.clientWidth : 1;
+      noteTabStrip.scrollLeft += event.deltaY * scale;
+      if (noteTabStrip.scrollLeft !== start) event.preventDefault();
+    };
+    noteTabStrip.addEventListener('wheel', scrollTabs, { passive: false });
+    return () => noteTabStrip.removeEventListener('wheel', scrollTabs);
+  }, [noteTabStrip]);
+
+  useLayoutEffect(() => {
+    const active = noteTabStrip?.querySelector('[aria-current="page"]');
+    if (!noteTabStrip || !active) return;
+    const frame = noteTabStrip.getBoundingClientRect();
+    const tab = active.getBoundingClientRect();
+    if (tab.left < frame.left) noteTabStrip.scrollLeft += tab.left - frame.left;
+    else if (tab.right > frame.right) noteTabStrip.scrollLeft += tab.right - frame.right;
+  }, [noteTabStrip, selectedNoteId, openNoteTabIds.length]);
   const [showLibraryDrawer, setShowLibraryDrawer] = useState(false);
   const [showEditorTreeRail, setShowEditorTreeRail] = useState<boolean>(() => {
     try {
@@ -2838,27 +2861,54 @@ const noteLiveAtts = useMemo(
         const isVideo = file.type.startsWith("video/");
         if (isImg || isAudio || isVideo) {
           e.preventDefault();
+          const insertMediaHtml = (mediaSrc: string) => {
+            if (!editorRef.current || !selectedNote) return;
+            let html = "";
+            if (isImg) {
+              html = `<img src="${mediaSrc}" alt="${file.name}" style="max-width:100%;border-radius:8px;margin:8px 0;" class="editable-image" />`;
+            } else if (isAudio) {
+              html = `<div class="notes-attachment" style="display:flex;align-items:center;gap:10px;padding:10px 14px;border:1px solid var(--border-default);border-radius:10px;margin:8px 0;background:var(--bg-hover);"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg><div style="flex:1;min-width:0"><div style="font-size:12px;font-weight:600;color:var(--text-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${file.name}</div><audio controls src="${mediaSrc}" style="width:100%;height:36px;margin-top:4px;">${file.name}</audio></div><span style="font-size:10px;color:var(--text-tertiary);flex-shrink:0;">${(file.size / 1024).toFixed(0)} KB</span></div>`;
+            } else if (isVideo) {
+              html = `<div class="notes-attachment" style="display:flex;flex-direction:column;gap:6px;padding:10px 14px;border:1px solid var(--border-default);border-radius:10px;margin:8px 0;background:var(--bg-hover);"><div style="display:flex;align-items:center;gap:8px;"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5"/><rect x="2" y="6" width="14" height="12" rx="2"/></svg><span style="font-size:12px;font-weight:600;color:var(--text-primary);flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${file.name}</span><span style="font-size:10px;color:var(--text-tertiary);flex-shrink:0;">${(file.size / 1024).toFixed(0)} KB</span></div><video controls src="${mediaSrc}" style="width:100%;max-height:400px;border-radius:6px;">${file.name}</video></div>`;
+            }
+            document.execCommand("insertHTML", false, html);
+            setSaveStatus("pending");
+            histRef.current.capture(false);
+            handleSaveNote(editorRef.current?.innerHTML);
+          };
+
+          // En Tauri, guardar audio/video pegado en AppData/archivos y enlazar por ruta (sin inflar owa_studio_data.json)
+          if ((isAudio || isVideo) && isTauri()) {
+            void (async () => {
+              try {
+                const { appDataDir, join } = await import('@tauri-apps/api/path');
+                const { writeFile, exists, mkdir } = await import('@tauri-apps/plugin-fs');
+                const dir = await join(await appDataDir(), 'archivos');
+                if (!(await exists(dir))) await mkdir(dir, { recursive: true });
+                const safe = (file.name || (isVideo ? 'video.mp4' : 'audio.mp3')).replace(/[^a-zA-Z0-9._-]/g, '_');
+                const dest = await join(dir, `note_${Date.now()}_${safe}`);
+                const buf = new Uint8Array(await file.arrayBuffer());
+                await writeFile(dest, buf);
+                insertMediaHtml(convertFileSrc(dest));
+              } catch {
+                addNotification('No se pudo guardar el archivo multimedia en disco', 'error');
+              }
+            })();
+            return;
+          }
+
+          if ((isAudio || isVideo) && file.size > 5 * 1024 * 1024) {
+            addNotification('El archivo multimedia supera 5 MB; vincúlalo como adjunto para mantener la app rápida.', 'error');
+            return;
+          }
+
           const reader = new FileReader();
           reader.onload = (ev) => {
             const raw = ev.target?.result as string;
             if (!raw || !editorRef.current) return;
             // Imágenes: comprimir antes de insertar (guardado ligero y fiable)
             const ready: Promise<string> = isImg ? compressImageForNote(raw) : Promise.resolve(raw);
-            ready.then(dataUrl => {
-              if (!editorRef.current || !selectedNote) return;
-              let html = "";
-              if (isImg) {
-                html = `<img src="${dataUrl}" alt="${file.name}" style="max-width:100%;border-radius:8px;margin:8px 0;" class="editable-image" />`;
-              } else if (isAudio) {
-                html = `<div class="notes-attachment" style="display:flex;align-items:center;gap:10px;padding:10px 14px;border:1px solid var(--border-default);border-radius:10px;margin:8px 0;background:var(--bg-hover);"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg><div style="flex:1;min-width:0"><div style="font-size:12px;font-weight:600;color:var(--text-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${file.name}</div><audio controls src="${dataUrl}" style="width:100%;height:36px;margin-top:4px;">${file.name}</audio></div><span style="font-size:10px;color:var(--text-tertiary);flex-shrink:0;">${(file.size / 1024).toFixed(0)} KB</span></div>`;
-              } else if (isVideo) {
-                html = `<div class="notes-attachment" style="display:flex;flex-direction:column;gap:6px;padding:10px 14px;border:1px solid var(--border-default);border-radius:10px;margin:8px 0;background:var(--bg-hover);"><div style="display:flex;align-items:center;gap:8px;"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0"><path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5"/><rect x="2" y="6" width="14" height="12" rx="2"/></svg><span style="font-size:12px;font-weight:600;color:var(--text-primary);flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${file.name}</span><span style="font-size:10px;color:var(--text-tertiary);flex-shrink:0;">${(file.size / 1024).toFixed(0)} KB</span></div><video controls src="${dataUrl}" style="width:100%;max-height:400px;border-radius:6px;">${file.name}</video></div>`;
-              }
-              document.execCommand("insertHTML", false, html);
-              setSaveStatus("pending");
-              histRef.current.capture(false);
-              handleSaveNote(editorRef.current?.innerHTML);
-            });
+            ready.then(insertMediaHtml);
           };
           reader.readAsDataURL(file);
           return;
@@ -3282,7 +3332,7 @@ const noteLiveAtts = useMemo(
                   padding: "6px 10px 0",
                   background: "var(--canvas)",
                   borderBottom: "1px solid var(--line-soft)",
-                  overflowX: "auto",
+                  minWidth: 0,
                   flexShrink: 0,
                 }}>
                   <button
@@ -3310,6 +3360,8 @@ const noteLiveAtts = useMemo(
                     <span>Explorador</span>
                   </button>
 
+                  <div ref={setNoteTabStrip} className="west-note-tab-strip" role="group" aria-label="Pestañas de notas"
+                    style={{ display: 'flex', alignItems: 'center', flex: '1 1 auto', gap: 4, minWidth: 0, overflowX: 'auto', overflowY: 'hidden' }}>
                   {openNoteTabIds
                     .map(id => notes.find(n => n.id === id && !n.deletedAt))
                     .filter((n): n is NonNullable<typeof n> => !!n)
@@ -3318,6 +3370,7 @@ const noteLiveAtts = useMemo(
                       return (
                         <div
                           key={tabNote.id}
+                          aria-current={active ? 'page' : undefined}
                           onClick={() => handleOpenNote(tabNote.id)}
                           style={{
                             display: "inline-flex",
@@ -3352,11 +3405,13 @@ const noteLiveAtts = useMemo(
                         </div>
                       );
                     })}
+                  </div>
 
                   <button
                     type="button"
                     onClick={handleCreateNote}
                     title="Abrir nueva nota en pestaña"
+                    aria-label="Abrir nueva nota en pestaña"
                     style={{ width: 24, height: 24, marginBottom: 4, borderRadius: 6, border: "none", background: "transparent", color: "var(--text-tertiary)", cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}
                   >
                     <Plus size={13} />

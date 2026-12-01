@@ -3,7 +3,7 @@ use serde_json::{json, Value};
 use std::path::Path;
 use std::time::Duration;
 
-const GEMINI_MODEL: &str = "gemini-2.5-flash-lite";
+const GEMINI_MODEL: &str = "gemini-3.5-flash-lite";
 const ALLOWED_ACTION_TYPES: &[&str] = &[
     "create_task",
     "update_task",
@@ -11,9 +11,17 @@ const ALLOWED_ACTION_TYPES: &[&str] = &[
     "create_course_note",
     "create_event",
     "create_folder",
+    "add_schedule_block",
+    "start_study_session",
+    "create_course",
+    "create_study_tool",
+    "log_habit",
 ];
 
 fn resolve_api_key(override_key: Option<&str>) -> Result<String, String> {
+    if let Some(key) = crate::charvis::read_key("gemini") {
+        return Ok(key);
+    }
     if let Some(k) = override_key.map(str::trim).filter(|k| !k.is_empty()) {
         return Ok(k.to_string());
     }
@@ -23,13 +31,7 @@ fn resolve_api_key(override_key: Option<&str>) -> Result<String, String> {
             return Ok(trimmed.to_string());
         }
     }
-    if let Some(k) = option_env!("WEST_GEMINI_API_KEY") {
-        let trimmed = k.trim();
-        if !trimmed.is_empty() {
-            return Ok(trimmed.to_string());
-        }
-    }
-    Err("No hay clave de asistente configurada en esta compilación.".into())
+    Err("Guarda tu clave de Google Gemini en la configuración de Charvis y vuelve a intentarlo.".into())
 }
 
 fn infer_image_mime_from_path(path: &Path) -> &'static str {
@@ -189,6 +191,7 @@ async fn call_gemini_json(api_key: &str, body: Value) -> Result<Value, String> {
     );
     let client = reqwest::Client::builder()
         .https_only(true)
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(60))
         .connect_timeout(Duration::from_secs(12))
         .build()
@@ -196,12 +199,15 @@ async fn call_gemini_json(api_key: &str, body: Value) -> Result<Value, String> {
 
     let resp = client
         .post(&url)
-        .query(&[("key", api_key)])
+        .header("x-goog-api-key", api_key)
         .header("Content-Type", "application/json")
         .json(&body)
         .send()
         .await
-        .map_err(|e| format!("No se pudo conectar con el servicio de análisis: {e}"))?;
+        .map_err(|e| {
+            if e.is_timeout() { "El servicio de análisis tardó demasiado en responder." }
+            else { "No se pudo conectar con el servicio de análisis." }
+        })?;
 
     let status = resp.status();
     let payload: Value = resp
@@ -214,7 +220,7 @@ async fn call_gemini_json(api_key: &str, body: Value) -> Result<Value, String> {
             .pointer("/error/message")
             .and_then(|v| v.as_str())
             .unwrap_or("Error al procesar la solicitud.");
-        return Err(format!("Servicio no disponible (HTTP {}): {}", status.as_u16(), msg));
+        return Err(format!("Servicio no disponible (HTTP {}): {}", status.as_u16(), msg.replace(api_key, "[clave]")));
     }
 
     let text = collect_candidate_text(&payload).ok_or_else(|| {
@@ -321,7 +327,6 @@ pub async fn west_ai_parse_schedule_image(
             ]
         }],
         "generationConfig": {
-            "temperature": 0.1,
             "maxOutputTokens": 8192,
             "responseMimeType": "application/json"
         }
@@ -350,27 +355,95 @@ fn build_voice_prompt(mode_hint: &str, today_iso: &str, bounded_context: &str, i
         "Eres el planificador estructurado interno de la aplicación académica West.\n\
          {mode_hint}\n\
          Fecha actual de referencia: {today_iso}.\n\
-         Contexto real actual del usuario (cursos, carpetas, tareas recientes, eventos próximos):\n\
+         Contexto real actual del usuario (cursos, carpetas, tareas, eventos, hábitos y horario):\n\
          {bounded_context}\n\n\
          REGLAS DE SEGURIDAD ABSOLUTAS:\n\
          - NUNCA propongas eliminar, borrar ni limpiar ningún elemento.\n\
-         - Solo puedes proponer acciones de creación o actualización usando EXCLUSIVAMENTE estos 6 tipos:\n\
+         - Puedes coordinar acciones en TODA la aplicación usando EXCLUSIVAMENTE estos 11 tipos:\n\
            1) \"create_task\": {{\"type\":\"create_task\",\"title\":\"...\",\"description\":\"...\",\"dueDate\":\"YYYY-MM-DD\",\"priority\":\"low|medium|high\",\"courseId\":\"id si coincide\",\"courseName\":\"nombre del curso\"}}\n\
            2) \"update_task\": {{\"type\":\"update_task\",\"taskId\":\"id real del contexto\",\"title\":\"...\",\"description\":\"...\",\"dueDate\":\"YYYY-MM-DD\",\"priority\":\"low|medium|high\",\"completed\":false}}\n\
            3) \"create_note\": {{\"type\":\"create_note\",\"title\":\"...\",\"content\":\"Texto estructurado claro en párrafos o viñetas\",\"courseName\":\"General o nombre del curso\",\"folderId\":\"id real si coincide\",\"folderName\":\"nombre de carpeta\",\"tags\":[\"etiqueta\"]}}\n\
            4) \"create_course_note\": {{\"type\":\"create_course_note\",\"courseId\":\"id real si coincide\",\"courseName\":\"nombre del curso\",\"title\":\"...\",\"content\":\"Apunte limpio y útil del curso\"}}\n\
            5) \"create_event\": {{\"type\":\"create_event\",\"title\":\"...\",\"date\":\"YYYY-MM-DD\",\"startTime\":\"HH:MM\",\"endTime\":\"HH:MM\",\"description\":\"...\",\"courseId\":\"id real si coincide\",\"courseName\":\"nombre del curso\",\"eventType\":\"event|exam|deadline|study\"}}\n\
            6) \"create_folder\": {{\"type\":\"create_folder\",\"name\":\"Nombre de nueva carpeta\",\"color\":\"#5468d4\"}}\n\
-         - Vincula siempre courseId o folderId exactos del contexto cuando el curso o carpeta mencionados coincidan (aunque el usuario lo pronuncie abreviado, ej. 'mate' -> 'Matemáticas').\n\
+           7) \"add_schedule_block\": {{\"type\":\"add_schedule_block\",\"title\":\"Nombre del bloque o clase\",\"day\":0,\"startTime\":\"08:00\",\"endTime\":\"09:30\",\"room\":\"Aula opcional\",\"courseName\":\"curso si aplica\",\"color\":\"#5468d4\"}} (day: 0=Lunes..6=Domingo; si son varios días crea 1 acción por día)\n\
+           8) \"start_study_session\": {{\"type\":\"start_study_session\",\"title\":\"Descripción breve de la sesión\",\"durationMinutes\":25,\"mode\":\"pomodoro|chrono\",\"courseName\":\"curso opcional\",\"autoStart\":true}}\n\
+           9) \"create_course\": {{\"type\":\"create_course\",\"name\":\"Nombre del curso nuevo\",\"color\":\"#5468d4\"}}\n\
+          10) \"create_study_tool\": {{\"type\":\"create_study_tool\",\"courseId\":\"id si existe\",\"courseName\":\"Nombre del curso\",\"topicTitle\":\"Nombre del tema\",\"toolMode\":\"flashcardsDeck|quizDeck|matchDeck|clozeDeck|feynmanDeck|vfDeck|seqDeck|catDeck\",\"title\":\"Nombre del mazo\",\"items\":[...]}}\n\
+              Formato exacto de \"items\" según toolMode:\n\
+              - flashcardsDeck: [{{\"q\":\"Pregunta\",\"a\":\"Respuesta\"}}]\n\
+              - quizDeck: [{{\"q\":\"Pregunta\",\"options\":[\"Opción A\",\"Opción B\",\"Opción C\"],\"correct\":0}}]\n\
+              - matchDeck: [{{\"a\":\"Término\",\"b\":\"Definición\"}}] (mínimo 2)\n\
+              - clozeDeck: [{{\"text\":\"La [mitosis] produce dos células\",\"answers\":[\"mitosis\"]}}]\n\
+              - feynmanDeck: [{{\"concept\":\"Concepto\",\"source\":\"Explicación breve\",\"points\":[\"Punto 1\",\"Punto 2\"]}}]\n\
+              - vfDeck: [{{\"text\":\"Afirmación\",\"answer\":true}}]\n\
+              - seqDeck: [{{\"name\":\"Proceso\",\"steps\":[\"Paso 1\",\"Paso 2\",\"Paso 3\"]}}]\n\
+              - catDeck: [{{\"item\":\"Elemento\",\"cat\":\"Categoría\"}}]\n\
+          11) \"log_habit\": {{\"type\":\"log_habit\",\"habitName\":\"Nombre del hábito (ej. Agua, Ejercicio, Leer)\",\"done\":true,\"amount\":500,\"metricKind\":\"water|exercise|binary\"}}\n\
+         - Vincula siempre courseId o folderId exactos del contexto cuando coincidan (incluso abreviados, ej. 'mate' -> 'Matemáticas').\n\
+         - La entrada puede ser una orden directa o la voz de un docente en clase. Si explica el tema, extrae un apunte fiel con conceptos, ejemplos y aclaraciones; conserva las fórmulas mencionadas. Si asigna una entrega o ejercicios, propón una tarea adicional; si anuncia un examen, reunión o cita con fecha verificable, propón un evento. Un ejemplo hipotético o una pregunta retórica no son una tarea ni una fecha real.\n\
+         - Si no puedes determinar una fecha necesaria, no inventes una ni la sustituyas por hoy. Omite el evento ambiguo y pide la fecha en summary. Conserva los apuntes y demás acciones claras de la misma grabación. Si el curso es ambiguo, deja su identificador vacío.\n\
          - Resuelve fechas relativas ('hoy', 'mañana', 'el viernes', 'próxima semana') usando {today_iso}.\n\
-         - Si el usuario habla de un examen, entrega o reunión con fecha/hora, crea evento y/o tarea según corresponda sin duplicar innecesariamente.\n\
+         - Usa horas en formato 24h HH:MM.\n\
+         - Si el usuario pide crear flashcards, quiz, verdadero/falso, emparejar, completar, secuencias, categorizar o Feynman sobre un tema, genera entre 4 y 8 elementos útiles y verídicos dentro de create_study_tool.\n\
          - Devuelve ÚNICAMENTE JSON válido con esta forma:\n\
          {{\n\
          {transcript_field}\
-           \"summary\": \"Resumen breve en 1 frase de lo que se detectó\",\n\
+           \"summary\": \"Resumen breve y claro en 1 frase de lo que hará West\",\n\
            \"actions\": [ ... ]\n\
          }}"
     )
+}
+
+#[tauri::command]
+pub async fn west_ai_transcribe_voice(
+    window: tauri::WebviewWindow,
+    audio_base64: String,
+    mime_type: String,
+    api_key_override: Option<String>,
+) -> Result<Value, String> {
+    if window.label() != "main" {
+        return Err("Ventana no permitida.".into());
+    }
+    if audio_base64.trim().is_empty() {
+        return Err("No se recibió audio para transcribir.".into());
+    }
+    if audio_base64.len() > 20 * 1024 * 1024 {
+        return Err("El audio supera el límite de 15 MB.".into());
+    }
+
+    let api_key = resolve_api_key(api_key_override.as_deref())?;
+    let (clean_mime, clean_b64) = strip_data_url_prefix(&audio_base64, &mime_type);
+    let normalized_mime = if clean_mime.starts_with("audio/") {
+        clean_mime
+    } else {
+        "audio/webm".to_string()
+    };
+
+    let prompt = "Transcribe fielmente en español (con signos de puntuación naturales y sin añadir comentarios) lo que dice el usuario en este audio. Devuelve ÚNICAMENTE JSON válido con la forma: {\"transcript\": \"...\"}.";
+
+    let body = json!({
+        "contents": [{
+            "role": "user",
+            "parts": [
+                { "text": prompt },
+                { "inline_data": { "mime_type": normalized_mime, "data": clean_b64 } }
+            ]
+        }],
+        "generationConfig": {
+            "maxOutputTokens": 2048,
+            "responseMimeType": "application/json"
+        }
+    });
+
+    let parsed = call_gemini_json(&api_key, body).await?;
+    let text = parsed
+        .get("transcript")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .unwrap_or("")
+        .to_string();
+    Ok(json!({ "transcript": text }))
 }
 
 #[tauri::command]
@@ -409,7 +482,6 @@ pub async fn west_ai_plan_voice_actions(
             "parts": [{ "text": prompt }]
         }],
         "generationConfig": {
-            "temperature": 0.15,
             "maxOutputTokens": 4096,
             "responseMimeType": "application/json"
         }
@@ -465,7 +537,6 @@ pub async fn west_ai_plan_voice_audio(
             ]
         }],
         "generationConfig": {
-            "temperature": 0.15,
             "maxOutputTokens": 4096,
             "responseMimeType": "application/json"
         }
@@ -516,15 +587,21 @@ mod tests {
                 {"type": "create_task", "title": "Estudiar cálculo"},
                 {"type": "delete_task", "taskId": "1"},
                 {"type": "remove_note", "noteId": "2"},
-                {"type": "create_event", "title": "Examen", "date": "2026-11-30"}
+                {"type": "create_event", "title": "Examen", "date": "2026-11-30"},
+                {"type": "add_schedule_block", "title": "Cálculo", "day": 0, "startTime": "08:00", "endTime": "10:00"},
+                {"type": "start_study_session", "durationMinutes": 45, "mode": "pomodoro"},
+                {"type": "create_study_tool", "courseName": "Física", "topicTitle": "Cinemática", "toolMode": "flashcardsDeck", "title": "Repaso", "items": [{"q":"v","a":"d/t"}]},
+                {"type": "log_habit", "habitName": "Agua", "amount": 500, "metricKind": "water"}
             ]
         });
         let clean = sanitize_voice_plan(raw);
         assert_eq!(clean["transcript"], "Crea una tarea de cálculo para mañana");
         let arr = clean["actions"].as_array().unwrap();
-        assert_eq!(arr.len(), 2);
+        assert_eq!(arr.len(), 6);
         assert_eq!(arr[0]["type"], "create_task");
         assert_eq!(arr[1]["type"], "create_event");
+        assert_eq!(arr[2]["type"], "add_schedule_block");
+        assert_eq!(arr[5]["type"], "log_habit");
     }
 
     #[test]

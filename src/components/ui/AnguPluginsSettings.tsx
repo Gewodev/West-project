@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Blocks,
   Check,
@@ -6,6 +6,7 @@ import {
   ArrowUp,
   ArrowDown,
   RotateCcw,
+  GripVertical,
   Home,
   Clock,
   ListTodo,
@@ -34,16 +35,43 @@ const ICON_MAP: Partial<Record<WorkspacePluginDef['iconName'], React.ComponentTy
 };
 
 export default function AnguPluginsSettings() {
-  const { catalog, isInstalled, togglePlugin, moveSidebarBlock, resetPluginConfig, resetDefaults } = usePluginsStore();
+  const {
+    catalog,
+    sidebarBlocks,
+    isInstalled,
+    togglePlugin,
+    moveVisibleSidebarBlock,
+    reorderSidebarBlocks,
+    resetPluginConfig,
+    resetDefaults,
+  } = usePluginsStore();
 
+  const [draggedId, setDraggedId] = useState<string | null>(null);
+  const [dragOverId, setDragOverId] = useState<string | null>(null);
+
+  const visibleSidebarIds = sidebarBlocks.map(p => p.id);
   const coreModules = catalog.filter(p => p.isCore);
   const marketplacePlugins = catalog.filter(p => !p.isCore && p.featured);
+
+  const handleDropOn = (targetId: string) => {
+    const srcId = draggedId;
+    setDraggedId(null);
+    setDragOverId(null);
+    if (!srcId || srcId === targetId) return;
+    const fromIdx = visibleSidebarIds.indexOf(srcId);
+    const toIdx = visibleSidebarIds.indexOf(targetId);
+    if (fromIdx === -1 || toIdx === -1) return;
+    const next = [...visibleSidebarIds];
+    const [moved] = next.splice(fromIdx, 1);
+    next.splice(toIdx, 0, moved);
+    reorderSidebarBlocks(next);
+  };
 
   const renderRow = (plugin: WorkspacePluginDef) => {
     const Icon = ICON_MAP[plugin.iconName] || Blocks;
     const isComingSoon = Boolean(plugin.comingSoon);
     const installed = !isComingSoon && isInstalled(plugin.id);
-    const globalIdx = catalog.findIndex(item => item.id === plugin.id);
+    const visIdx = visibleSidebarIds.indexOf(plugin.id);
 
     return (
       <div
@@ -137,14 +165,14 @@ export default function AnguPluginsSettings() {
               <RotateCcw size={11.5} />
             </button>
           )}
-          {!isComingSoon && (
+          {installed && visIdx !== -1 && (
             <>
               <button
                 type="button"
                 className="btn-secondary"
-                disabled={globalIdx <= 0}
-                onClick={() => moveSidebarBlock(plugin.id, 'up')}
-                title="Mover arriba"
+                disabled={visIdx <= 0}
+                onClick={() => moveVisibleSidebarBlock(plugin.id, 'up', visibleSidebarIds)}
+                title="Subir en la barra lateral"
                 style={{
                   height: 27,
                   minHeight: 27,
@@ -153,7 +181,7 @@ export default function AnguPluginsSettings() {
                   display: 'inline-flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  opacity: globalIdx <= 0 ? 0.35 : 1,
+                  opacity: visIdx <= 0 ? 0.35 : 1,
                 }}
               >
                 <ArrowUp size={12} />
@@ -161,9 +189,9 @@ export default function AnguPluginsSettings() {
               <button
                 type="button"
                 className="btn-secondary"
-                disabled={globalIdx < 0 || globalIdx >= catalog.length - 1}
-                onClick={() => moveSidebarBlock(plugin.id, 'down')}
-                title="Mover abajo"
+                disabled={visIdx >= visibleSidebarIds.length - 1}
+                onClick={() => moveVisibleSidebarBlock(plugin.id, 'down', visibleSidebarIds)}
+                title="Bajar en la barra lateral"
                 style={{
                   height: 27,
                   minHeight: 27,
@@ -172,7 +200,7 @@ export default function AnguPluginsSettings() {
                   display: 'inline-flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  opacity: globalIdx < 0 || globalIdx >= catalog.length - 1 ? 0.35 : 1,
+                  opacity: visIdx >= visibleSidebarIds.length - 1 ? 0.35 : 1,
                 }}
               >
                 <ArrowDown size={12} />
@@ -225,7 +253,7 @@ export default function AnguPluginsSettings() {
             Módulos y plugins en barra lateral
           </div>
           <div style={{ fontSize: 12, color: 'var(--ink-3)', marginTop: 2 }}>
-            Activa, ordena u oculta los bloques base y plugins oficiales de West.
+            Arrastra o usa las flechas para ordenar la barra lateral. El orden se guarda automáticamente.
           </div>
         </div>
         <button
@@ -242,12 +270,133 @@ export default function AnguPluginsSettings() {
           }}
           onClick={() => {
             resetDefaults();
-            toast.success('Bloques restaurados por defecto');
+            toast.success('Orden y bloques restaurados por defecto');
           }}
         >
           <RotateCcw size={12.5} /> Restaurar orden
         </button>
       </div>
+
+      {/* Live sidebar order list (drag & drop + instant up/down) */}
+      <section style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            fontSize: 11,
+            fontWeight: 600,
+            letterSpacing: '0.06em',
+            textTransform: 'uppercase',
+            color: 'var(--ink-3)',
+          }}
+        >
+          <span>Orden en la barra lateral ({sidebarBlocks.length})</span>
+          <span style={{ fontSize: 10.5, fontWeight: 450, textTransform: 'none', letterSpacing: 0 }}>
+            También puedes arrastrar directamente en la barra lateral
+          </span>
+        </div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+          {sidebarBlocks.map((plugin, idx) => {
+            const Icon = ICON_MAP[plugin.iconName] || Blocks;
+            const isDragging = draggedId === plugin.id;
+            const isOver = dragOverId === plugin.id && draggedId !== plugin.id;
+            return (
+              <div
+                key={`order-${plugin.id}`}
+                draggable
+                onDragStart={e => {
+                  setDraggedId(plugin.id);
+                  e.dataTransfer.effectAllowed = 'move';
+                  e.dataTransfer.setData('text/plain', plugin.id);
+                }}
+                onDragOver={e => {
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = 'move';
+                  if (draggedId && draggedId !== plugin.id) setDragOverId(plugin.id);
+                }}
+                onDragLeave={() => {
+                  if (dragOverId === plugin.id) setDragOverId(null);
+                }}
+                onDrop={e => {
+                  e.preventDefault();
+                  handleDropOn(plugin.id);
+                }}
+                onDragEnd={() => {
+                  setDraggedId(null);
+                  setDragOverId(null);
+                }}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                  padding: '7px 10px',
+                  borderRadius: 9,
+                  border: isOver ? '1px solid var(--accent)' : '1px solid var(--line)',
+                  background: isOver ? 'color-mix(in srgb, var(--accent) 10%, var(--canvas))' : 'var(--canvas)',
+                  opacity: isDragging ? 0.45 : 1,
+                  cursor: 'grab',
+                  transition: 'border-color 140ms ease, background 140ms ease, opacity 140ms ease',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 9, minWidth: 0 }}>
+                  <GripVertical size={13} style={{ color: 'var(--ink-3)', flexShrink: 0 }} />
+                  <span style={{ fontSize: 10.5, fontFamily: 'var(--font-mono)', color: 'var(--ink-3)', width: 16, textAlign: 'right', flexShrink: 0 }}>
+                    {idx + 1}
+                  </span>
+                  <Icon size={14} strokeWidth={1.65} style={{ color: 'var(--ink-2)', flexShrink: 0 }} />
+                  <span style={{ fontSize: 12.5, fontWeight: 540, color: 'var(--ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {plugin.title}
+                  </span>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    disabled={idx <= 0}
+                    onClick={() => moveVisibleSidebarBlock(plugin.id, 'up', visibleSidebarIds)}
+                    title={`Subir ${plugin.title}`}
+                    aria-label={`Subir ${plugin.title}`}
+                    style={{
+                      height: 25,
+                      minHeight: 25,
+                      width: 25,
+                      padding: 0,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      opacity: idx <= 0 ? 0.35 : 1,
+                    }}
+                  >
+                    <ArrowUp size={11.5} />
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    disabled={idx >= sidebarBlocks.length - 1}
+                    onClick={() => moveVisibleSidebarBlock(plugin.id, 'down', visibleSidebarIds)}
+                    title={`Bajar ${plugin.title}`}
+                    aria-label={`Bajar ${plugin.title}`}
+                    style={{
+                      height: 25,
+                      minHeight: 25,
+                      width: 25,
+                      padding: 0,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      opacity: idx >= sidebarBlocks.length - 1 ? 0.35 : 1,
+                    }}
+                  >
+                    <ArrowDown size={11.5} />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
 
       <section style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         <div

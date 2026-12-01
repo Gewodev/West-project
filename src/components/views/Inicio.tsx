@@ -1,8 +1,14 @@
+import SongArtwork from '../music/SongArtwork';
+import './home-layout.css';
+import { habitMetrics } from '../../lib/habitMetrics';
+import { openScheduleEditor } from '../../lib/scheduleShortcut';
 import { homeSnapshot, sameHomeSnapshot } from '../../lib/viewSnapshots';
-import { useAppSelector, useAppSlice } from '../../store/AppContext';
+import { fmtClock, useAppSelector, useAppSlice } from '../../store/AppContext';
 import { convertFileSrc, isTauri } from '@tauri-apps/api/core';
 import { get as idbGet } from 'idb-keyval';
 import LiveClock from '../ui/LiveClock';
+import WestSelect from '../ui/WestSelect';
+import VoiceActionAgentModal from '../ui/VoiceActionAgentModal';
 import { calculateStreak, getGoalForDay } from '../../lib/studyStreak';
 import React, { useState, useEffect, useMemo, useCallback, useRef, lazy, Suspense } from 'react';
 import {
@@ -11,7 +17,7 @@ import {
   Wind, MapPin, CalendarClock, Play, Pause, SkipBack, SkipForward,
   ArrowUpRight, Check, Droplets, Plus, Clock, TrendingUp,
   Grid2X2, RotateCcw, BookOpen, CheckCircle2, Zap, Send,
-  SlidersHorizontal, Calendar, Flame,
+  SlidersHorizontal, Calendar, Activity, Dumbbell, Sparkles, Mic, Hourglass,
 } from 'lucide-react';
 import { format, subDays, subWeeks, addDays, addWeeks, startOfWeek, parseISO } from 'date-fns';
 import { loadPlanner, peekPlanner, PLANNER_CHANGED } from '../../lib/plannerStore';
@@ -30,7 +36,6 @@ import {
 } from '../../lib/scheduleProfiles';
 import {
   BENTO_WIDGET_CATALOG,
-  DEFAULT_HOME_BENTO,
   GRID_COLS,
   GRID_ROW_HEIGHT,
   HOME_GRID_EDIT_EVENT,
@@ -39,8 +44,8 @@ import {
   WEATHER_CITIES,
   applyHomeLayoutMode,
   compactGridLayout,
+  consumeHomeGridEditRequest,
   createPresetBento,
-  findFirstFreeSlot,
   getWidgetConstraints,
   hydrateHomeBentoFromBackup,
   loadHomeBento,
@@ -48,10 +53,10 @@ import {
   resolveGridLayout,
   resolveTimezoneFallbackCity,
   saveHomeBento,
+  toggleHomeWidget,
   sortWidgetsByGrid,
   type BentoWidgetId,
   type BentoWidgetItem,
-  type DailyGoalWidgetStyle,
   type HeatmapMonths,
   type HomeBentoConfig,
   type HomeLayoutMode,
@@ -219,119 +224,34 @@ function weatherCondition(code: number): { label: string; Icon: React.ComponentT
   return { label: 'Nublado', Icon: Cloud, color: 'var(--ink-2)', bg: 'var(--surface-2)' };
 }
 
-function formatCityTime(date: Date, timeZone?: string): string {
+function formatCityTime(date: Date, timeZone?: string, timeFormat: '12h' | '24h' = '24h'): string {
   try {
     if (timeZone) {
-      return new Intl.DateTimeFormat('es', {
+      const hhmm = new Intl.DateTimeFormat('en-GB', {
         hour: '2-digit',
         minute: '2-digit',
         hour12: false,
         timeZone,
       }).format(date);
+      return fmtClock(hhmm, timeFormat);
     }
   } catch { /* fallback */ }
-  return format(date, 'HH:mm');
+  return fmtClock(format(date, 'HH:mm'), timeFormat);
 }
 
-/**
- * Progressive liquid-wave flame icon: animated rising liquid fills strictly inside the flame silhouette
- * from bottom (0%) to top (100%) according to daily study goal and active streak.
- */
-const DynamicFillFlame = React.memo(function DynamicFillFlame({
-  fillPct,
-  size = 24,
-  active = false,
-  streak = 0,
-}: {
-  fillPct: number;
-  size?: number;
-  active?: boolean;
-  streak?: number;
-}) {
-  const uid = React.useId().replace(/:/g, '');
-  const rawPct = Math.max(0, Math.min(100, Number.isFinite(fillPct) ? fillPct : 0));
-  const visualPct =
-    rawPct >= 100
-      ? 100
-      : rawPct > 0
-        ? Math.max(26, Math.min(96, rawPct))
-        : streak > 0 || active
-          ? 38
-          : 24;
-
-  // Flame body spans y=2..22 in 24×24 viewBox (20px height).
-  const surfaceY = 22 - (visualPct / 100) * 20.5;
-  const flamePath = 'M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z';
-  const isWarm = rawPct > 0 || streak > 0 || active;
-  const strokeColor = rawPct >= 100 ? '#EA580C' : isWarm ? '#F97316' : '#FB923C';
-
+const DynamicFillFlame = React.memo(function DynamicFillFlame({ progress }: {progress: number}) {
+  const clipId = React.useId();
+  const fill = 20 * Math.min(100, Math.max(0, progress)) / 100;
+  const shape = 'M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.1-2.15-.2-4 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.15.43-2.29 1-3a2.5 2.5 0 0 0 2.5 2.5z';
   return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      aria-hidden="true"
-      data-fill-pct={rawPct}
-      data-visual-pct={visualPct}
-      className={`west-racha-flame-svg ${rawPct >= 100 ? 'is-complete' : ''} ${isWarm ? 'is-warm' : ''}`}
-      style={{
-        display: 'block',
-        flexShrink: 0,
-        overflow: 'visible',
-        filter: isWarm ? 'drop-shadow(0 2px 6px rgba(249, 115, 22, 0.34))' : 'none',
-      }}
-    >
-      <defs>
-        <clipPath id={`flame-clip-${uid}`}>
-          <path d={flamePath} />
-        </clipPath>
-        <linearGradient id={`flame-grad-${uid}`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#FACC15" />
-          <stop offset="48%" stopColor="#F97316" />
-          <stop offset="100%" stopColor="#EA580C" />
-        </linearGradient>
-      </defs>
-      {/* Subtle tinted silhouette track */}
-      <path
-        d={flamePath}
-        fill="color-mix(in srgb, #F97316 14%, transparent)"
-      />
-      {/* Vivid rising liquid level clipped strictly inside the flame icon */}
-      <g clipPath={`url(#flame-clip-${uid})`}>
-        <g
-          className="west-racha-liquid-level"
-          style={{
-            transform: `translateY(${surfaceY.toFixed(2)}px)`,
-            transition: 'transform 520ms cubic-bezier(0.22, 1, 0.36, 1)',
-          }}
-        >
-          <path
-            className="west-racha-wave-back"
-            d="M -24 0.4 Q -18 -1.2 -12 0.4 T 0 0.4 T 12 0.4 T 24 0.4 T 36 0.4 T 48 0.4 L 48 26 L -24 26 Z"
-            fill="#FDBA74"
-            fillOpacity={0.62}
-          />
-          <path
-            className="west-racha-wave-front"
-            d="M -24 0 Q -18 1.3 -12 0 T 0 0 T 12 0 T 24 0 T 36 0 T 48 0 L 48 26 L -24 26 Z"
-            fill={`url(#flame-grad-${uid})`}
-            fillOpacity={0.98}
-          />
-        </g>
-      </g>
-      {/* Crisp colored flame outline */}
-      <path
-        d={flamePath}
-        stroke={strokeColor}
-        strokeWidth="1.65"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
+    <svg className="west-home-streak-flame" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+      <defs><clipPath id={clipId}><path d={shape} /></clipPath></defs>
+      <path d={shape} fill="none" stroke="currentColor" strokeWidth="1.4" />
+      <g clipPath={`url(#${clipId})`}><rect x="0" y="2" width="24" height="20" fill="currentColor"
+        transform={`translate(0 ${20-fill})`} /></g>
     </svg>
   );
 });
-
 const FeaturedCountdown = React.memo(function FeaturedCountdown({ event }: { event: GoalEvent }) {
   return (
     <LiveClock>
@@ -380,171 +300,66 @@ const FeaturedCountdown = React.memo(function FeaturedCountdown({ event }: { eve
 
 const PomodoroQuickWidget = React.memo(function PomodoroQuickWidget({
   setNavigateTo,
-  dailyStudyTime,
-  dailyGoalMinutes,
-  pomodoroSeconds,
-  w,
-  h,
 }: {
-  setNavigateTo?: (v: any) => void;
-  dailyStudyTime: number;
-  dailyGoalMinutes: number;
-  pomodoroSeconds: number;
-  w: number;
-  h: number;
+  setNavigateTo: (view: 'estudio') => void;
 }) {
-  const { isTimerActive, sessionTime, sessionType, isRest, setIsTimerActive } = useAppSlice([
-    'isTimerActive',
-    'sessionTime',
-    'sessionType',
-    'isRest',
-    'setIsTimerActive',
+  const { isTimerActive, sessionTime, sessionType, isRest, pomodoroSessions, showRestPrompt, toggleTimer, resetTimer, updateSettings } = useAppSlice([
+    'isTimerActive', 'sessionTime', 'sessionType', 'isRest', 'pomodoroSessions', 'showRestPrompt', 'toggleTimer', 'resetTimer', 'updateSettings',
   ]);
-  const totalSec = Math.max(60, pomodoroSeconds || 1500);
-  const displaySec = sessionType === 'pomodoro' && !isRest
-    ? Math.max(0, totalSec - sessionTime)
-    : sessionTime;
-  const progressRatio = sessionType === 'pomodoro' && !isRest
-    ? Math.min(1, Math.max(0, sessionTime / totalSec))
-    : isTimerActive
-      ? ((sessionTime % 60) / 60)
-      : 0;
-  const mins = Math.floor(displaySec / 60);
-  const secs = displaySec % 60;
-  const formatted = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-  const doneM = Math.floor(Math.max(0, dailyStudyTime) / 60);
-  const isCompactH = h <= 2;
-  const isVeryNarrow = w <= 3;
-
-  const ringSize = isCompactH ? 66 : 86;
-  const strokeW = isCompactH ? 3 : 3.5;
-  const r = (ringSize - strokeW * 2) / 2;
-  const circ = 2 * Math.PI * r;
-  const dashOffset = circ * (1 - progressRatio);
+  const pomodoroSeconds = useAppSelector(state => state.settings.pomodoroTime || 1500);
+  const shortBreak = useAppSelector(state => state.settings.shortBreakTime || 300);
+  const longBreak = useAppSelector(state => state.settings.longBreakTime || 900);
+  const pomodoroGoal = useAppSelector(state => state.settings.pomodoroGoal || 4);
+  const longRest = pomodoroSessions > 0 && pomodoroSessions % pomodoroGoal === 0;
+  const limit = isRest ? (longRest ? longBreak : shortBreak) : pomodoroSeconds;
+  const countdown = isRest || sessionType === 'pomodoro';
+  const seconds = countdown ? Math.max(0, limit - sessionTime) : sessionTime;
+  const hours = Math.floor(seconds / 3600);
+  const clockParts = [Math.floor(seconds / 60) % 60, Math.floor(seconds % 60)];
+  if (hours) clockParts.unshift(hours);
+  const time = clockParts.map(value => String(value).padStart(2, '0')).join(':');
+  const progress = countdown ? Math.max(0, Math.min(1, sessionTime / limit)) : 0;
   const modeLabel = isRest ? 'Descanso' : sessionType === 'chrono' ? 'Cronómetro' : 'Pomodoro';
+  const completed = showRestPrompt && !isRest && sessionType === 'pomodoro';
+  const timerLabel = completed ? 'Registrar sesión' : isTimerActive ? 'Pausar temporizador' : 'Iniciar temporizador';
+  const status = completed ? 'Completado' : isTimerActive ? 'En curso' : sessionTime > 0 ? 'Pausado' : 'Listo';
 
   return (
-    <div
-      className="west-frame-pomodoro is-circular"
-      style={{
-        height: '100%',
-        display: 'flex',
-        flexDirection: isCompactH ? 'row' : 'column',
-        alignItems: 'center',
-        justifyContent: isCompactH ? 'space-between' : 'center',
-        gap: isCompactH ? 12 : 10,
-        padding: isCompactH ? '10px 14px' : '14px 16px',
-        position: 'relative',
-      }}
-    >
-      {/* Circular minimal ring */}
-      <div
-        style={{
-          position: 'relative',
-          width: ringSize,
-          height: ringSize,
-          flexShrink: 0,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-        }}
-      >
-        <svg
-          width={ringSize}
-          height={ringSize}
-          viewBox={`0 0 ${ringSize} ${ringSize}`}
-          style={{ transform: 'rotate(-90deg)', display: 'block' }}
-          aria-hidden="true"
-        >
-          <circle
-            cx={ringSize / 2}
-            cy={ringSize / 2}
-            r={r}
-            fill="none"
-            stroke="var(--line)"
-            strokeWidth={strokeW}
-          />
-          <circle
-            cx={ringSize / 2}
-            cy={ringSize / 2}
-            r={r}
-            fill="none"
-            stroke={isTimerActive ? 'var(--accent)' : 'var(--ink-2)'}
-            strokeWidth={strokeW}
-            strokeLinecap="round"
-            strokeDasharray={circ}
-            strokeDashoffset={dashOffset}
-            style={{ transition: 'stroke-dashoffset 450ms ease, stroke 200ms ease' }}
-          />
-        </svg>
-        <span
-          style={{
-            position: 'absolute',
-            fontFamily: 'var(--font-mono)',
-            fontSize: isCompactH ? 13.5 : 17,
-            fontWeight: 650,
-            letterSpacing: '-0.02em',
-            color: 'var(--ink)',
-            fontVariantNumeric: 'tabular-nums',
-            lineHeight: 1,
-          }}
-        >
-          {formatted}
-        </span>
-      </div>
-
-      {/* Info & Controls */}
-      <div
-        style={{
-          flex: isCompactH ? 1 : undefined,
-          minWidth: 0,
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: isCompactH ? 'flex-start' : 'center',
-          gap: isCompactH ? 5 : 6,
-          textAlign: isCompactH ? 'left' : 'center',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, width: '100%', justifyContent: isCompactH ? 'space-between' : 'center' }}>
-          <span
-            className="west-bento-label"
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 5, letterSpacing: '0.07em' }}
-          >
-            {isTimerActive && <span className="west-pomo-live-dot" aria-hidden="true" />}
-            {modeLabel}
-          </span>
-          {!isVeryNarrow && (
-            <button
-              type="button"
-              className="unstyled-btn west-bento-link"
-              onClick={() => setNavigateTo?.('estudio')}
-              title="Abrir Estudio"
-              style={{ fontSize: 10.5 }}
-            >
-              Estudio <ArrowUpRight size={10.5} />
-            </button>
-          )}
-        </div>
-
-        <span style={{ fontSize: 11, color: 'var(--ink-3)', fontFamily: 'var(--font-mono)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '100%' }}>
-          Hoy {doneM}m / {dailyGoalMinutes}m
-        </span>
-
-        <button
-          type="button"
-          className={`west-frame-pomo-pill unstyled-btn ${isTimerActive ? 'is-active' : ''}`}
-          style={{
-            height: 26,
-            padding: '0 12px',
-            fontSize: 11.5,
-            marginTop: 1,
-          }}
-          onClick={() => setIsTimerActive(!isTimerActive)}
-        >
-          {isTimerActive ? <Pause size={11.5} /> : <Play size={11.5} fill="currentColor" />}
-          <span>{isTimerActive ? 'Pausar' : 'Iniciar'}</span>
+    <div className="west-home-pomo" data-running={isTimerActive} data-complete={completed}>
+      <header className="west-home-pomo-head">
+        <span><Timer size={14} aria-hidden="true" />{modeLabel}</span>
+        <button type="button" className="unstyled-btn west-bento-link" aria-label="Abrir Estudio" onClick={() => setNavigateTo('estudio')}>
+          <span>Estudio</span><ArrowUpRight size={13} aria-hidden="true" />
         </button>
+      </header>
+      <div className="west-home-pomo-main">
+        <div className="west-home-pomo-reading">
+          <div className="west-home-pomo-clock" data-long={hours > 0} role="timer">{time}</div>
+          <small>{status}</small>
+        </div>
+          <div className="west-home-pomo-actions">
+            <button type="button" className="west-home-pomo-toggle unstyled-btn" aria-label={timerLabel} title={timerLabel}
+              onClick={completed ? () => setNavigateTo('estudio') : toggleTimer}>
+              {completed ? <Check size={13} aria-hidden="true" /> : isTimerActive ? <Pause size={13} aria-hidden="true" /> : <Play size={13} aria-hidden="true" />}
+              <span>{completed ? 'Registrar' : isTimerActive ? 'Pausar' : 'Iniciar'}</span>
+            </button>
+            <button type="button" className="west-home-pomo-reset unstyled-btn" aria-label="Reiniciar contador"
+              title="Reiniciar contador" onClick={resetTimer} disabled={isTimerActive || (sessionTime === 0 && !isRest)}>
+              <RotateCcw size={13} aria-hidden="true" />
+            </button>
+          </div>
       </div>
+      {countdown && <progress className="west-home-progress" aria-label="Progreso del temporizador" value={progress} max={1} />}
+      {!isTimerActive && !isRest && sessionType === 'pomodoro' && sessionTime === 0 &&
+        <div className="west-home-pomo-presets" aria-label="Duración de Pomodoro">
+          {[25, 45, 60].map(minutes => (
+            <button key={minutes} type="button" className="unstyled-btn" aria-pressed={pomodoroSeconds === minutes * 60}
+              aria-label={`Ajustar Pomodoro a ${minutes} minutos`} onClick={() => updateSettings({ pomodoroTime: minutes * 60 })}>
+              {minutes} min
+            </button>
+          ))}
+        </div>
+      }
     </div>
   );
 });
@@ -829,139 +644,38 @@ const RecentMusicCard = React.memo(function RecentMusicCard({
     );
   }
 
-  // ── Style 3: Compacto / Atmospheric Mini-Player (used at h <= 2 or compacto mode) ──
   if (styleMode === 'compacto' || (styleMode === 'carrusel' && h <= 2)) {
+    const canBrowse = w >= 5 && displayTracks.length > 1;
+    const move = (direction: number) => {
+      const index = displayTracks.findIndex(track => track.id === featured?.id);
+      const neighbor = displayTracks[(index + direction + displayTracks.length) % displayTracks.length];
+      if (neighbor) playTrack?.(neighbor.id);
+    };
     return (
-      <div
-        className="west-frame-music-card"
-        style={{
-          height: '100%',
-          padding: '13px 16px',
-          display: 'flex',
-          flexDirection: 'row',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 12,
-        }}
-      >
-        {coverSrc ? (
-          <img
-            key={`bg:${featured?.id || 'none'}:${coverSrc}`}
-            src={coverSrc}
-            alt=""
-            aria-hidden="true"
-            className="west-frame-music-backdrop"
-            style={{ opacity: 0.22, filter: 'blur(14px) saturate(1.05)', transform: 'scale(1.12)' }}
-            onError={e => { (e.target as HTMLImageElement).style.display = 'none'; }}
-          />
-        ) : (
-          <div className="west-frame-music-nebula" aria-hidden="true" />
+      <section className="west-home-music" data-playing={isPlayingFeatured} data-featured={!!featured} aria-label="Música">
+        {coverSrc && <span className="west-home-music-wash" aria-hidden="true" style={{ backgroundImage: `url(${JSON.stringify(coverSrc)})` }} />}
+        <button type="button" className="west-home-music-library unstyled-btn" aria-label="Abrir música" onClick={() => setNavigateTo?.('musica')}>
+          <span className="west-home-music-art" aria-hidden="true">
+            {featured ? <SongArtwork key={featured.id} track={featured} size="fill" /> : <Music size={19} />}
+          </span>
+          <span className="west-home-music-label">
+            <strong title={featured?.title}>{featured?.title || 'Explorar biblioteca'}</strong>
+            <small>{featured?.artist || (featured ? 'Artista desconocido' : 'Música')}</small>
+          </span>
+          {!featured && <ArrowUpRight size={15} aria-hidden="true" />}
+        </button>
+        {featured && (
+          <div className="west-home-music-controls">
+            {canBrowse && <button type="button" className="unstyled-btn" aria-label="Canción anterior" onClick={() => move(-1)}><SkipBack size={14} /></button>}
+            <button type="button" className="unstyled-btn" data-playing={isPlayingFeatured} aria-label={isPlayingFeatured ? `Pausar ${featured.title}` : `Reproducir ${featured.title}`} onClick={() => handleToggleTrack(featured)}>
+              {isPlayingFeatured ? <Pause size={15} /> : <Play size={15} />}
+            </button>
+            {canBrowse && <button type="button" className="unstyled-btn" aria-label="Siguiente canción" onClick={() => move(1)}><SkipForward size={14} /></button>}
+          </div>
         )}
-        <div style={{ position: 'relative', zIndex: 2, display: 'flex', alignItems: 'center', gap: 12, minWidth: 0, flex: 1 }}>
-          <div
-            onClick={() => setNavigateTo?.('musica')}
-            style={{
-              width: 46,
-              height: 46,
-              borderRadius: 10,
-              overflow: 'hidden',
-              background: 'var(--surface-2)',
-              border: '1px solid var(--line)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              flexShrink: 0,
-              cursor: 'pointer',
-            }}
-          >
-            {coverSrc ? (
-              <img
-                key={`art:${featured?.id || 'none'}:${coverSrc}`}
-                src={coverSrc}
-                alt=""
-                style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-                onError={e => { (e.target as HTMLImageElement).style.display = 'none'; }}
-              />
-            ) : (
-              <Music size={18} strokeWidth={1.65} style={{ color: 'var(--ink-3)' }} />
-            )}
-          </div>
-          <div style={{ minWidth: 0, flex: 1, display: 'flex', flexDirection: 'column', gap: 2 }}>
-            <span className="west-frame-music-kicker" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-              {isPlayingFeatured && (
-                <span style={{ width: 5, height: 5, borderRadius: '50%', background: 'var(--accent)', display: 'inline-block' }} />
-              )}
-              {isPlayingFeatured ? 'Sonando ahora' : 'Música'}
-            </span>
-            <button
-              type="button"
-              className="unstyled-btn west-frame-music-title"
-              style={{ fontSize: 13.5, fontWeight: 620 }}
-              onClick={() => setNavigateTo?.('musica')}
-              title={featured ? featured.title : 'Abrir música'}
-            >
-              {featured ? featured.title : 'Tu música'}
-            </button>
-            <span className="west-frame-music-sub" style={{ fontSize: 11.5 }}>
-              {featured ? (featured.artist || `${allTracks.length} canciones`) : 'Explora tu biblioteca'}
-            </span>
-          </div>
-        </div>
-        <div style={{ position: 'relative', zIndex: 2, display: 'inline-flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
-          {w >= 5 && displayTracks.length > 1 && (
-            <button
-              type="button"
-              className="unstyled-btn west-frame-music-nav"
-              aria-label="Canción anterior"
-              title="Anterior"
-              onClick={() => {
-                const idx = featured ? displayTracks.findIndex(t => t.id === featured.id) : 0;
-                const prev = displayTracks[(idx - 1 + displayTracks.length) % displayTracks.length];
-                if (prev) playTrack?.(prev.id);
-              }}
-            >
-              <SkipBack size={13} />
-            </button>
-          )}
-          <button
-            type="button"
-            className="unstyled-btn west-frame-music-play"
-            style={{
-              width: 36,
-              height: 36,
-              background: isPlayingFeatured ? 'var(--accent)' : undefined,
-              color: isPlayingFeatured ? 'var(--accent-text, var(--canvas))' : undefined,
-              borderColor: isPlayingFeatured ? 'var(--accent)' : undefined,
-            }}
-            aria-label={featured ? (isPlayingFeatured ? `Pausar ${featured.title}` : `Reproducir ${featured.title}`) : 'Abrir música'}
-            onClick={() => handleToggleTrack(featured)}
-          >
-            {featured ? (
-              isPlayingFeatured ? <Pause size={14} /> : <Play size={14} fill="currentColor" style={{ marginLeft: 1.5 }} />
-            ) : (
-              <Music size={14} />
-            )}
-          </button>
-          {w >= 5 && displayTracks.length > 1 && (
-            <button
-              type="button"
-              className="unstyled-btn west-frame-music-nav"
-              aria-label="Siguiente canción"
-              title="Siguiente"
-              onClick={() => {
-                const idx = featured ? displayTracks.findIndex(t => t.id === featured.id) : 0;
-                const next = displayTracks[(idx + 1) % displayTracks.length];
-                if (next) playTrack?.(next.id);
-              }}
-            >
-              <SkipForward size={13} />
-            </button>
-          )}
-        </div>
-      </div>
+      </section>
     );
   }
-
   // ── Style 2: Reproductor ──
   const isCompact = w <= 3 || h <= 2;
   const showThumb = !!coverSrc && w >= 4 && h >= 3;
@@ -1093,18 +807,46 @@ export default function Inicio() {
     courses = [],
   } = useAppSelector(homeSnapshot, sameHomeSnapshot);
 
-  const { updateTask, habits = [], updateHabit } = useAppSlice([
+  const { updateTask, addTask, navigateToCourse, habits = [], updateHabit, recordHabitMetric } = useAppSlice([
     'updateTask',
+    'addTask',
+    'navigateToCourse',
     'habits',
     'updateHabit',
+    'recordHabitMetric',
   ]);
+  const timeFormat: '12h' | '24h' = settings?.timeFormat === '12h' ? '12h' : '24h';
   const [dockPanel, setDockPanel] = useState<'blocks' | 'presets' | null>(null);
+  const [quickTaskOpen, setQuickTaskOpen] = useState(false);
+  const [quickTaskText, setQuickTaskText] = useState('');
+  const [quickOrderOpen, setQuickOrderOpen] = useState(false);
 
   const [ct, setCt] = useState(() => new Date());
+  const todayKey = format(ct, 'yyyy-MM-dd');
+  type FocusItem = { id: string; text: string; done: boolean };
+  const [top3, setTop3] = useState<{ date: string; items: FocusItem[] } | null>(null);
+  const top3Items = useMemo<FocusItem[]>(() => {
+    if (top3?.date === todayKey) return top3.items;
+    try {
+      const parsed = JSON.parse(localStorage.getItem(`west_home_top3_${todayKey}`) || '[]');
+      return Array.isArray(parsed) ? parsed.slice(0, 3) : [];
+    } catch { return []; }
+  }, [todayKey, top3]);
+  const [top3Draft, setTop3Draft] = useState('');
+  const commitTop3 = useCallback((next: FocusItem[]) => {
+    const items = next.slice(0, 3);
+    setTop3({ date: todayKey, items });
+    try {
+      localStorage.setItem(`west_home_top3_${todayKey}`, JSON.stringify(items));
+    } catch { /* localStorage unavailable */ }
+  }, [todayKey]);
+
   const [goalEvent, setGoalEvent] = useState<GoalEvent | null>(() => loadGoalEvent());
   const [upcomingEvents, setUpcomingEvents] = useState<GoalEvent[]>([]);
   const [todayPlannerEvents, setTodayPlannerEvents] = useState<GoalEvent[]>([]);
   const [bento, setBento] = useState<HomeBentoConfig>(loadHomeBento);
+  const showWeather = bento.widgets.some(widget => widget.enabled && widget.id === 'clima_hora');
+  const weatherRefresh = Math.floor(ct.getTime() / (15 * 60 * 1000));
 
   const [autoCity, setAutoCity] = useState<WeatherCityPreset>(() => {
     try {
@@ -1117,7 +859,7 @@ export default function Inicio() {
   });
 
   useEffect(() => {
-    if (bento.weatherCityId !== 'auto') return;
+    if (!showWeather || bento.weatherCityId !== 'auto') return;
     try {
       const saved = JSON.parse(localStorage.getItem('west_auto_geo_v2') || 'null');
       if (saved && Date.now() - Number(saved.ts || 0) < 6 * 60 * 60 * 1000 && saved.city?.lat) {
@@ -1210,7 +952,7 @@ export default function Inicio() {
       window.clearTimeout(timer);
       ctrl.abort();
     };
-  }, [bento.weatherCityId]);
+  }, [bento.weatherCityId, showWeather]);
 
   const selectedCityId = bento.customWeatherCity ? 'custom' : (bento.weatherCityId || 'auto');
   const weatherUnit = bento.weatherUnit === 'F' ? 'F' : 'C';
@@ -1275,9 +1017,12 @@ export default function Inicio() {
   }, []);
 
   // Open-Meteo full forecast (current + 8 hourly steps + 5 day outlook, 15m session cache)
+  const lastWeatherKey = useRef('');
   useEffect(() => {
-    let alive = true;
+    if (!showWeather) return;
     const cacheKey = `west_weather_v4_${weatherUnit}_${activeCity.id}_${activeCity.lat.toFixed(2)}_${activeCity.lon.toFixed(2)}`;
+    const changedCity = lastWeatherKey.current !== cacheKey;
+    lastWeatherKey.current = cacheKey;
     try {
       const cached = JSON.parse(sessionStorage.getItem(cacheKey) || 'null');
       if (cached && Date.now() - cached.ts < 15 * 60 * 1000) {
@@ -1285,13 +1030,17 @@ export default function Inicio() {
         return;
       }
     } catch { /* ignore */ }
+    if (changedCity) setWeather({ temp:null, apparent:null, humidity:null, code:0, wind:null, hourly:[], daily:[], offline:false });
 
     const unitParam = weatherUnit === 'F' ? '&temperature_unit=fahrenheit' : '';
     const url = `https://api.open-meteo.com/v1/forecast?latitude=${activeCity.lat}&longitude=${activeCity.lon}&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m&hourly=temperature_2m,weather_code,precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min&forecast_days=6&timezone=auto${unitParam}`;
-    fetch(url)
+    const request = new AbortController();
+    const timeout = setTimeout(() => request.abort(), 10000);
+    let active = true;
+    fetch(url, { signal: request.signal })
       .then(r => (r.ok ? r.json() : Promise.reject(new Error('HTTP ' + r.status))))
       .then(json => {
-        if (!alive || !json?.current) return;
+        if (!active || !json?.current) return;
 
         // Parse 8 hourly points (every 3h from next hour onward)
         const hourlySteps: WeatherHourStep[] = [];
@@ -1350,17 +1099,21 @@ export default function Inicio() {
         } catch { /* ignore */ }
       })
       .catch(() => {
-        if (!alive) return;
+        if (!active) return;
         setWeather(prev => ({ ...prev, offline: true }));
-      });
+      })
+      .finally(() => clearTimeout(timeout));
     return () => {
-      alive = false;
+      active = false;
+      clearTimeout(timeout);
+      request.abort();
     };
-  }, [activeCity.id, activeCity.lat, activeCity.lon, weatherUnit]);
+  }, [activeCity.id, activeCity.lat, activeCity.lon, weatherUnit, showWeather, weatherRefresh]);
 
   useEffect(() => {
     let alive = true;
     let request = 0;
+    let boundary: ReturnType<typeof setTimeout> | undefined;
     const refresh = async () => {
       const token = ++request;
       try {
@@ -1368,36 +1121,45 @@ export default function Inicio() {
         if (!alive || token !== request) return;
         const sessions = (plannedSessions || []).map(s => mapSessionToGoal(s, courses)).filter(Boolean) as GoalEvent[];
         const all = [...events, ...sessions];
-        const todayStr = format(new Date(), 'yyyy-MM-dd');
+        const now = new Date();
+        const dayStart = parseISO(todayKey);
         const todayOcc = all
-          .map(e => nextOccurrence(e))
-          .filter((e): e is any => Boolean(e && e.date === todayStr))
+          .map(e => nextOccurrence(e, dayStart))
+          .filter((e): e is GoalEvent => Boolean(e && e.date === todayKey))
           .sort((a, b) => (a.startTime || '').localeCompare(b.startTime || ''));
-        setTodayPlannerEvents(todayOcc);
+        setTodayPlannerEvents(old => JSON.stringify(old) === JSON.stringify(todayOcc) ? old : todayOcc);
 
         const selection = readFeatured();
-        const upcoming = all.filter(e => e.id !== selection.id).map(e => nextOccurrence(e)).filter(Boolean) as GoalEvent[];
+        const upcoming = all.filter(e => e.id !== selection.id).map(e => nextOccurrence(e, now)).filter(Boolean) as GoalEvent[];
         const sorted = upcoming
           .sort((a, b) => a.date.localeCompare(b.date) || (a.startTime || '').localeCompare(b.startTime || ''))
           .slice(0, 5);
         setUpcomingEvents(old => (JSON.stringify(old) === JSON.stringify(sorted) ? old : sorted));
         const source = all.find(e => e.id === selection.id) || selection.event;
-        const chosen = selection.id && source ? ((nextOccurrence(source) || source) as GoalEvent) : null;
+        const featuredOccurrence = source ? nextOccurrence(source, now) : null;
+        const chosen = selection.id && source ? (featuredOccurrence || source) as GoalEvent : null;
         setGoalEvent(old => (JSON.stringify(old) === JSON.stringify(chosen) ? old : chosen));
+
+        const nextStart = Math.min(...[...sorted, featuredOccurrence]
+          .filter(event => event?.date === todayKey && event.startTime && !event.allDay)
+          .map(event => new Date(`${event!.date}T${event!.startTime}`).getTime())
+          .filter(time => Number.isFinite(time) && time >= now.getTime()));
+        clearTimeout(boundary);
+        if (Number.isFinite(nextStart)) {
+          boundary = setTimeout(() => { void refresh(); }, Math.max(100, nextStart - Date.now() + 100));
+        }
       } catch { /* preserve last displayed */ }
     };
-    void hydrateFeatured().then(refresh);
-    void refresh();
-    const timer = setInterval(() => { void refresh(); }, 60000);
+    void hydrateFeatured().then(() => { if (alive) void refresh(); });
     window.addEventListener(FEATURED_CHANGED, refresh);
     window.addEventListener(PLANNER_CHANGED, refresh);
     return () => {
       alive = false;
-      clearInterval(timer);
+      clearTimeout(boundary);
       window.removeEventListener(FEATURED_CHANGED, refresh);
       window.removeEventListener(PLANNER_CHANGED, refresh);
     };
-  }, [plannedSessions, courses]);
+  }, [plannedSessions, courses, todayKey]);
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>;
@@ -1465,26 +1227,23 @@ export default function Inicio() {
     return grid;
   }, [weeklyStudyTime, settings?.dailyGoal, settings?.dailyGoalHistory, settings?.initialDailyGoal, format(ct, 'yyyy-MM-dd')]);
 
-  // Current week 7-day study rhythm (Mon..Sun)
   const weeklyRhythm = useMemo(() => {
-    const mon = startOfWeek(ct, { weekStartsOn: 1 });
-    const labels = ['L', 'M', 'X', 'J', 'V', 'S', 'D'];
-    const days = labels.map((lbl, i) => {
-      const d = addDays(mon, i);
-      const str = format(d, 'yyyy-MM-dd');
-      const sec = weeklyStudyTime[str] || 0;
-      const mins = Math.round(sec / 60);
-      return { lbl, str, sec, mins, isToday: str === format(ct, 'yyyy-MM-dd') };
-    });
-    const totalSec = days.reduce((sum, d) => sum + d.sec, 0);
-    const activeDays = days.filter(d => d.sec > 0).length;
-    const weeklyGoalMin = (settings?.dailyGoal ?? 240) * 7;
-    const weekPct = weeklyGoalMin > 0 ? Math.min(999, Math.round(((totalSec / 60) / weeklyGoalMin) * 100)) : 0;
-    const weekRange = `${format(mon, "d 'de' MMMM", { locale: es })} — ${format(addDays(mon, 6), "d 'de' MMMM", { locale: es })}`;
-    return { days, totalSec, activeDays, weeklyGoalMin, weekPct, weekRange };
-  }, [weeklyStudyTime, settings?.dailyGoal, ct]);
+    const monday = startOfWeek(parseISO(todayKey), { weekStartsOn: 1 });
+    const seconds = Array.from({ length: 7 }, (_, index) => weeklyStudyTime[format(addDays(monday, index), 'yyyy-MM-dd')] || 0);
+    return { totalSec: seconds.reduce((sum, day) => sum + day, 0), activeDays: seconds.filter(day => day > 0).length };
+  }, [weeklyStudyTime, todayKey]);
 
   const activeTasks = useMemo(() => tasks.filter(t => t.status !== 'completado'), [tasks]);
+  const showDeadlines = bento.widgets.some(widget => widget.enabled && widget.id === 'entregas_semana');
+  const upcomingDeadlines = useMemo(() => {
+    if (!showDeadlines) return [];
+    const end = format(addDays(parseISO(todayKey), 7), 'yyyy-MM-dd');
+    return activeTasks.flatMap(task => {
+      const date = task.dueDate?.slice(0, 10);
+      return date && /^\d{4}-\d{2}-\d{2}$/.test(date) && date >= todayKey && date < end &&
+        Number.isFinite(parseISO(date).getTime()) ? [{ task, date }] : [];
+    }).sort((a,b) => a.date.localeCompare(b.date));
+  }, [activeTasks, showDeadlines, todayKey]);
   const recentNotes = useMemo(
     () => notes.filter(n => !n.deletedAt && !n.isCoursePrivate && (n.title || n.content)).slice(0, 6),
     [notes]
@@ -1561,12 +1320,12 @@ export default function Inicio() {
   }, []);
 
   // Real-time schedule blocks (combines Schedule Profiles + today's planner sessions/events)
-  const scheduleTimeline = useMemo(() => {
+  const scheduleData = useMemo(() => {
     const profile =
       scheduleStore.profiles.find(p => p.id === scheduleStore.activeProfileId) ||
       scheduleStore.profiles[0];
-    const dayIdx = ct.getDay() === 0 ? 6 : ct.getDay() - 1;
-    const nowMin = ct.getHours() * 60 + ct.getMinutes();
+    const weekday = parseISO(todayKey).getDay();
+    const dayIdx = (weekday + 6) % 7;
 
     type Slot = {
       id: string;
@@ -1578,7 +1337,7 @@ export default function Inicio() {
       color: string;
       sub?: string;
       coverImage?: string;
-      courseName?: string;
+      courseId?: string;
     };
     const slots: Slot[] = [];
 
@@ -1598,7 +1357,7 @@ export default function Inicio() {
           color: blk.color || linkedCourse?.color || 'var(--accent)',
           sub: blk.room || linkedCourse?.name || profile?.name || 'Horario semanal',
           coverImage: blk.coverImage,
-          courseName: linkedCourse?.name,
+          courseId: linkedCourse?.id,
         });
       }
     }
@@ -1625,22 +1384,11 @@ export default function Inicio() {
     }
 
     slots.sort((a, b) => a.startMin - b.startMin);
-    const currentIdx = slots.findIndex(s => nowMin >= s.startMin && nowMin < s.endMin);
-    const nextIdx = slots.findIndex(s => s.startMin > nowMin);
-    const current = currentIdx >= 0 ? slots[currentIdx] : null;
-    const next = nextIdx >= 0 ? slots[nextIdx] : null;
-
-    // Context window of up to 4 cards (previous + current/next + upcoming)
-    let windowSlots = slots.slice(0, 4);
-    if (slots.length > 4) {
-      const anchor = currentIdx >= 0 ? currentIdx : nextIdx >= 0 ? nextIdx : slots.length - 1;
-      const startSlice = Math.max(0, Math.min(slots.length - 4, anchor - 1));
-      windowSlots = slots.slice(startSlice, startSlice + 4);
-    }
-
-    const freeTemp = resolveFreeTimeTemporality(profile, ct);
-    return { slots, windowSlots, current, next, nowMin, activeProfile: profile, freeTemp };
-  }, [ct, todayPlannerEvents, scheduleStore, courses]);
+    return { slots, profile };
+  }, [todayKey, todayPlannerEvents, scheduleStore, courses]);
+  const nowMin = ct.getHours() * 60 + ct.getMinutes();
+  const activeSlot = scheduleData.slots.find(slot => nowMin >= slot.startMin && nowMin < slot.endMin);
+  const nextSlot = scheduleData.slots.find(slot => slot.startMin > nowMin);
 
   const pluginsState = usePluginsStore();
   const hasMetricsPlugin = pluginsState.isInstalled('plugin_metricas_informes');
@@ -1654,13 +1402,17 @@ export default function Inicio() {
   const bentoRef = useRef(bento);
   bentoRef.current = bento;
 
+  const [gridWidthPx, setGridWidthPx] = useState<number>(() => (typeof window !== 'undefined' ? Math.max(360, window.innerWidth - 110) : 1200));
   useEffect(() => {
     const el = gridRef.current;
     if (!el) return;
+    let raf = 0;
     const measure = (width: number) => {
       if (!Number.isFinite(width) || width <= 0) return;
-      const cols = width >= 840 ? 12 : width >= 500 ? 6 : 2;
+      const cols = width >= 960 ? 12 : width >= 640 ? 6 : width >= 420 ? 2 : 1;
+      const snappedW = Math.round(width / 24) * 24;
       setActiveCols(prev => (prev === cols ? prev : cols));
+      setGridWidthPx(prev => (prev === snappedW ? prev : snappedW));
     };
     measure(el.getBoundingClientRect().width);
     if (typeof ResizeObserver === 'undefined') {
@@ -1670,10 +1422,14 @@ export default function Inicio() {
     }
     const ro = new ResizeObserver(entries => {
       const w = entries[0]?.contentRect?.width ?? el.getBoundingClientRect().width;
-      measure(w);
+      if (raf) cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => measure(w));
     });
     ro.observe(el);
-    return () => ro.disconnect();
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+      ro.disconnect();
+    };
   }, []);
 
   const [dragState, setDragState] = useState<{
@@ -1689,10 +1445,12 @@ export default function Inicio() {
   useEffect(() => {
     const onToggle = (e: Event) => {
       const detail = (e as CustomEvent<{ force?: boolean }>).detail;
-      setEditMode(prev => (typeof detail?.force === 'boolean' ? detail.force : !prev));
+      const requested = consumeHomeGridEditRequest();
+      setEditMode(prev => requested || (typeof detail?.force === 'boolean' ? detail.force : !prev));
       setContextMenu(null);
     };
     window.addEventListener(HOME_GRID_EDIT_EVENT, onToggle);
+    if (consumeHomeGridEditRequest()) setEditMode(true);
     return () => window.removeEventListener(HOME_GRID_EDIT_EVENT, onToggle);
   }, []);
 
@@ -1729,7 +1487,8 @@ export default function Inicio() {
     const computeTarget = (clientX: number, clientY: number) => {
       const rect = gridRef.current?.getBoundingClientRect();
       const totalWidth = rect?.width || 1000;
-      const cols = Math.max(2, activeColsRef.current || GRID_COLS);
+      const cols = activeColsRef.current;
+
       const colScale = GRID_COLS / cols;
       const curGX = rect ? clientX - rect.left : clientX;
       const curGY = rect ? clientY - rect.top : clientY;
@@ -1737,7 +1496,7 @@ export default function Inicio() {
       const colStep = colWidth + gridGap;
       const rowStep = GRID_ROW_HEIGHT + gridGap;
       const dColsVisual = Math.round((curGX - startGX) / colStep);
-      const dCols = Math.round(dColsVisual * colScale);
+      const dCols = cols === 1 ? 0 : Math.round(dColsVisual * colScale);
       const dRows = Math.round((curGY - startGY) / rowStep);
 
       if (mode === 'move') {
@@ -1793,6 +1552,9 @@ export default function Inicio() {
 
     const onUp = () => {
       const finalTarget = latestTargetRef.current || dragState.target;
+      latestTargetRef.current = null;
+      setDragState(null);
+      if (orig.x === finalTarget.x && orig.y === finalTarget.y && orig.w === finalTarget.w && orig.h === finalTarget.h) return;
       const curBento = bentoRef.current;
       const resolved = resolveGridLayout(
         curBento.widgets.map(w => (w.id === activeId ? { ...w, ...finalTarget } : w)),
@@ -1805,17 +1567,21 @@ export default function Inicio() {
         layoutMode: 'custom',
         customWidgets: resolved.map(item => ({ ...item })),
       });
+    };
+    const onCancel = () => {
       latestTargetRef.current = null;
       setDragState(null);
     };
 
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
-    window.addEventListener('pointercancel', onUp);
+    window.addEventListener('pointercancel', onCancel);
+    window.addEventListener('blur', onCancel);
     return () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('pointercancel', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+      window.removeEventListener('blur', onCancel);
     };
   }, [dragState?.id, dragState?.mode, gridGap, commitBento]);
 
@@ -1871,26 +1637,8 @@ export default function Inicio() {
 
   const toggleWidgetInEdit = (id: BentoWidgetId) => {
     const current = bentoRef.current;
-    const enabledCount = current.widgets.filter(w => w.enabled).length;
-    const cur = current.widgets.find(w => w.id === id);
-    if (!cur) return;
-    if (cur.enabled && enabledCount <= 1) return;
-    const meta = BENTO_WIDGET_CATALOG.find(c => c.id === id);
-    let next = current.widgets.map(w => {
-      if (w.id !== id) return w;
-      if (w.enabled) return { ...w, enabled: false };
-      const tw = w.w || meta?.defaultRect.w || 4;
-      const th = w.h || meta?.defaultRect.h || 3;
-      const slot = findFirstFreeSlot(current.widgets.filter(x => x.enabled), tw, th);
-      return { ...w, enabled: true, x: slot.x, y: slot.y, w: tw, h: th };
-    });
-    next = resolveGridLayout(next, !cur.enabled ? id : undefined);
-    commitBento({
-      ...current,
-      widgets: next,
-      layoutMode: 'custom',
-      customWidgets: next.map(item => ({ ...item })),
-    });
+    const next = toggleHomeWidget(current, id);
+    if (next !== current) commitBento(next);
   };
 
   const resizeWidgetStep = (id: BentoWidgetId, dw: number, dh: number) => {
@@ -1929,8 +1677,8 @@ export default function Inicio() {
     [notes]
   );
 
-  const renderWidgetBody = (id: BentoWidgetId, w: number, h: number) => {
-    const maxTaskItems = h <= 3 ? 2 : h <= 4 ? 3 : h <= 6 ? 4 : Math.min(8, h - 1);
+  const renderWidgetBody = (id: BentoWidgetId, w: number, h: number, widgetPx = 480) => {
+    const maxTaskItems = h <= 4 ? 2 : h <= 5 ? 3 : h <= 7 ? 4 : Math.min(8, h - 2);
     const maxListItems = h <= 2 ? 1 : h <= 3 ? 2 : h <= 4 ? 3 : h <= 6 ? 4 : Math.min(7, h - 1);
 
     // ─── 0A. KPI TAREAS PENDIENTES (Exact Image #1 Top-Left Tile) ───
@@ -2039,473 +1787,265 @@ export default function Inicio() {
 
     // ─── 1. HORARIO HORIZONTAL EN TIEMPO REAL (Smart Schedule Profiles) ───
     if (id === 'horario_tiempo_real') {
-      const { slots, nowMin, freeTemp } = scheduleTimeline;
-      const nowLabel = format(ct, 'HH:mm');
-      const maxSlots = w <= 5 ? 1 : w <= 7 ? 2 : w <= 9 ? 3 : 4;
-      const currentIdx = slots.findIndex(s => nowMin >= s.startMin && nowMin < s.endMin);
-      const nextIdx = slots.findIndex(s => s.startMin > nowMin);
-      const anchor = currentIdx >= 0 ? currentIdx : nextIdx >= 0 ? nextIdx : Math.max(0, slots.length - 1);
-      const visibleSlots = (() => {
-        if (slots.length <= maxSlots) return slots;
-        const leftPad = maxSlots >= 3 ? 1 : 0;
-        const start = Math.max(0, Math.min(slots.length - maxSlots, anchor - leftPad));
-        return slots.slice(start, start + maxSlots);
-      })();
-      const isShort = h <= 2;
+      const { slots, profile } = scheduleData;
+      const maxSlots = widgetPx < 430 ? 1 : widgetPx < 655 ? 2 : widgetPx < 920 ? 3 : 4;
+      const anchor = activeSlot || nextSlot || slots[slots.length - 1];
+      const first = anchor ? slots.indexOf(anchor) : 0;
+      const visibleSlots = slots.slice(first, first + maxSlots);
+      const openSchedule = () => openScheduleEditor(setNavigateTo);
+      const freeTime = resolveFreeTimeTemporality(profile, ct);
 
       return (
-        <div className={`west-frame-schedule ${isShort ? 'is-short' : ''}`}>
-          <div className="west-frame-schedule-head">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flexWrap: 'wrap' }}>
-              <h2 className="west-frame-section-h2" style={isShort ? { fontSize: 14.5 } : undefined}>Horario</h2>
-              {w >= 6 && !isShort && (
-                <span className="west-frame-schedule-day">
-                  {(() => {
-                    const s = format(ct, "EEEE, d 'de' MMMM", { locale: es });
-                    return s.charAt(0).toUpperCase() + s.slice(1);
-                  })()}
-                </span>
-              )}
-              {scheduleStore.profiles.length > 1 && (
-                scheduleStore.profiles.length > 4 ? (
-                  <select
-                    aria-label="Seleccionar horario activo"
-                    value={scheduleStore.activeProfileId}
-                    onChange={e => {
-                      const next = { ...scheduleStore, activeProfileId: e.target.value };
-                      setScheduleStore(next);
-                      saveScheduleStore(next);
-                    }}
-                    style={{
-                      height: 24,
-                      padding: '0 8px',
-                      borderRadius: 999,
-                      fontSize: 11,
-                      fontWeight: 560,
-                      border: '1px solid var(--line)',
-                      background: 'var(--surface-1)',
-                      color: 'var(--ink)',
-                      cursor: 'pointer',
-                    }}
-                  >
-                    {scheduleStore.profiles.map(p => (
-                      <option key={p.id} value={p.id}>{p.name}</option>
-                    ))}
-                  </select>
-                ) : (
-                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                    {scheduleStore.profiles.map(p => {
-                      const active = p.id === scheduleStore.activeProfileId;
-                      return (
-                        <button
-                          key={p.id}
-                          type="button"
-                          className="unstyled-btn"
-                          onClick={() => {
-                            const next = { ...scheduleStore, activeProfileId: p.id };
-                            setScheduleStore(next);
-                            saveScheduleStore(next);
-                          }}
-                          style={{
-                            padding: '2px 8px',
-                            borderRadius: 999,
-                            fontSize: 10.5,
-                            fontWeight: active ? 620 : 500,
-                            border: active ? '1px solid var(--accent)' : '1px solid var(--line-soft)',
-                            background: active ? 'color-mix(in srgb, var(--accent) 14%, transparent)' : 'var(--surface-1)',
-                            color: active ? 'var(--ink)' : 'var(--ink-3)',
-                            cursor: 'pointer',
-                          }}
-                        >
-                          {p.name}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )
-              )}
+        <section className="west-home-schedule" aria-label="Horario de hoy">
+          <header className="west-home-schedule-head">
+            <div>
+              <h2><CalendarClock size={15} aria-hidden="true" />Horario de hoy</h2>
+              {widgetPx >= 380 && <time dateTime={todayKey}>{format(ct, 'EEE d MMM', { locale: es })}</time>}
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'nowrap', flexShrink: 0 }}>
-              <button
-                type="button"
-                className="west-frame-pill-btn unstyled-btn"
-                onClick={() => window.dispatchEvent(new Event('apheka:toggle-schedule-preview'))}
-              >
-                <CalendarClock size={12.5} />
-                <span>{w <= 5 || isShort ? 'Horario' : 'Ver horario'}</span>
+            <div className="west-home-schedule-actions">
+              {scheduleStore.profiles.length > 1 && (
+                <WestSelect compact ariaLabel="Seleccionar horario activo" value={scheduleStore.activeProfileId}
+                  style={{ minWidth: 0, maxWidth: 120, height: 25, minHeight: 25 }}
+                  options={scheduleStore.profiles.map(p => ({ value: p.id, label: p.name }))}
+                  onChange={val => {
+                    const next = { ...scheduleStore, activeProfileId: val };
+                    setScheduleStore(next);
+                    saveScheduleStore(next);
+                  }} />
+              )}
+              <button type="button" className="west-frame-pill-btn unstyled-btn" aria-label="Ver horario completo" onClick={openSchedule}>
+                <span>Ver horario</span><ArrowUpRight size={13} aria-hidden="true" />
               </button>
             </div>
-          </div>
+          </header>
 
           {visibleSlots.length > 0 ? (
-            <div className="west-frame-timeline-track">
+            <div className="west-home-schedule-slots" style={{ gridTemplateColumns: `repeat(${visibleSlots.length}, minmax(0, 1fr))` }}>
               {visibleSlots.map(slot => {
-                const isLive = nowMin >= slot.startMin && nowMin < slot.endMin;
-                const isPast = nowMin >= slot.endMin;
-                const isNext = !isLive && scheduleTimeline.next?.id === slot.id;
-                const pct = isLive
-                  ? Math.min(96, Math.max(4, Math.round(((nowMin - slot.startMin) / Math.max(1, slot.endMin - slot.startMin)) * 100)))
-                  : 0;
-                const hideStartForNow = isLive && pct < 24;
-                const hideEndForNow = isLive && pct > 76;
-
+                const live = slot === activeSlot;
+                const status = live ? 'En curso' : slot === nextSlot ? 'Siguiente' : nowMin >= slot.endMin ? 'Terminado' : '';
+                const elapsed = nowMin - slot.startMin;
+                const duration = slot.endMin - slot.startMin;
+                const remaining = live ? slot.endMin - nowMin : slot.startMin - nowMin;
+                const relative = remaining >= 60 ? `${Math.floor(remaining / 60)} h${remaining % 60 ? ` ${remaining % 60} min` : ''}` : `${remaining} min`;
                 return (
-                  <div
-                    key={slot.id}
-                    className={`west-frame-timeline-item ${isLive ? 'is-live' : ''} ${isPast ? 'is-past' : ''} ${isNext ? 'is-next' : ''}`}
-                    style={{ '--slot-color': slot.color } as React.CSSProperties}
-                  >
-                    {!isShort && (
-                      <div className="west-frame-timeline-axis">
-                        <span style={{ opacity: hideStartForNow ? 0 : 1, transition: 'opacity 140ms' }}>{slot.start}</span>
-                        {isLive && (
-                          <span
-                            className="west-frame-now-pill"
-                            style={{ left: `clamp(24px, ${pct}%, calc(100% - 24px))` }}
-                          >
-                            {nowLabel}
-                          </span>
-                        )}
-                        <span style={{ opacity: hideEndForNow ? 0 : 1, transition: 'opacity 140ms' }}>{slot.end}</span>
-                      </div>
-                    )}
-                    <div
-                      className="west-frame-timeline-card"
-                      style={
-                        slot.coverImage
-                          ? {
-                              backgroundImage: `linear-gradient(135deg, color-mix(in srgb, var(--canvas) 84%, transparent) 0%, color-mix(in srgb, var(--canvas) 62%, transparent) 100%), url("${slot.coverImage}")`,
-                              backgroundSize: 'cover',
-                              backgroundPosition: 'center',
-                            }
-                          : undefined
-                      }
-                    >
-                      {isLive && (
-                        <div className="west-frame-live-cursor" style={{ left: `${pct}%` }} aria-hidden="true" />
-                      )}
-                      <div className="west-frame-timeline-meta">
-                        <span className="west-frame-timeline-dot" />
-                        <span>{isShort ? `${slot.start}–${slot.end}` : `Hoy · ${slot.start}–${slot.end}`}</span>
-                        {isLive && (
-                          <span className="west-frame-ahora-badge">
-                            Ahora · {Math.max(1, slot.endMin - nowMin)}m
-                          </span>
-                        )}
-                        {isNext && <span className="west-frame-next-badge">Próximo</span>}
-                      </div>
-                      <div className="west-frame-timeline-title" title={slot.title}>{slot.title}</div>
-                      {!isShort && (
-                        <div className="west-frame-timeline-sub">
-                          {slot.sub || 'Bloque de estudio'}
-                        </div>
-                      )}
-                      {isLive && (
-                        <div className="west-frame-timeline-progress">
-                          <div style={{ width: `${pct}%` }} />
-                        </div>
-                      )}
-                    </div>
-                  </div>
+                  <button type="button" key={slot.id} className="west-home-schedule-slot unstyled-btn" data-live={live}
+                    style={{ '--slot-color': slot.color } as React.CSSProperties} title={slot.title}
+                    onClick={() => slot.courseId && navigateToCourse ? navigateToCourse(slot.courseId) : openSchedule()}>
+                    <span className="west-home-schedule-meta">
+                      {fmtClock(slot.start, timeFormat)} – {fmtClock(slot.end, timeFormat)}
+                      {status && <span>{status}</span>}
+                    </span>
+                    <strong>{slot.title}</strong>
+                    {remaining > 0 && (live || slot === nextSlot) ? <small>{live ? 'Quedan ' : 'En '}{relative}</small> : h > 2 && <small>{slot.sub}</small>}
+                    {live && duration > 0 && <progress className="west-home-progress" aria-label="Progreso del bloque en curso" value={elapsed} max={duration}/>}
+                    {slot.coverImage && widgetPx >= 430 && <span className="west-home-schedule-cover" style={{
+                      backgroundImage: `url(${JSON.stringify(slot.coverImage)})`,
+                    }} aria-hidden="true" />}
+                  </button>
                 );
               })}
             </div>
           ) : (
-            <div
-              className="west-frame-timeline-empty"
-              style={{
-                ...(isShort ? { padding: '8px 12px', gap: 10 } : {}),
-                ...(freeTemp.coverImage
-                  ? {
-                      backgroundImage: `linear-gradient(135deg, color-mix(in srgb, var(--canvas) 82%, transparent), color-mix(in srgb, var(--canvas) 62%, transparent)), url("${freeTemp.coverImage}")`,
-                      backgroundSize: 'cover',
-                      backgroundPosition: 'center',
-                      borderStyle: 'solid',
-                    }
-                  : {}),
-              }}
-            >
-              <div style={{ minWidth: 0 }}>
-                <strong>{freeTemp.period}</strong>
-                {!isShort && (
-                  <span>
-                    {savedScheduleImagesCount > 0
-                      ? `${freeTemp.message} · ${savedScheduleImagesCount === 1 ? '1 horario guardado' : `${savedScheduleImagesCount} horarios guardados`}`
-                      : freeTemp.message}
-                  </span>
-                )}
-              </div>
-              <button
-                type="button"
-                className="btn-secondary"
-                style={{ height: isShort ? 26 : 30, fontSize: 11.5, flexShrink: 0 }}
-                onClick={() => window.dispatchEvent(new Event('apheka:toggle-schedule-preview'))}
-              >
-                {savedScheduleImagesCount > 0 ? 'Abrir horario' : 'Ver horario'}
-              </button>
+            <div className="west-home-schedule-empty">
+              <strong>{freeTime.period}</strong>
+              <small>{savedScheduleImagesCount > 0 ? 'Hay horarios guardados' : freeTime.message}</small>
+              {freeTime.coverImage && widgetPx >= 430 && <span className="west-home-schedule-cover" style={{
+                backgroundImage: `url(${JSON.stringify(freeTime.coverImage)})`,
+              }} aria-hidden="true" />}
             </div>
           )}
-        </div>
+        </section>
       );
     }
 
-    // ─── 2. CLIMA LOCAL (Rediseño ultra-minimalista West: limpio, sereno y preciso) ───
     if (id === 'clima_hora') {
-      const cond = weatherCondition(weather.code);
-      const CondIcon = cond.Icon;
-      const cityLocalTime = formatCityTime(ct, activeCity.timezone);
-      const todayRange = weather.daily[0];
-      const handleQuickCityChange = (val: string) => {
-        if (val === 'custom') return;
-        commitBento({ ...bento, weatherCityId: val, customWeatherCity: null });
-      };
-      const renderCityOptions = () => (
-        <>
-          {bento.customWeatherCity && (
-            <option value="custom">
-              {bento.customWeatherCity.name}
-              {bento.customWeatherCity.country ? ` (${bento.customWeatherCity.country})` : ''}
-            </option>
-          )}
-          {WEATHER_CITIES.map(c => (
-            <option key={c.id} value={c.id}>
-              {c.id === 'auto' ? `${autoCity.name} (Auto)` : c.name}
-            </option>
-          ))}
-        </>
-      );
-
-      // Compact calm card (w <= 7)
-      if (w <= 7) {
-        return (
-          <div
-            style={{
-              position: 'relative',
-              display: 'flex',
-              flexDirection: 'column',
-              justifyContent: 'space-between',
-              height: '100%',
-              gap: h <= 2 ? 4 : 8,
-              minHeight: 0,
-            }}
-          >
-            {/* Top row: quiet location selector + crisp local time */}
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, minWidth: 0 }}>
-              <div
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 5,
-                  minWidth: 0,
-                  flex: '0 1 auto',
-                  maxWidth: '72%',
-                }}
-              >
-                <MapPin size={11} style={{ color: 'var(--accent)', flexShrink: 0, opacity: 0.9 }} />
-                <select
-                  aria-label="Ciudad del clima"
-                  className="unstyled-input west-weather-city-select"
-                  style={{ fontSize: 12, fontWeight: 560, color: 'var(--ink-2)' }}
-                  value={selectedCityId}
-                  onChange={e => handleQuickCityChange(e.target.value)}
-                >
-                  {renderCityOptions()}
-                </select>
-              </div>
-              <span
-                style={{
-                  fontFamily: 'var(--font-mono)',
-                  fontSize: 11,
-                  fontWeight: 520,
-                  color: 'var(--ink-3)',
-                  flexShrink: 0,
-                  letterSpacing: '0.02em',
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                {cityLocalTime}
-              </span>
-            </div>
-
-            {/* Center: clean temperature + weather icon + concise condition & range */}
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, minWidth: 0 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
-                <CondIcon
-                  size={h <= 2 ? 22 : 28}
-                  strokeWidth={1.55}
-                  style={{ color: 'var(--accent)', flexShrink: 0 }}
-                />
-                <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
-                  <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
-                    <strong
-                      style={{
-                        fontSize: h <= 2 ? 26 : 34,
-                        fontWeight: 650,
-                        color: 'var(--ink)',
-                        lineHeight: 0.95,
-                        letterSpacing: '-0.04em',
-                        fontVariantNumeric: 'tabular-nums',
-                      }}
-                    >
-                      {weather.temp !== null ? `${weather.temp}°` : '—°'}
-                    </strong>
-                    <span style={{ fontSize: 11, fontFamily: 'var(--font-mono)', color: 'var(--ink-3)' }}>
-                      {weatherUnit}
-                    </span>
-                  </div>
-                  <span
-                    style={{
-                      fontSize: 11.5,
-                      fontWeight: 480,
-                      color: 'var(--ink-2)',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap',
-                    }}
-                  >
-                    {weather.offline && weather.temp === null ? 'Sin conexión' : cond.label}
-                  </span>
-                </div>
-              </div>
-
-              {todayRange && (
-                <div
-                  style={{
-                    display: 'flex',
-                    flexDirection: 'column',
-                    alignItems: 'flex-end',
-                    gap: 1,
-                    fontFamily: 'var(--font-mono)',
-                    fontSize: 10.5,
-                    color: 'var(--ink-3)',
-                    flexShrink: 0,
-                  }}
-                >
-                  <span style={{ color: 'var(--ink-2)', fontWeight: 560 }}>{todayRange.max}°</span>
-                  <span style={{ opacity: 0.72 }}>{todayRange.min}°</span>
-                </div>
-              )}
-            </div>
-
-            {/* Subtle single hairline footer when tall (h >= 3) */}
-            {h >= 3 && (
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 8,
-                  paddingTop: 7,
-                  borderTop: '1px solid var(--line-soft)',
-                  fontFamily: 'var(--font-mono)',
-                  fontSize: 10.5,
-                  color: 'var(--ink-3)',
-                }}
-              >
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }} title="Humedad">
-                  <Droplets size={11} style={{ opacity: 0.75 }} />
-                  {weather.humidity !== null ? `${weather.humidity}%` : '—%'}
-                </span>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }} title="Viento">
-                  <Wind size={11} style={{ opacity: 0.75 }} />
-                  {weather.wind !== null ? `${weather.wind} km/h` : '—'}
-                </span>
-                <span title="Sensación térmica">
-                  {weather.apparent !== null ? `Sens. ${weather.apparent}°` : activeCity.country || 'Local'}
-                </span>
-              </div>
-            )}
-          </div>
-        );
-      }
-
-      // Wide calm strip if user manually expands Clima to w >= 8
-      const forecastDays = activeCols <= 6 ? weather.daily.slice(0, 2) : weather.daily.slice(0, 3);
+      const condition = weatherCondition(weather.code);
+      const WeatherIcon = condition.Icon;
+      const range = weather.daily[0];
+      const cityTime = formatCityTime(ct, activeCity.timezone, timeFormat);
+      const deviceTime = fmtClock(format(ct, 'HH:mm'), timeFormat);
+      const options = [
+        ...(bento.customWeatherCity ? [{ value: 'custom', label: bento.customWeatherCity.name }] : []),
+        ...WEATHER_CITIES.map(city => ({ value: city.id, label: city.id === 'auto' ? autoCity.name : city.name })),
+      ];
       return (
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            height: '100%',
-            gap: activeCols <= 6 ? 12 : 20,
-            minWidth: 0,
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 14, minWidth: 0, flex: '1 1 auto' }}>
-            <CondIcon size={26} strokeWidth={1.55} style={{ color: 'var(--accent)', flexShrink: 0 }} />
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0, flex: '1 1 auto' }}>
-              <div style={{ display: 'flex', alignItems: 'baseline', gap: 9, whiteSpace: 'nowrap' }}>
-                <strong style={{ fontSize: 28, fontWeight: 650, color: 'var(--ink)', lineHeight: 0.98, letterSpacing: '-0.035em', fontVariantNumeric: 'tabular-nums' }}>
-                  {weather.temp !== null ? `${weather.temp}°${weatherUnit}` : '—°'}
-                </strong>
-                <span style={{ fontSize: 12, fontWeight: 500, color: 'var(--ink-2)' }}>
-                  {weather.offline && weather.temp === null ? 'Sin conexión' : cond.label}
-                </span>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, whiteSpace: 'nowrap' }}>
-                <MapPin size={11} style={{ color: 'var(--accent)', flexShrink: 0, opacity: 0.9 }} />
-                <select
-                  aria-label="Ciudad del clima"
-                  className="unstyled-input west-weather-city-select"
-                  style={{ minWidth: 0, maxWidth: 165, flexShrink: 1, fontWeight: 540, color: 'var(--ink-2)' }}
-                  value={selectedCityId}
-                  onChange={e => handleQuickCityChange(e.target.value)}
-                >
-                  {renderCityOptions()}
-                </select>
-                <span style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5, color: 'var(--ink-3)', whiteSpace: 'nowrap', flexShrink: 0 }}>
-                  · {cityLocalTime}
-                </span>
-              </div>
+        <section className="west-home-weather" aria-label="Clima local">
+          <header className="west-home-weather-place">
+            <MapPin size={13} aria-hidden="true"/>
+            <WestSelect compact ariaLabel="Ciudad del clima" value={selectedCityId} options={options}
+              style={{ flex: '0 1 auto', minWidth: 0, maxWidth: '100%', height: 24, minHeight: 24, paddingInline: 4, background: 'transparent', borderColor: 'transparent' }}
+              onChange={value => {
+                if (value !== 'custom') commitBento({ ...bento, weatherCityId: value, customWeatherCity: null });
+              }} />
+            {cityTime !== deviceTime && <time aria-label={`Hora en ${activeCity.name}`}>{cityTime}</time>}
+          </header>
+          <div className="west-home-weather-current">
+            <div className="west-home-weather-value" title={weather.temp === null ? undefined : condition.label}>
+              <WeatherIcon size={16} aria-hidden="true" />
+              <strong>{weather.temp === null ? '—' : `${weather.temp}°${weatherUnit}`}</strong>
+            </div>
+            <div className="west-home-weather-label">
+              <span>{weather.temp === null ? (weather.offline ? 'Sin conexión' : 'Cargando clima') : condition.label}</span>
+              {range && <small>Máx. {range.max}° · Mín. {range.min}°</small>}
             </div>
           </div>
-
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: activeCols <= 6 ? 10 : 14,
-              fontFamily: 'var(--font-mono)',
-              fontSize: 11,
-              color: 'var(--ink-3)',
-              flexShrink: 0,
-              whiteSpace: 'nowrap',
-            }}
-          >
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-              <Droplets size={11.5} /> {weather.humidity !== null ? `${weather.humidity}%` : '—%'}
-            </span>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-              <Wind size={11.5} /> {weather.wind !== null ? `${weather.wind} km/h` : '—'}
-            </span>
-            {forecastDays.map((d, i) => (
-              <span
-                key={`${d.label}-${i}`}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
-              >
-                <span>{d.label}</span>
-                <strong style={{ color: 'var(--ink)', fontWeight: 580 }}>{d.max}°</strong>
-                <span style={{ opacity: 0.7 }}>{d.min}°</span>
-              </span>
-            ))}
-          </div>
-        </div>
+          {h >= 2 && (weather.wind !== null || weather.humidity !== null) && (
+            <div className="west-home-weather-details">
+              {weather.humidity !== null && <span title="Humedad"><Droplets size={11} aria-hidden="true" />{weather.humidity}%</span>}
+              {weather.wind !== null && <span title="Viento"><Wind size={11} aria-hidden="true" />{weather.wind} km/h</span>}
+            </div>
+          )}
+          {h >= 3 && weather.daily.length > 1 && (
+            <div className="west-home-weather-forecast" aria-label="Pronóstico">
+              {weather.daily.slice(1,widgetPx < 330 ? 3 : 5).map(day => <span key={day.label}>{day.label} <strong>{day.max}°</strong><small>{day.min}°</small></span>)}
+            </div>
+          )}
+        </section>
       );
     }
 
-    // ─── 3. TAREAS PENDIENTES (Exact Image #1 compact cards when w <= 5, rich cards when wider) ───
+    if (id === 'entregas_semana') {
+      return (
+        <section className="west-home-deadlines" aria-label="Entregas de la semana">
+          <header><h2><CalendarClock size={14} aria-hidden="true"/>Entregas de la semana</h2>
+            <button type="button" className="unstyled-btn west-bento-link" onClick={()=>setNavigateTo('tareas')}>Ver tareas <ArrowUpRight size={12}/></button>
+          </header>
+          {upcomingDeadlines.length ? upcomingDeadlines.slice(0,h===2?1:Math.min(5,h)).map(({task,date})=>(
+            <button type="button" key={task.id} className="west-home-deadline unstyled-btn"
+              onClick={()=>{setFocusedTaskId(task.id);setNavigateTo('tareas');}}>
+              <span><strong>{task.title}</strong>{task.course&&<small>{task.course}</small>}</span>
+              <time dateTime={date}>{date===todayKey?'Hoy':format(parseISO(date),'EEE d', {locale:es})}</time>
+            </button>
+          )) : <p>Sin entregas en los próximos siete días.</p>}
+        </section>
+      );
+    }
+
     if (id === 'tareas_pendientes') {
       const visibleTasks = activeTasks.slice(0, maxTaskItems);
       const isCompactCard = w <= 5;
+      const submitQuickTask = () => {
+        const clean = quickTaskText.trim();
+        if (!clean) return;
+        addTask?.({
+          title: clean,
+          course: 'Sin curso',
+          courseColor: '#888888',
+          priority: 'medium',
+          urgent: false,
+          important: false,
+          estimatedMinutes: 30,
+        });
+        setQuickTaskText('');
+        setQuickTaskOpen(false);
+      };
       return (
         <div className="west-frame-tasks" style={{ gap: isCompactCard ? 10 : 12 }}>
           <div className="west-frame-card-head">
-            <span className="west-bento-label" style={{ letterSpacing: '0.07em' }}>TAREAS</span>
-            <button type="button" className="unstyled-btn west-bento-link" onClick={() => setNavigateTo?.('tareas')}>
-              Ver todas
-            </button>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <span className="west-bento-label" style={{ letterSpacing: '0.07em' }}>TAREAS</span>
+              {activeTasks.length > 0 && (
+                <span
+                  style={{
+                    fontSize: 10,
+                    fontFamily: 'var(--font-mono)',
+                    fontWeight: 620,
+                    padding: '1px 6px',
+                    borderRadius: 999,
+                    background: 'var(--surface-2)',
+                    color: 'var(--ink-2)',
+                    border: '1px solid var(--line-soft)',
+                  }}
+                >
+                  {activeTasks.length}
+                </span>
+              )}
+            </div>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <button
+                type="button"
+                className="unstyled-btn"
+                title={quickTaskOpen ? 'Cerrar entrada rápida' : 'Añadir tarea rápida'}
+                aria-label="Añadir tarea rápida"
+                onClick={() => setQuickTaskOpen(prev => !prev)}
+                style={{
+                  width: 22,
+                  height: 22,
+                  borderRadius: 6,
+                  border: quickTaskOpen ? '1px solid var(--accent)' : '1px solid var(--line)',
+                  background: quickTaskOpen ? 'color-mix(in srgb, var(--accent) 14%, transparent)' : 'var(--surface-1)',
+                  color: quickTaskOpen ? 'var(--accent)' : 'var(--ink-2)',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: 'pointer',
+                }}
+              >
+                <Plus size={12} />
+              </button>
+              <button type="button" className="unstyled-btn west-bento-link" onClick={() => setNavigateTo?.('tareas')}>
+                Ver todas
+              </button>
+            </div>
           </div>
+
+          {quickTaskOpen && (
+            <form
+              onSubmit={e => {
+                e.preventDefault();
+                submitQuickTask();
+              }}
+              style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}
+            >
+              <input
+                type="text"
+                value={quickTaskText}
+                onChange={e => setQuickTaskText(e.target.value)}
+                onKeyDown={e => {
+                  if (e.key === 'Escape') {
+                    setQuickTaskOpen(false);
+                    setQuickTaskText('');
+                  }
+                }}
+                placeholder="Nueva tarea rápida y Enter..."
+                aria-label="Título de tarea rápida"
+                autoFocus
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  height: 30,
+                  padding: '0 10px',
+                  borderRadius: 8,
+                  border: '1px solid var(--line)',
+                  background: 'var(--surface-1)',
+                  color: 'var(--ink)',
+                  fontSize: 12,
+                  outline: 'none',
+                }}
+              />
+              <button
+                type="submit"
+                className="unstyled-btn"
+                disabled={!quickTaskText.trim()}
+                style={{
+                  height: 30,
+                  padding: '0 10px',
+                  borderRadius: 8,
+                  border: 'none',
+                  background: 'var(--accent)',
+                  color: '#fff',
+                  fontSize: 11.5,
+                  fontWeight: 620,
+                  cursor: quickTaskText.trim() ? 'pointer' : 'default',
+                  opacity: quickTaskText.trim() ? 1 : 0.45,
+                  flexShrink: 0,
+                }}
+              >
+                Añadir
+              </button>
+            </form>
+          )}
 
           <div className="west-frame-task-list" style={{ gap: isCompactCard ? 7 : 8 }}>
             {visibleTasks.map(t => {
@@ -2676,14 +2216,7 @@ export default function Inicio() {
     // ─── 4. POMODORO RÁPIDO ───
     if (id === 'pomodoro_rapido') {
       return (
-        <PomodoroQuickWidget
-          setNavigateTo={setNavigateTo}
-          dailyStudyTime={dailyStudyTime}
-          dailyGoalMinutes={dailyGoalMinutes}
-          pomodoroSeconds={settings?.pomodoroTime || 1500}
-          w={w}
-          h={h}
-        />
+        <PomodoroQuickWidget setNavigateTo={setNavigateTo} />
       );
     }
 
@@ -2701,125 +2234,22 @@ export default function Inicio() {
       );
     }
 
-    // ─── 6. RACHA DIARIA (Anillo circular SVG minimalista con progreso diario) ───
     if (id === 'racha') {
-      const fillPct = todayAchieved ? 100 : Math.max(0, Math.min(100, dailyPct));
-      const isTiny = w === 1 && h === 1;
-      const isRow = h === 1 && w >= 2;
-      const isWide = w >= 3;
-      const accentTone = todayAchieved ? '#10B981' : 'var(--accent)';
-      const activeStreak = streak > 0 || fillPct > 0;
-
+      const thisWeek = heatmapData.map(row => row[row.length - 1]);
       return (
-        <div
-          className="west-racha-icon-card"
-          title={`Racha: ${streak} ${streak === 1 ? 'día' : 'días'} · ${fillPct}% de tu meta hoy`}
-          style={{
-            height: '100%',
-            padding: isTiny ? '4px 6px' : isRow ? '6px 12px' : '10px 12px',
-            display: 'flex',
-            flexDirection: isRow || isWide ? 'row' : 'column',
-            alignItems: 'center',
-            justifyContent: isWide ? 'space-between' : 'center',
-            gap: isTiny ? 4 : isRow ? 10 : 8,
-            minHeight: 0,
-            minWidth: 0,
-          }}
-        >
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: isTiny ? 5 : 8,
-              minWidth: 0,
-            }}
-          >
-            <span
-              style={{
-                width: isTiny ? 24 : 32,
-                height: isTiny ? 24 : 32,
-                borderRadius: 9,
-                background: activeStreak
-                  ? `color-mix(in srgb, ${accentTone} 14%, var(--surface-2))`
-                  : 'var(--surface-2)',
-                color: activeStreak ? accentTone : 'var(--ink-3)',
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                flexShrink: 0,
-              }}
-            >
-              <Flame size={isTiny ? 13 : 16} strokeWidth={2} />
-            </span>
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: 4, minWidth: 0 }}>
-              <strong
-                style={{
-                  fontSize: isTiny ? 18 : isRow ? 22 : 28,
-                  fontWeight: 680,
-                  lineHeight: 0.95,
-                  color: 'var(--ink)',
-                  fontVariantNumeric: 'tabular-nums',
-                  letterSpacing: '-0.035em',
-                }}
-              >
-                {streak}
-              </strong>
-              {!isTiny && (
-                <span style={{ fontSize: 11.5, fontWeight: 520, color: 'var(--ink-3)' }}>
-                  {streak === 1 ? 'día' : 'días'}
-                </span>
-              )}
-            </div>
+        <section className="west-home-streak" aria-label="Racha de estudio">
+          <header>
+            <h2><DynamicFillFlame progress={dailyPct} />Racha</h2>
+            <strong>{streak} <span>{streak === 1 ? 'día' : 'días'}</span></strong>
+          </header>
+          <div className="west-home-streak-week" role="list" aria-label="Metas de esta semana">
+            {thisWeek.map((day, index) => (
+              <span key={index} role="listitem" title={day.tooltip} aria-label={day.tooltip} data-level={day.level} />
+            ))}
           </div>
-
-          {!isTiny && (
-            <div
-              style={{
-                width: isRow || isWide ? 'auto' : '100%',
-                minWidth: isWide ? 84 : 0,
-                maxWidth: isWide ? 140 : '100%',
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: isWide ? 'flex-end' : 'center',
-                gap: 4,
-              }}
-            >
-              <div
-                style={{
-                  width: '100%',
-                  height: 3.5,
-                  borderRadius: 999,
-                  background: 'var(--surface-2)',
-                  overflow: 'hidden',
-                }}
-              >
-                <div
-                  style={{
-                    width: `${fillPct}%`,
-                    height: '100%',
-                    borderRadius: 999,
-                    background: accentTone,
-                    transition: 'width 320ms var(--ease)',
-                  }}
-                />
-              </div>
-              <span
-                style={{
-                  fontSize: 10,
-                  fontFamily: 'var(--font-mono)',
-                  color: todayAchieved ? '#10B981' : 'var(--ink-3)',
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                {todayAchieved ? 'Meta hoy ✓' : `${fillPct}% hoy`}
-              </span>
-            </div>
-          )}
-        </div>
+        </section>
       );
     }
-
     // ─── 7. ACTIVIDAD (Solo Mapa de Calor con rango persistente 2m / 4m / 6m) ───
     if (id === 'constancia') {
       const heatmapMonths: HeatmapMonths = bento.heatmapMonths === 2 || bento.heatmapMonths === 6 ? bento.heatmapMonths : 4;
@@ -2981,315 +2411,26 @@ export default function Inicio() {
 
     // ─── 8. META DIARIA (Configurable: anillo / barra / minimal) ───
     if (id === 'meta_diaria') {
-      const doneM = Math.floor(Math.max(0, dailyStudyTime) / 60);
-      const rem = Math.max(0, Math.ceil((dailyGoalMinutes * 60 - dailyStudyTime) / 60));
-      const a = todayAchieved ? '#10B981' : (settings?.accentColor || 'var(--accent)');
-      const goalStyle: DailyGoalWidgetStyle = bento.dailyGoalWidgetStyle || 'anillo';
-      const maxWeekMin = Math.max(dailyGoalMinutes, ...weeklyRhythm.days.map(d => d.mins), 30);
-
-      const renderWeeklyMiniBars = () => {
-        const goalPct = Math.max(8, Math.min(92, Math.round((dailyGoalMinutes / maxWeekMin) * 100)));
-        return (
-          <div
-            style={{
-              flex: 1,
-              minHeight: 74,
-              display: 'grid',
-              gridTemplateColumns: 'repeat(7, minmax(0, 1fr))',
-              gap: 7,
-              paddingTop: 10,
-              borderTop: '1px solid var(--line-soft)',
-              alignItems: 'stretch',
-            }}
-          >
-            {weeklyRhythm.days.map(d => {
-              const hPct = d.mins > 0 ? Math.max(12, Math.min(100, Math.round((d.mins / maxWeekMin) * 100))) : 0;
-              const met = d.mins >= dailyGoalMinutes && dailyGoalMinutes > 0;
-              return (
-                <div
-                  key={d.str}
-                  title={`${d.lbl}: ${d.mins} min (meta ${dailyGoalMinutes} min)`}
-                  style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, minWidth: 0, height: '100%' }}
-                >
-                  <div
-                    style={{
-                      position: 'relative',
-                      width: '100%',
-                      maxWidth: 26,
-                      flex: 1,
-                      minHeight: 44,
-                      borderRadius: 6,
-                      background: 'color-mix(in srgb, var(--ink) 5%, transparent)',
-                      display: 'flex',
-                      alignItems: 'flex-end',
-                      overflow: 'hidden',
-                    }}
-                  >
-                    <div
-                      aria-hidden="true"
-                      style={{
-                        position: 'absolute',
-                        left: 0,
-                        right: 0,
-                        bottom: `${goalPct}%`,
-                        borderTop: '1px dashed color-mix(in srgb, var(--ink) 22%, transparent)',
-                        pointerEvents: 'none',
-                      }}
-                    />
-                    <div
-                      style={{
-                        width: '100%',
-                        height: hPct > 0 ? `${hPct}%` : 3,
-                        borderRadius: hPct > 0 ? '6px 6px 3px 3px' : 2,
-                        background: met
-                          ? '#10B981'
-                          : d.isToday
-                            ? a
-                            : d.mins > 0
-                              ? 'color-mix(in srgb, var(--ink) 40%, transparent)'
-                              : 'color-mix(in srgb, var(--ink) 12%, transparent)',
-                        transition: 'height 300ms var(--ease)',
-                      }}
-                    />
-                  </div>
-                  <span style={{ fontSize: 10, fontFamily: 'var(--font-mono)', fontWeight: d.isToday ? 700 : 500, color: d.isToday ? 'var(--ink)' : 'var(--ink-3)' }}>
-                    {d.lbl}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        );
-      };
-
-      if (goalStyle === 'barra') {
-        const isNarrowBar = w <= 4;
-        return (
-          <div
-            onClick={() => setNavigateTo?.('estudio')}
-            role="button"
-            tabIndex={0}
-            onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setNavigateTo?.('estudio'); } }}
-            style={{
-              height: '100%',
-              display: 'flex',
-              flexDirection: 'column',
-              justifyContent: 'space-between',
-              gap: 10,
-              cursor: 'pointer',
-              minWidth: 0,
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, minWidth: 0 }}>
-              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                <span
-                  style={{
-                    width: 24,
-                    height: 24,
-                    borderRadius: 7,
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    background: 'color-mix(in srgb, var(--accent) 12%, var(--surface-2))',
-                    border: '1px solid var(--line-soft)',
-                    color: a,
-                    flexShrink: 0,
-                  }}
-                >
-                  <Target size={13} strokeWidth={1.85} />
-                </span>
-                <span className="west-bento-label" style={{ letterSpacing: '0.07em', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  META DIARIA
-                </span>
-              </div>
-              <div style={{ display: 'inline-flex', alignItems: 'baseline', gap: 3, flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>
-                <strong style={{ fontSize: isNarrowBar ? 19 : 23, fontWeight: 680, color: 'var(--ink)', lineHeight: 1, letterSpacing: '-0.03em' }}>
-                  {doneM}
-                </strong>
-                <span style={{ fontSize: 11.5, color: 'var(--ink-3)', fontFamily: 'var(--font-mono)' }}>
-                  /{dailyGoalMinutes} min
-                </span>
-              </div>
-            </div>
-
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
-              <div
-                style={{
-                  width: '100%',
-                  height: 7,
-                  borderRadius: 999,
-                  background: 'color-mix(in srgb, var(--ink) 10%, transparent)',
-                  overflow: 'hidden',
-                }}
-              >
-                <div
-                  style={{
-                    width: `${Math.max(dailyPct > 0 ? 4 : 0, dailyPct)}%`,
-                    height: '100%',
-                    borderRadius: 999,
-                    background: a,
-                    transition: 'width 420ms var(--ease)',
-                  }}
-                />
-              </div>
-
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, fontSize: 11.5 }}>
-                <span style={{ fontWeight: 560, color: todayAchieved ? '#10B981' : 'var(--ink-2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {todayAchieved ? 'Meta diaria cumplida' : `Restan ${rem} min hoy`}
-                </span>
-                <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 620, color: 'var(--ink-2)', flexShrink: 0 }}>
-                  {dailyPct}%
-                </span>
-              </div>
-            </div>
-
-            {h >= 3 && renderWeeklyMiniBars()}
-          </div>
-        );
-      }
-
-      if (goalStyle === 'minimal') {
-        return (
-          <div
-            onClick={() => setNavigateTo?.('estudio')}
-            role="button"
-            tabIndex={0}
-            onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setNavigateTo?.('estudio'); } }}
-            style={{
-              height: '100%',
-              display: 'flex',
-              flexDirection: 'column',
-              justifyContent: 'space-between',
-              gap: 8,
-              cursor: 'pointer',
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8 }}>
-              <span className="west-bento-label">META DIARIA</span>
-              <span style={{ fontSize: 11.5, fontFamily: 'var(--font-mono)', color: 'var(--ink-3)' }}>
-                {doneM} / {dailyGoalMinutes} min
-              </span>
-            </div>
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
-              <strong style={{ fontSize: 30, fontWeight: 680, color: 'var(--ink)', lineHeight: 1, letterSpacing: '-0.03em', fontVariantNumeric: 'tabular-nums' }}>
-                {dailyPct}%
-              </strong>
-              <span style={{ fontSize: 11.5, color: 'var(--ink-3)' }}>
-                {todayAchieved ? 'Completada' : `Faltan ${rem} min`}
-              </span>
-            </div>
-            <div style={{ width: '100%', height: 4, borderRadius: 999, background: 'var(--line-soft)', overflow: 'hidden' }}>
-              <div style={{ width: `${dailyPct}%`, height: '100%', background: a, transition: 'width 420ms var(--ease)' }} />
-            </div>
-            {h >= 4 && renderWeeklyMiniBars()}
-          </div>
-        );
-      }
-
-      // Style: 'anillo' (refined default for balanced 6x4 Meta Diaria)
-      const isUltraCompact = w <= 3 || h <= 2;
-      const isRowRing = !isUltraCompact && (h <= 3 || w >= 5);
-      const isCompactRing = isUltraCompact || h <= 3 || w <= 4;
-      const svgSize = isUltraCompact ? 50 : isCompactRing ? 68 : 88;
-      const radius = isUltraCompact ? 19 : isCompactRing ? 27 : 35;
-      const strokeW = isUltraCompact ? 4.5 : isCompactRing ? 5.5 : 7;
-      const circumference = 2 * Math.PI * radius;
-      const dashOffset = circumference - (dailyPct / 100) * circumference;
-
+      const minutes = Math.floor(Math.max(0, dailyStudyTime) / 60);
+      const goal = Math.max(1, dailyGoalMinutes);
+      const goalStyle = bento.dailyGoalWidgetStyle || 'minimal';
       return (
-        <div className={`west-frame-goal-ring-card ${isCompactRing ? 'is-compact' : ''}`} style={{ gap: isUltraCompact ? 6 : 10 }}>
-          <div className="west-frame-card-head" style={{ gap: 6, minWidth: 0 }}>
-            <span className="west-bento-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, letterSpacing: '0.07em', minWidth: 0, overflow: 'hidden' }}>
-              <Target size={12.5} strokeWidth={1.85} style={{ color: a, flexShrink: 0 }} />
-              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                META DIARIA
-              </span>
-            </span>
-            {w >= 3 && (
-              <button type="button" className="unstyled-btn west-bento-link" style={{ flexShrink: 0 }} onClick={() => setNavigateTo?.('estudio')}>
-                {w <= 4 ? 'Ir' : 'Estudiar'} <ArrowUpRight size={11.5} />
-              </button>
-            )}
-          </div>
-
-          <div
-            className="west-frame-ring-center"
-            style={{
-              flexDirection: isRowRing || isUltraCompact ? 'row' : 'column',
-              textAlign: isRowRing || isUltraCompact ? 'left' : 'center',
-              justifyContent: isRowRing || isUltraCompact ? 'flex-start' : 'center',
-              gap: isUltraCompact ? 10 : isCompactRing ? 14 : 18,
-              padding: 0,
-              minWidth: 0,
-            }}
-          >
-            <div className="west-frame-ring-svg-wrap" style={{ width: svgSize, height: svgSize, flexShrink: 0 }}>
-              <svg width={svgSize} height={svgSize} viewBox={`0 0 ${svgSize} ${svgSize}`}>
-                <circle
-                  cx={svgSize / 2}
-                  cy={svgSize / 2}
-                  r={radius}
-                  fill="none"
-                  stroke="color-mix(in srgb, var(--ink) 9%, transparent)"
-                  strokeWidth={strokeW}
-                />
-                <circle
-                  cx={svgSize / 2}
-                  cy={svgSize / 2}
-                  r={radius}
-                  fill="none"
-                  stroke={a}
-                  strokeWidth={strokeW}
-                  strokeLinecap="round"
-                  strokeDasharray={circumference}
-                  strokeDashoffset={dashOffset}
-                  transform={`rotate(-90 ${svgSize / 2} ${svgSize / 2})`}
-                  style={{ transition: 'stroke-dashoffset 500ms var(--ease)' }}
-                />
-              </svg>
-              <strong className="west-frame-ring-pct" style={{ fontSize: isUltraCompact ? 12 : isCompactRing ? 15 : 18 }}>
-                {dailyPct}%
-              </strong>
+        <button type="button" className="west-home-goal unstyled-btn" data-style={goalStyle} data-met={todayAchieved}
+          aria-label="Meta diaria, abrir Estudio" onClick={() => setNavigateTo('estudio')}>
+          <div className="west-home-goal-row">
+            {goalStyle === 'anillo' && <span className="west-home-goal-ring"
+              style={{ '--goal-percent': `${dailyPct}%` } as React.CSSProperties} aria-hidden="true">{dailyPct}%</span>}
+            <div className="west-home-goal-copy"><strong>Meta diaria</strong>
+              {h >= 2 && <span>{todayAchieved ? 'Completada' : `Faltan ${Math.max(0, goal - minutes)} min`}</span>}
             </div>
-
-            <div className="west-frame-ring-meta" style={{ minWidth: 0, flex: 1, display: 'flex', flexDirection: 'column', gap: 5 }}>
-              <div style={{ display: 'flex', alignItems: 'baseline', gap: 5, justifyContent: isRowRing || isUltraCompact ? 'flex-start' : 'center' }}>
-                <strong style={{ fontSize: isUltraCompact ? 15 : 22, fontWeight: 680, color: 'var(--ink)', lineHeight: 1, fontVariantNumeric: 'tabular-nums', letterSpacing: '-0.025em' }}>
-                  {doneM}
-                </strong>
-                <span style={{ fontSize: 12, fontFamily: 'var(--font-mono)', color: 'var(--ink-3)' }}>
-                  / {dailyGoalMinutes} min
-                </span>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', justifyContent: isRowRing || isUltraCompact ? 'flex-start' : 'center' }}>
-                <span
-                  style={{
-                    fontSize: 10.5,
-                    fontFamily: 'var(--font-mono)',
-                    fontWeight: 600,
-                    padding: '2.5px 7px',
-                    borderRadius: 999,
-                    background: todayAchieved ? 'color-mix(in srgb, #10B981 14%, var(--surface-1))' : 'var(--surface-1)',
-                    border: todayAchieved ? '1px solid color-mix(in srgb, #10B981 32%, transparent)' : '1px solid var(--line-soft)',
-                    color: todayAchieved ? '#10B981' : 'var(--ink-2)',
-                    whiteSpace: 'nowrap',
-                  }}
-                >
-                  {todayAchieved ? 'Objetivo cumplido' : `Restan ${rem} min`}
-                </span>
-                <span className="west-frame-ring-sub" style={{ fontSize: 10.5, fontFamily: 'var(--font-mono)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {weeklyRhythm.activeDays}/7 días
-                </span>
-              </div>
-            </div>
+            <b>{minutes}<small> / {goal} min</small></b>
           </div>
-
-          {h >= 4 && w >= 5 && renderWeeklyMiniBars()}
-        </div>
+          {goalStyle !== 'anillo' && <progress className="west-home-progress" aria-label="Progreso de estudio de hoy" max={goal} value={Math.min(goal, minutes)} />}
+          {h >= 2 && w >= 3 && <small className="west-home-goal-week">Semana · {Math.round(weeklyRhythm.totalSec / 60)} min · {weeklyRhythm.activeDays}/7 días</small>}
+        </button>
       );
     }
 
-    // ─── 9. PRÓXIMOS EVENTOS / DESTACADO (Exact Image #1 Date Badge Style) ───
     if (id === 'destacado_eventos') {
       const isShortDest = h <= 2;
       if (goalEvent) {
@@ -3319,7 +2460,7 @@ export default function Inicio() {
                 {(() => {
                   try {
                     const d = new Date(goalEvent.date + 'T' + (goalEvent.allDay ? '23:59:59' : goalEvent.startTime || '23:59'));
-                    return format(d, "EEEE d 'de' MMM", { locale: es as any }) + (goalEvent.startTime && !goalEvent.allDay ? ` · ${goalEvent.startTime}` : '');
+                    return format(d, "EEEE d 'de' MMM", { locale: es as any }) + (goalEvent.startTime && !goalEvent.allDay ? ` · ${fmtClock(goalEvent.startTime, timeFormat)}` : '');
                   } catch {
                     return goalEvent.date;
                   }
@@ -3392,7 +2533,7 @@ export default function Inicio() {
                       </span>
                     </span>
                     <span style={{ fontSize: 10.5, fontFamily: 'var(--font-mono)', color: 'var(--ink-3)', flexShrink: 0 }}>
-                      {ev.startTime ? ev.startTime : dateText}
+                      {ev.startTime && !ev.allDay ? fmtClock(ev.startTime, timeFormat) : dateText}
                     </span>
                   </div>
                 </button>
@@ -3431,19 +2572,22 @@ export default function Inicio() {
                 </span>
               )}
             </span>
-            <button type="button" className="unstyled-btn west-bento-link" onClick={() => setNavigateTo?.('planificacion')}>
+            <button type="button" className="unstyled-btn west-bento-link" onClick={() => {
+              sessionStorage.setItem('apheka_open_habits', '1');
+              setNavigateTo?.('planificacion');
+            }}>
               Abrir <ArrowUpRight size={10.5} />
             </button>
           </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 5, flex: 1, minHeight: 0, overflow: 'hidden', justifyContent: activeHabits.length === 0 ? 'center' : 'flex-start' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 5, flex: 1, minHeight: 0, overflowY: 'auto', justifyContent: activeHabits.length === 0 ? 'center' : 'flex-start' }}>
             {activeHabits.slice(0, maxRows).map(hb => {
               const isDone = (hb.completedOn || []).includes(todayKey);
               return (
                 <button
                   key={hb.id}
                   type="button"
-                  className="west-bento-list-row"
-                  style={{ padding: '7px 10px', gap: 9, borderRadius: 8 }}
+                  className="west-bento-list-row" aria-pressed={isDone} title={hb.name}
+                  style={{ padding: widgetPx < 320 ? '4px 6px' : '6px 8px', gap: 9, borderRadius: 8 }}
                   onClick={() => toggleHabitToday(hb)}
                 >
                   <span
@@ -3560,7 +2704,7 @@ export default function Inicio() {
         { key: 'notas', label: 'Notas', Icon: FileText },
         { key: 'musica', label: 'Música', Icon: Music },
       ];
-      const cols = w >= 8 ? 6 : w >= 5 ? 3 : 2;
+      const cols = widgetPx >= 640 ? 6 : widgetPx >= 380 ? 3 : 2;
       return (
         <div style={{ display: 'flex', flexDirection: 'column', height: '100%', gap: 8 }}>
           <div className="west-frame-card-head">
@@ -3568,8 +2712,8 @@ export default function Inicio() {
               <Zap size={10.5} /> ACCESOS RÁPIDOS
             </span>
           </div>
-          <div style={{ flex: 1, minHeight: 0, display: 'grid', gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gap: 6 }}>
-            {quickItems.slice(0, h <= 2 && cols === 2 ? 4 : 6).map(({ key, label, Icon }) => (
+          <div style={{ flex: 1, minHeight: 0, display: 'grid', gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gap: 5, overflowY: 'auto' }}>
+            {quickItems.map(({ key, label, Icon }) => (
               <button
                 key={key}
                 type="button"
@@ -3585,6 +2729,361 @@ export default function Inicio() {
       );
     }
 
+    // ─── 13A. PULSO DEL DÍA (4 indicadores en vivo) ───
+    if (id === 'pulso_dia') {
+      const todayKey = format(ct, 'yyyy-MM-dd');
+      const doneMin = Math.floor(dailyStudyTime / 60);
+      const completedToday = tasks.filter(t => t.status === 'completado' && String(t.completedAt || '').startsWith(todayKey)).length;
+      const activeHabits = habits.filter(hb => !hb.isArchived);
+      const habitsDone = activeHabits.filter(hb => (hb.completedOn || []).includes(todayKey)).length;
+      const classesToday = scheduleData.slots.length;
+      const metrics = [
+        { label: 'Estudio', value: `${doneMin}m`, sub: `Meta ${dailyGoalMinutes}m`, color: 'var(--accent)', nav: 'estudio' },
+        { label: 'Tareas', value: `${completedToday}/${completedToday + activeTasks.length}`, sub: `${activeTasks.length} pend.`, color: '#10B981', nav: 'tareas' },
+        { label: 'Clases hoy', value: String(classesToday), sub: classesToday > 0 ? 'En horario' : 'Día libre', color: '#3B82F6', nav: 'planificacion' },
+        { label: 'Hábitos', value: activeHabits.length ? `${Math.round((habitsDone / activeHabits.length) * 100)}%` : '—', sub: `${habitsDone}/${activeHabits.length}`, color: '#F59E0B', nav: 'planificacion' },
+      ];
+      return (
+        <div style={{ display: 'flex', flexDirection: 'column', height: '100%', gap: 8, minHeight: 0 }}>
+          <div className="west-frame-card-head">
+            <span className="west-bento-label" style={{ letterSpacing: '0.07em', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+              <Activity size={11} style={{ color: 'var(--accent)' }} /> PULSO DEL DÍA
+            </span>
+          </div>
+          <div style={{ flex: 1, minHeight: 0, display: 'grid', gridTemplateColumns: widgetPx < 360 ? 'repeat(2, minmax(0, 1fr))' : 'repeat(4, minmax(0, 1fr))', gap: 7 }}>
+            {metrics.map(m => (
+              <button
+                key={m.label}
+                type="button"
+                className="unstyled-btn"
+                onClick={() => setNavigateTo?.(m.nav as any)}
+                style={{
+                  padding: '8px 10px',
+                  borderRadius: 10,
+                  border: '1px solid var(--line-soft)',
+                  background: 'var(--surface-1)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  justifyContent: 'center',
+                  gap: 2,
+                  textAlign: 'left',
+                  cursor: 'pointer',
+                  minWidth: 0,
+                }}
+              >
+                <span style={{ fontSize: 10, fontWeight: 600, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                  {m.label}
+                </span>
+                <strong style={{ fontSize: 19, fontWeight: 700, color: m.color, fontFamily: 'var(--font-mono)', lineHeight: 1.1 }}>
+                  {m.value}
+                </strong>
+                <span style={{ fontSize: 10.5, color: 'var(--ink-3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {m.sub}
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+      );
+    }
+
+    // ─── 13B. PRÓXIMA ENTREGA / CUENTA REGRESIVA AUTOMÁTICA ───
+    if (id === 'cuenta_regresiva') {
+      const todayIso = format(ct, 'yyyy-MM-dd');
+      const datedTasks = activeTasks
+        .filter(t => t.dueDate && t.dueDate >= todayIso)
+        .map(t => ({
+          id: t.id,
+          kind: 'task' as const,
+          title: t.title,
+          date: t.dueDate!,
+          subtitle: t.course || 'Tarea',
+          color: t.courseColor || 'var(--accent)',
+        }));
+      const datedEvents = upcomingEvents.map(ev => ({
+        id: ev.id,
+        kind: 'event' as const,
+        title: ev.title,
+        date: ev.date,
+        subtitle: ev.startTime && !ev.allDay ? fmtClock(ev.startTime, timeFormat) : 'Evento',
+        color: ev.color || '#EC4899',
+      }));
+      const nearest = [...datedTasks, ...datedEvents].sort((a, b) => a.date.localeCompare(b.date))[0];
+      const daysLeft = nearest
+        ? Math.max(0, Math.round((new Date(`${nearest.date}T12:00:00`).getTime() - new Date(`${todayIso}T12:00:00`).getTime()) / 86400_000))
+        : null;
+      return (
+        <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', height: '100%', gap: 8, minHeight: 0 }}>
+          <div className="west-frame-card-head">
+            <span className="west-bento-label" style={{ letterSpacing: '0.07em', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+              <Hourglass size={11} style={{ color: 'var(--accent)' }} /> PRÓXIMA ENTREGA
+            </span>
+            {nearest && (
+              <button
+                type="button"
+                className="unstyled-btn west-bento-link"
+                onClick={() => {
+                  if (nearest.kind === 'task') {
+                    setFocusedTaskId?.(nearest.id);
+                    setNavigateTo?.('tareas');
+                  } else {
+                    setFocusedEventId?.(nearest.id);
+                    setNavigateTo?.('planificacion');
+                  }
+                }}
+              >
+                Abrir <ArrowUpRight size={10.5} />
+              </button>
+            )}
+          </div>
+          {nearest ? (
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, minWidth: 0, flex: 1 }}>
+              <div style={{ minWidth: 0, flex: 1, display: 'flex', flexDirection: 'column', gap: 3 }}>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11, color: 'var(--ink-3)' }}>
+                  <span style={{ width: 6, height: 6, borderRadius: '50%', background: nearest.color }} />
+                  {nearest.subtitle}
+                </span>
+                <strong style={{ fontSize: 15, fontWeight: 640, color: 'var(--ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {nearest.title}
+                </strong>
+                <span style={{ fontSize: 11, fontFamily: 'var(--font-mono)', color: 'var(--ink-3)' }}>
+                  {(() => {
+                    try { return format(parseISO(nearest.date), "EEEE d 'de' MMM", { locale: es }); } catch { return nearest.date; }
+                  })()}
+                </span>
+              </div>
+              <div
+                style={{
+                  padding: '8px 12px',
+                  borderRadius: 11,
+                  border: `1px solid color-mix(in srgb, ${daysLeft === 0 ? '#ef4444' : daysLeft === 1 ? '#f59e0b' : 'var(--accent)'} 34%, var(--line))`,
+                  background: `color-mix(in srgb, ${daysLeft === 0 ? '#ef4444' : daysLeft === 1 ? '#f59e0b' : 'var(--accent)'} 10%, var(--surface-1))`,
+                  textAlign: 'center',
+                  flexShrink: 0,
+                  minWidth: 64,
+                }}
+              >
+                <strong style={{ display: 'block', fontSize: 20, fontWeight: 720, lineHeight: 1, fontFamily: 'var(--font-mono)', color: daysLeft === 0 ? '#ef4444' : daysLeft === 1 ? '#f59e0b' : 'var(--accent)' }}>
+                  {daysLeft === 0 ? 'HOY' : daysLeft === 1 ? '1d' : `${daysLeft}d`}
+                </strong>
+                <span style={{ fontSize: 9.5, fontFamily: 'var(--font-mono)', color: 'var(--ink-3)' }}>
+                  {daysLeft === 0 ? 'Vence hoy' : 'restantes'}
+                </span>
+              </div>
+            </div>
+          ) : (
+            <div className="west-frame-empty-box" style={{ flex: 1 }}>
+              <span>Sin entregas ni exámenes próximos</span>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    // ─── 13C. ENFOQUE DEL DÍA (Top 3 prioridades diarias) ───
+    if (id === 'enfoque_dia') {
+      const doneN = top3Items.filter(it => it.done).length;
+      const addTop3 = () => {
+        const clean = top3Draft.trim();
+        if (!clean || top3Items.length >= 3) return;
+        commitTop3([...top3Items, { id: `f3-${Date.now()}`, text: clean, done: false }]);
+        setTop3Draft('');
+      };
+      return (
+        <div style={{ display: 'flex', flexDirection: 'column', height: '100%', gap: 8, minHeight: 0 }}>
+          <div className="west-frame-card-head">
+            <span className="west-bento-label" style={{ letterSpacing: '0.07em', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+              <Target size={11} style={{ color: 'var(--accent)' }} /> ENFOQUE HOY ({doneN}/{Math.max(top3Items.length, 3)})
+            </span>
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 5, flex: 1, minHeight: 0, overflowY: 'auto' }}>
+            {top3Items.map(item => (
+              <div
+                key={item.id}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  padding: '6px 9px',
+                  borderRadius: 8,
+                  border: '1px solid var(--line-soft)',
+                  background: 'var(--surface-1)',
+                }}
+              >
+                <button
+                  type="button"
+                  className="unstyled-btn"
+                  aria-label={`Marcar ${item.text}`}
+                  onClick={() => commitTop3(top3Items.map(x => (x.id === item.id ? { ...x, done: !x.done } : x)))}
+                  style={{
+                    width: 17,
+                    height: 17,
+                    borderRadius: 5,
+                    border: `1.5px solid ${item.done ? '#10B981' : 'var(--line-strong)'}`,
+                    background: item.done ? '#10B981' : 'transparent',
+                    color: '#fff',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: 'pointer',
+                    flexShrink: 0,
+                  }}
+                >
+                  {item.done && <Check size={10.5} strokeWidth={2.6} />}
+                </button>
+                <span style={{ flex: 1, minWidth: 0, fontSize: 12.2, fontWeight: 540, color: item.done ? 'var(--ink-3)' : 'var(--ink)', textDecoration: item.done ? 'line-through' : 'none', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {item.text}
+                </span>
+                <button
+                  type="button"
+                  className="unstyled-btn"
+                  aria-label="Quitar prioridad"
+                  onClick={() => commitTop3(top3Items.filter(x => x.id !== item.id))}
+                  style={{ color: 'var(--ink-3)', cursor: 'pointer', display: 'inline-flex' }}
+                >
+                  <X size={12} />
+                </button>
+              </div>
+            ))}
+            {top3Items.length < 3 && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 'auto' }}>
+                <input
+                  className="input-base"
+                  value={top3Draft}
+                  onChange={e => setTop3Draft(e.target.value)}
+                  onKeyDown={e => { if (e.key === 'Enter') addTop3(); }}
+                  placeholder={`Prioridad ${top3Items.length + 1} de 3…`}
+                  style={{ flex: 1, height: 30, fontSize: 12, padding: '0 9px', minWidth: 0 }}
+                />
+                <button type="button" className="btn-secondary" onClick={addTop3} style={{ height: 30, minHeight: 30, padding: '0 9px' }}>
+                  <Plus size={13} />
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    // ─── 13D. RITMO SEMANAL (7 días vs meta diaria) ───
+    if (id === 'progreso_semanal') {
+      const days = Array.from({ length: 7 }, (_, i) => {
+        const d = subDays(ct, 6 - i);
+        const key = format(d, 'yyyy-MM-dd');
+        return { key, day: format(d, 'EEE', { locale: es }), minutes: Math.round((weeklyStudyTime[key] || 0) / 60) };
+      });
+      const total = days.reduce((sum, day) => sum + day.minutes, 0);
+      const activeDays = days.filter(day => day.minutes > 0).length;
+      const maximum = Math.max(1, ...days.map(day => day.minutes));
+      const points = days.map((day, index) => [8 + 29 * index, 30 - 24 * day.minutes / maximum]);
+      return (
+        <section className="west-home-week-summary" aria-label="Ritmo semanal">
+          <header><h2>Ritmo semanal</h2><small>{activeDays}/7 días activos</small></header>
+          <div className="west-home-week-summary-main">
+            <strong>{total} <small>min</small></strong>
+            {h >= 2 && <svg viewBox="0 0 190 34" role="img" aria-label={days.map(day => `${day.day} ${day.minutes} minutos`).join(', ')}>
+              <path d="M8 30H182" className="west-home-week-baseline" />
+              <polyline points={points.map(point => point.join(',')).join(' ')} />
+              {points.map(([x,y], index) => <circle key={days[index].key} cx={x} cy={y} r={index === 6 ? 2.8 : 1.5}><title>{days[index].day}, {days[index].minutes} min</title></circle>)}
+            </svg>}
+          </div>
+          {h >= 2 && widgetPx >= 280 && <dl>{days.map(day => <div key={day.key}><dt>{day.day}</dt><dd>{day.minutes}m</dd></div>)}</dl>}
+        </section>
+      );
+    }
+
+    // ─── 13E. AGUA Y MOVIMIENTO (Registro rápido sincronizado con Hábitos) ───
+    if (id === 'agua_ejercicio') {
+      return (
+        <section className="west-home-metrics" aria-label="Agua y movimiento">
+          <span className="west-bento-label">Agua y movimiento</span>
+          <div className="west-home-metrics-grid">
+            {(['water', 'exercise'] as const).map(kind => {
+              const metric = habitMetrics[kind];
+              const habit = habits.find(item => !item.isArchived && item.metricKind === kind);
+              const amount = habit?.amountOn?.[todayKey] || 0;
+              const goal = Number(habit?.dailyGoal) > 0 ? habit!.dailyGoal! : metric.goal;
+              const water = kind === 'water';
+              return (
+                <div key={kind} className="west-home-metric" data-kind={kind}>
+                  <div className="west-home-metric-copy">
+                    <span>{water ? <Droplets size={13} /> : <Dumbbell size={13} />}{metric.name}</span>
+                    <small><strong>{amount.toLocaleString('es-PE')}</strong> / {goal} {metric.unit}</small>
+                  </div>
+                  <button type="button" className="unstyled-btn" onClick={() => recordHabitMetric(kind, todayKey, water ? 1 : 10)}
+                    aria-label={water ? 'Registrar un vaso de agua' : 'Registrar diez minutos de ejercicio'}>
+                    {water ? '+1 vaso' : '+10 min'}
+                  </button>
+                  <progress aria-label={`Meta de ${metric.name.toLowerCase()}`} max={goal} value={Math.min(amount, goal)} />
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      );
+    }
+
+    if (id === 'orden_rapida') {
+      return (
+        <button
+          type="button"
+          className="unstyled-btn"
+          onClick={() => setQuickOrderOpen(true)}
+          style={{
+            width: '100%',
+            height: '100%',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+            textAlign: 'left',
+            cursor: 'pointer',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 11, minWidth: 0, flex: 1 }}>
+            <span
+              style={{
+                width: 38,
+                height: 38,
+                borderRadius: 11,
+                background: 'color-mix(in srgb, var(--accent) 14%, var(--surface-2))',
+                border: '1px solid color-mix(in srgb, var(--accent) 30%, var(--line-soft))',
+                color: 'var(--accent)',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
+              }}
+            >
+              <Sparkles size={17} />
+            </span>
+            <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
+              <strong style={{ fontSize: 13.5, fontWeight: 640, color: 'var(--ink)' }}>Orden rápida</strong>
+              <span style={{ fontSize: 11.5, color: 'var(--ink-3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                Habla o escribe para crear tareas, horario, flashcards o iniciar Pomodoro
+              </span>
+            </div>
+          </div>
+          <span
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 5,
+              padding: '6px 11px',
+              borderRadius: 999,
+              background: 'var(--accent)',
+              color: 'var(--accent-text, #fff)',
+              fontSize: 11.5,
+              fontWeight: 620,
+              flexShrink: 0,
+            }}
+          >
+            <Mic size={12.5} /> Abrir
+          </span>
+        </button>
+      );
+    }
+
     // ─── 14. NOTAS RECIENTES (Minimalista, sin cortes verticales de texto) ───
     const isShortNotes = h <= 2;
     const notesVisibleCount = Math.max(1, Math.min(7, h <= 2 ? 2 : h === 3 ? 3 : h + 1));
@@ -3594,9 +3093,35 @@ export default function Inicio() {
           <span className="west-bento-label" style={{ letterSpacing: '0.07em' }}>
             NOTAS
           </span>
-          <button type="button" className="unstyled-btn west-bento-link" onClick={() => setNavigateTo?.('notas')}>
-            Ver todas <ArrowUpRight size={10.5} />
-          </button>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <button
+              type="button"
+              className="unstyled-btn"
+              title="Nueva nota"
+              aria-label="Nueva nota"
+              onClick={() => {
+                setNavigateTo?.('notas');
+                window.setTimeout(() => window.dispatchEvent(new Event('apheka:new-note')), 80);
+              }}
+              style={{
+                width: 22,
+                height: 22,
+                borderRadius: 6,
+                border: '1px solid var(--line)',
+                background: 'var(--surface-1)',
+                color: 'var(--ink-2)',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: 'pointer',
+              }}
+            >
+              <Plus size={12} />
+            </button>
+            <button type="button" className="unstyled-btn west-bento-link" onClick={() => setNavigateTo?.('notas')}>
+              Ver todas <ArrowUpRight size={10.5} />
+            </button>
+          </div>
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: isShortNotes ? 4 : 5, flex: 1, minHeight: 0, overflow: 'hidden', justifyContent: recentNotes.length === 0 ? 'center' : 'flex-start' }}>
           {recentNotes.slice(0, notesVisibleCount).map(n => (
@@ -3776,16 +3301,7 @@ export default function Inicio() {
             type="button"
             className="unstyled-btn west-grid-dock-btn"
             onClick={() => {
-              commitBento({
-                ...DEFAULT_HOME_BENTO,
-                density: bento.density,
-                weatherCityId: bento.weatherCityId,
-                customWeatherCity: bento.customWeatherCity,
-                weatherUnit: bento.weatherUnit,
-                musicWidgetStyle: bento.musicWidgetStyle,
-                dailyGoalWidgetStyle: bento.dailyGoalWidgetStyle,
-                statsWidgetMode: bento.statsWidgetMode,
-              });
+              commitBento(applyHomeLayoutMode(bento, 'balanced'));
               setDockPanel(null);
             }}
             title="Restablecer diseño predeterminado"
@@ -3889,8 +3405,8 @@ export default function Inicio() {
             <article
               key={widget.id}
               data-widget-id={widget.id}
-              data-widget-w={canonical.w}
-              data-widget-h={canonical.h}
+              data-widget-w={widget.w}
+              data-widget-h={widget.h}
               onPointerDown={editMode ? e => { if (dockPanel) setDockPanel(null); startWidgetDrag(e, canonical, 'move'); } : undefined}
               className={`bento-card west-bento-card ${cardVariant} ${editMode ? 'is-editable' : ''} ${isBeingDragged ? 'is-active-drag' : ''}`}
               style={{
@@ -3917,7 +3433,14 @@ export default function Inicio() {
               )}
 
               <div className="west-bento-inner">
-                {renderWidgetBody(widget.id, activeCols === GRID_COLS ? widget.w : Math.min(12, Math.round(widget.w * (GRID_COLS / activeCols))), widget.h)}
+                {(() => {
+                  const colW = Math.max(40, (gridWidthPx - gridGap * (activeCols - 1)) / Math.max(1, activeCols));
+                  const widgetPx = Math.round(colW * widget.w + gridGap * Math.max(0, widget.w - 1));
+                  const effW = activeCols === GRID_COLS
+                    ? widget.w
+                    : Math.max(1, Math.min(12, Math.round(widgetPx / 96)));
+                  return renderWidgetBody(widget.id, effW, widget.h, widgetPx);
+                })()}
               </div>
 
               {editMode && (
@@ -3952,18 +3475,6 @@ export default function Inicio() {
         })}
       </div>
 
-      {!editMode && (
-        <button
-          type="button"
-          className="west-grid-trigger-pill"
-          onClick={() => setEditMode(true)}
-          title="Personalizar cuadrícula de Inicio"
-        >
-          <Grid2X2 size={12.5} />
-          <span>Editar cuadrícula</span>
-        </button>
-      )}
-
       {contextMenu && (
         <div
           className="west-menu-surface west-home-context-menu"
@@ -3991,7 +3502,7 @@ export default function Inicio() {
             type="button"
             className="west-menu-item"
             onClick={() => {
-              commitBento({ ...DEFAULT_HOME_BENTO, density: bento.density, weatherCityId: bento.weatherCityId });
+              commitBento(applyHomeLayoutMode(bento, 'balanced'));
               setContextMenu(null);
             }}
           >
@@ -3999,6 +3510,12 @@ export default function Inicio() {
             <RotateCcw size={12.5} />
           </button>
         </div>
+      )}
+      {quickOrderOpen && (
+        <VoiceActionAgentModal
+          mode="quick_order"
+          onClose={() => setQuickOrderOpen(false)}
+        />
       )}
     </div>
   );

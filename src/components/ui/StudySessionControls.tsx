@@ -1,11 +1,10 @@
-import React,{useState} from 'react';
-import {ChevronUp,ChevronDown,Minus,Plus} from 'lucide-react';
+import React from 'react';
+import {Minus,Plus} from 'lucide-react';
+import WestTimePicker from './WestTimePicker';
 import '../views/cursos/courseSessionPreview.css';
 const intensityColors=['#c76771','#cd7e58','#c6934f','#c6a650','#b3ae5f','#97ad70','#7ca885','#699f97','#6695a9','#708bac'];
-export function SessionTimeStepper({value,onChange}:{value:string;onChange:(value:string)=>void}){
- const [hour,minute]=value.split(':').map(Number),safeHour=Number.isFinite(hour)?hour:9,safeMinute=Number.isFinite(minute)?minute:0;
- const set=(hours:number,minutes:number)=>onChange(String(Math.max(0,Math.min(23,hours))).padStart(2,'0')+':'+String(Math.max(0,Math.min(59,minutes))).padStart(2,'0'));
- return <div className="session-time-steppers" role="group" aria-label="Hora de inicio de la sesión">{([['Hora',safeHour,23],['Minuto',safeMinute,59]] as const).map(([label,number,max],index)=><React.Fragment key={label}>{index===1&&<span className="session-time-separator">:</span>}<div><button type="button" aria-label={'Aumentar '+label.toLowerCase()+' de inicio'} onClick={()=>index===0?set((number+1)%24,safeMinute):set(safeHour,(number+5)%60)}><ChevronUp size={14}/></button><input aria-label={label+' de inicio de la sesión'} inputMode="numeric" type="number" min="0" max={max} value={String(number).padStart(2,'0')} onChange={e=>{const n=Number(e.target.value);if(Number.isFinite(n)&&n>=0&&n<=max)index===0?set(n,safeMinute):set(safeHour,n);}}/><button type="button" aria-label={'Reducir '+label.toLowerCase()+' de inicio'} onClick={()=>index===0?set((number+23)%24,safeMinute):set(safeHour,(number+55)%60)}><ChevronDown size={14}/></button></div></React.Fragment>)}</div>;
+export function SessionTimeStepper({value,onChange,ariaLabel='Hora de inicio de la sesión'}:{value:string;onChange:(value:string)=>void;ariaLabel?:string}){
+ return <WestTimePicker ariaLabel={ariaLabel} value={value} onChange={onChange} style={{width:'100%'}}/>;
 }
 export default function StudySessionControls({startTime,duration,intensity,onStart,onDuration,onIntensity}:{startTime:string;duration:number;intensity:number;onStart:(value:string)=>void;onDuration:(value:number)=>void;onIntensity:(value:number)=>void}){
  const change=(value:number)=>onDuration(Math.max(5,Math.min(240,Math.round(value/5)*5)));
