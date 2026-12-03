@@ -5,6 +5,16 @@ import { musicText } from './musicSearch';
 import { toDisplayName } from './musicDb';
 
 const UNKNOWN_ARTIST_RE = /^(?:|artista desconocido|unknown artist|unknown|desconocido|sin artista|various artists?|varios artistas?|youtube|music|música|audio|local)$/i;
+const AUDIO_EXTENSION = /\.(?:mp3|flac|m4a|wav|ogg|opus|aac|webm|wma|mp4|aiff|ape)$/i;
+const FILE_COLLISION = /\s+\((?:[2-9]|[1-9]\d{1,2})\)$/;
+
+export function audioFileStem(path: string): string {
+  return (path.split(/[\\/]/).pop() || '').replace(AUDIO_EXTENSION, '').trim();
+}
+
+export function titleFromAudioFilename(path: string): string {
+  return audioFileStem(path).replace(FILE_COLLISION, '').trim();
+}
 
 export function isUnknownArtist(artist?: string | null): boolean {
   return UNKNOWN_ARTIST_RE.test(String(artist || '').trim());

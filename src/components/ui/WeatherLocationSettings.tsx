@@ -45,16 +45,17 @@ export default function WeatherLocationSettings({
       fetch(url, { signal: ctrl.signal })
         .then(r => (r.ok ? r.json() : Promise.reject(new Error('HTTP ' + r.status))))
         .then(json => {
+          if (ctrl.signal.aborted) return;
           const list = Array.isArray(json?.results) ? (json.results as GeoSearchResult[]) : [];
           setResults(list);
           if (list.length === 0) setSearchError('Sin resultados para esa ciudad.');
         })
-        .catch(err => {
-          if (err?.name === 'AbortError') return;
+        .catch(() => {
+          if (ctrl.signal.aborted) return;
           setResults([]);
           setSearchError('Sin conexión para buscar ciudades.');
         })
-        .finally(() => setLoading(false));
+        .finally(() => { if (!ctrl.signal.aborted) setLoading(false); });
     }, 320);
 
     return () => {

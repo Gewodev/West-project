@@ -14,7 +14,7 @@ import React, { useState, useEffect, useMemo, useCallback, useRef, lazy, Suspens
 import {
   Music, FileText, Target, Star, X, Timer, CheckSquare,
   Sun, Cloud, CloudRain, CloudSnow, CloudLightning,
-  Wind, MapPin, CalendarClock, Play, Pause, SkipBack, SkipForward,
+  Wind, CalendarClock, Play, Pause, SkipBack, SkipForward,
   ArrowUpRight, Check, Droplets, Plus, Clock, TrendingUp,
   Grid2X2, RotateCcw, BookOpen, CheckCircle2, Zap, Send,
   SlidersHorizontal, Calendar, Activity, Dumbbell, Sparkles, Mic, Hourglass,
@@ -303,8 +303,8 @@ const PomodoroQuickWidget = React.memo(function PomodoroQuickWidget({
 }: {
   setNavigateTo: (view: 'estudio') => void;
 }) {
-  const { isTimerActive, sessionTime, sessionType, isRest, pomodoroSessions, showRestPrompt, toggleTimer, resetTimer, updateSettings } = useAppSlice([
-    'isTimerActive', 'sessionTime', 'sessionType', 'isRest', 'pomodoroSessions', 'showRestPrompt', 'toggleTimer', 'resetTimer', 'updateSettings',
+  const { isTimerActive, sessionTime, sessionType, isRest, pomodoroSessions, showRestPrompt, toggleTimer, resetTimer } = useAppSlice([
+    'isTimerActive', 'sessionTime', 'sessionType', 'isRest', 'pomodoroSessions', 'showRestPrompt', 'toggleTimer', 'resetTimer',
   ]);
   const pomodoroSeconds = useAppSelector(state => state.settings.pomodoroTime || 1500);
   const shortBreak = useAppSelector(state => state.settings.shortBreakTime || 300);
@@ -341,7 +341,6 @@ const PomodoroQuickWidget = React.memo(function PomodoroQuickWidget({
             <button type="button" className="west-home-pomo-toggle unstyled-btn" aria-label={timerLabel} title={timerLabel}
               onClick={completed ? () => setNavigateTo('estudio') : toggleTimer}>
               {completed ? <Check size={13} aria-hidden="true" /> : isTimerActive ? <Pause size={13} aria-hidden="true" /> : <Play size={13} aria-hidden="true" />}
-              <span>{completed ? 'Registrar' : isTimerActive ? 'Pausar' : 'Iniciar'}</span>
             </button>
             <button type="button" className="west-home-pomo-reset unstyled-btn" aria-label="Reiniciar contador"
               title="Reiniciar contador" onClick={resetTimer} disabled={isTimerActive || (sessionTime === 0 && !isRest)}>
@@ -350,16 +349,6 @@ const PomodoroQuickWidget = React.memo(function PomodoroQuickWidget({
           </div>
       </div>
       {countdown && <progress className="west-home-progress" aria-label="Progreso del temporizador" value={progress} max={1} />}
-      {!isTimerActive && !isRest && sessionType === 'pomodoro' && sessionTime === 0 &&
-        <div className="west-home-pomo-presets" aria-label="Duración de Pomodoro">
-          {[25, 45, 60].map(minutes => (
-            <button key={minutes} type="button" className="unstyled-btn" aria-pressed={pomodoroSeconds === minutes * 60}
-              aria-label={`Ajustar Pomodoro a ${minutes} minutos`} onClick={() => updateSettings({ pomodoroTime: minutes * 60 })}>
-              {minutes} min
-            </button>
-          ))}
-        </div>
-      }
     </div>
   );
 });
@@ -1598,10 +1587,23 @@ export default function Inicio() {
     () => sortWidgetsByGrid(effectiveWidgets.filter(w => w.enabled)),
     [effectiveWidgets]
   );
-  const renderedWidgets = useMemo(
-    () => (activeCols === GRID_COLS ? enabledWidgets : projectLayoutToColumns(enabledWidgets, activeCols)),
-    [enabledWidgets, activeCols]
-  );
+  const showSchedule = scheduleData.slots.length > 0 || savedScheduleImagesCount > 0 ||
+    scheduleStore.profiles.some(profile => profile.blocks.length > 0);
+  const renderedWidgets = useMemo(() => {
+    let widgets = enabledWidgets;
+    if (!editMode && !showSchedule && widgets.some(widget => widget.id === 'horario_tiempo_real')) {
+      widgets = widgets.filter(widget => widget.id !== 'horario_tiempo_real');
+      if (bento.layoutMode === 'balanced') {
+        widgets = widgets.map(widget => {
+          if (widget.id === 'pulso_dia') return { ...widget, x: 0, w: 6 };
+          if (widget.id === 'clima_hora') return { ...widget, x: 6, y: 0 };
+          if (widget.id === 'pomodoro_rapido') return { ...widget, x: 8, y: 0, w: 4 };
+          return { ...widget, y: Math.max(0, widget.y - 2) };
+        });
+      }
+    }
+    return activeCols === GRID_COLS ? widgets : projectLayoutToColumns(widgets, activeCols);
+  }, [enabledWidgets, activeCols, bento.layoutMode, editMode, showSchedule]);
   const disabledWidgets = useMemo(
     () => bento.widgets.filter(w => !w.enabled),
     [bento.widgets]
@@ -1865,35 +1867,23 @@ export default function Inicio() {
       const range = weather.daily[0];
       const cityTime = formatCityTime(ct, activeCity.timezone, timeFormat);
       const deviceTime = fmtClock(format(ct, 'HH:mm'), timeFormat);
-      const options = [
-        ...(bento.customWeatherCity ? [{ value: 'custom', label: bento.customWeatherCity.name }] : []),
-        ...WEATHER_CITIES.map(city => ({ value: city.id, label: city.id === 'auto' ? autoCity.name : city.name })),
-      ];
       return (
         <section className="west-home-weather" aria-label="Clima local">
           <header className="west-home-weather-place">
-            <MapPin size={13} aria-hidden="true"/>
-            <WestSelect compact ariaLabel="Ciudad del clima" value={selectedCityId} options={options}
-              style={{ minWidth: 0, maxWidth: '100%', height: 24, minHeight: 24, paddingInline: 4, background: 'transparent', borderColor: 'transparent' }}
-              onChange={value => {
-                if (value !== 'custom') commitBento({ ...bento, weatherCityId: value, customWeatherCity: null });
-              }} />
+            <span title={activeCity.name}>{activeCity.name}</span>
             {cityTime !== deviceTime && <time aria-label={`Hora en ${activeCity.name}`}>{cityTime}</time>}
           </header>
           <div className="west-home-weather-current">
+            <WeatherIcon className="west-home-weather-icon" size={29} aria-hidden="true" />
             <div className="west-home-weather-value" title={weather.temp === null ? undefined : condition.label}>
-              <WeatherIcon size={16} aria-hidden="true" />
               <strong>{weather.temp === null ? '—' : `${weather.temp}°${weatherUnit}`}</strong>
-            </div>
-            <div className="west-home-weather-label">
               <span>{weather.temp === null ? (weather.offline ? 'Sin conexión' : 'Cargando clima') : condition.label}</span>
-              {range && <small>Máx. {range.max}° · Mín. {range.min}°</small>}
             </div>
           </div>
-          {h >= 2 && (weather.wind !== null || weather.humidity !== null) && (
+          {h >= 2 && range && (
             <div className="west-home-weather-details">
-              {weather.humidity !== null && <span title="Humedad"><Droplets size={11} aria-hidden="true" />{weather.humidity}%</span>}
-              {weather.wind !== null && <span title="Viento"><Wind size={11} aria-hidden="true" />{weather.wind} km/h</span>}
+              <span>Máx. {range.max}°</span>
+              <span>Mín. {range.min}°</span>
             </div>
           )}
           {h >= 3 && weather.daily.length > 1 && (

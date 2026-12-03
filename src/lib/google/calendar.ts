@@ -1,4 +1,5 @@
 import { apiFetch } from './index';
+import { googleSyncLedger } from './syncLedger';
 
 interface GoogleEvent {
   id: string;
@@ -139,12 +140,15 @@ function fromGoogleDateTime(start: { dateTime?: string; date?: string }): { date
   };
 }
 
-export function toGoogleInput(a: AppEventLike) {  const start = a.allDay
+export function toGoogleInput(a: AppEventLike) {
+  const start = a.allDay
     ? { date: a.date }
     : toGoogleDateTime(a.date, a.startTime || '09:00');
   const end = a.allDay
     ? { date: addDaysISO(a.date, 1) }
-    : toGoogleDateTime(a.date, a.endTime || a.startTime || '09:00', 1);
+    : a.endTime && a.endTime !== a.startTime
+      ? toGoogleDateTime(a.startTime && a.endTime < a.startTime ? addDaysISO(a.date, 1) : a.date, a.endTime)
+      : toGoogleDateTime(a.date, a.startTime || '09:00', 1);
   return { summary: a.title, description: a.description, start, end };
 }
 
@@ -152,10 +156,10 @@ function eventDirty(a: AppEventLike, g: GoogleEvent): boolean {
   const want = toGoogleInput(a);
   const wantStart = 'dateTime' in want.start ? want.start.dateTime : want.start.date;
   const wantEnd = 'dateTime' in want.end ? want.end.dateTime : want.end.date;
-  const sameStart = wantStart
+  const sameStart = 'dateTime' in want.start
     ? Math.abs(new Date(g.start?.dateTime || 0).getTime() - new Date(wantStart).getTime()) < 60000
     : g.start?.date === wantStart;
-  const sameEnd = wantEnd
+  const sameEnd = 'dateTime' in want.end
     ? Math.abs(new Date(g.end?.dateTime || 0).getTime() - new Date(wantEnd).getTime()) < 60000
     : g.end?.date === wantEnd;
   return (
@@ -173,8 +177,8 @@ function eventDirty(a: AppEventLike, g: GoogleEvent): boolean {
  *    extendedProperties.private.owaId o por googleEventId).
  *  - Google → App: importa eventos externos (sin owaId) y actualiza en la app
  *    los que ya existen.
- *  - Eliminación: si un evento de la app se borró, se elimina en Google; si un
- *    evento de OWA se borró en Google, se elimina de la app.
+ *  - Una respuesta sin el evento puede deberse a la ventana de fechas.
+ *    La ausencia por sí sola nunca borra datos.
  */
 export async function syncCalendarTwoWay(appEvents: AppEventLike[]): Promise<CalendarSyncResult> {
   const result: CalendarSyncResult = { created: 0, updated: 0, pushed: 0, deleted: 0, errors: 0, newMappings: [], imported: [], updates: [] };
@@ -187,7 +191,7 @@ export async function syncCalendarTwoWay(appEvents: AppEventLike[]): Promise<Cal
     googleEvents = await listAllEvents(timeMin, timeMax);
   } catch (e) {
     console.error('Calendar sync: no se pudo listar eventos', e);
-    return result;
+    return { ...result, errors: 1 };
   }
 
   const googleById = new Map(googleEvents.map(g => [g.id, g]));
@@ -196,64 +200,55 @@ export async function syncCalendarTwoWay(appEvents: AppEventLike[]): Promise<Cal
     const owaId = g.extendedProperties?.private?.['owaId'];
     if (owaId) googleByOwa.set(owaId, g);
   }
-  const appById = new Map(appEvents.map(a => [a.id, a]));
+  const ledger = googleSyncLedger('calendar');
+  const matched = new Set<string>();
+  const fields = (event: Pick<AppEventLike,'title'|'description'|'date'|'startTime'|'endTime'|'allDay'>) =>
+    [event.title, event.description || '', event.date, !!event.allDay, event.allDay ? '' : event.startTime, event.allDay ? '' : event.endTime];
+  const fromGoogle = (event: GoogleEvent): CalendarSyncResult['imported'][number] => {
+    const start = fromGoogleDateTime(event.start);
+    const end = fromGoogleDateTime(event.end || event.start);
+    return { title: event.summary || 'Sin título', description: event.description || '', date: start.date,
+      startTime: start.allDay ? '09:00' : start.time, endTime: end.allDay ? '10:00' : end.time,
+      color: event.colorId ? `var(--color-${event.colorId})` : 'var(--accent)', googleEventId: event.id, allDay: start.allDay };
+  };
 
-  // 1) App → Google
-  for (const a of appEvents) {
-    // Si el evento ya se envió en un sync de una sola vía, existe en Google con owaId.
-    const existing = a.googleEventId ? googleById.get(a.googleEventId) : googleByOwa.get(a.id);
+  for (const local of appEvents) {
+    const remote = (local.googleEventId && googleById.get(local.googleEventId)) || googleByOwa.get(local.id);
     try {
-      if (existing) {
-        if (eventDirty(a, existing)) {
-          await updateEvent(existing.id, { ...toGoogleInput(a), extendedProperties: { private: { owaId: a.id } } });
-          result.pushed++;
-        }
-        if (!a.googleEventId) result.newMappings.push({ appEventId: a.id, googleEventId: existing.id });
-      } else {
-        const created = await createEvent({ ...toGoogleInput(a), extendedProperties: { private: { owaId: a.id } } });
-        result.newMappings.push({ appEventId: a.id, googleEventId: created.id });
+      if (!remote) {
+        if (local.googleEventId) continue;
+        const created = await createEvent({ ...toGoogleInput(local), extendedProperties: { private: { owaId: local.id } } });
+        result.newMappings.push({ appEventId: local.id, googleEventId: created.id });
+        ledger.remember(created.id, fields(local), fields(fromGoogle(created)));
         result.pushed++;
+        continue;
       }
+      matched.add(remote.id);
+      if (remote.status === 'cancelled' || !remote.start) continue;
+      const next = fromGoogle(remote);
+      if (!eventDirty(local, remote)) {
+        ledger.remember(remote.id, fields(local), fields(next));
+      } else if (ledger.push(remote.id, fields(local), fields(next))) {
+        const saved = await updateEvent(remote.id, { ...toGoogleInput(local), extendedProperties: remote.extendedProperties });
+        ledger.remember(remote.id, fields(local), fields(fromGoogle(saved)));
+        result.pushed++;
+      } else {
+        result.updates.push({ id: local.id, changes: { ...next, color: local.color }, googleEventId: remote.id });
+        ledger.remember(remote.id, fields(next), fields(next));
+        result.updated++;
+      }
+      if (local.googleEventId !== remote.id) result.newMappings.push({ appEventId: local.id, googleEventId: remote.id });
     } catch { result.errors++; }
   }
 
-  // 2) Google → App
-  for (const g of googleEvents) {
-    if (g.status === 'cancelled') continue;
-    const owaId = g.extendedProperties?.private?.['owaId'];
-    if (owaId) {
-      // Es un evento creado por OWA: si ya no existe en la app, se borró aquí → borrar en Google.
-      if (!appById.has(owaId)) {
-        try {
-          await deleteEvent(g.id);
-          result.deleted++;
-        } catch { result.errors++; }
-      }
-      continue;
-    }
-    // Evento externo
-    const s = fromGoogleDateTime(g.start);
-    const e = fromGoogleDateTime(g.end || g.start);
-    const clean: CalendarSyncResult['imported'][number] = {
-      title: g.summary,
-      description: g.description || '',
-      date: s.date,
-      startTime: s.allDay ? '09:00' : s.time,
-      endTime: e.allDay ? '10:00' : e.time,
-      color: g.colorId ? `var(--color-${g.colorId})` : 'var(--accent)',
-      googleEventId: g.id,
-      allDay: s.allDay,
-    };
-    const appMatch = appEvents.find(a => a.googleEventId === g.id);
-    if (appMatch) {
-      // Actualizar la app con los datos de Google (Google es fuente para eventos externos)
-      result.updates.push({ id: appMatch.id, changes: clean, googleEventId: g.id });
-      result.updated++;
-    } else {
-      result.imported.push(clean);
-      result.created++;
-    }
+  for (const remote of googleEvents) {
+    if (matched.has(remote.id) || remote.status === 'cancelled' || !remote.start) continue;
+    const item = fromGoogle(remote);
+    result.imported.push(item);
+    ledger.remember(remote.id, fields(item), fields(item));
+    result.created++;
   }
+  ledger.save();
 
   return result;
 }

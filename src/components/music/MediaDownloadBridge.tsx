@@ -38,6 +38,7 @@ export default function MediaDownloadBridge() {
         const job = state.downloadQueue.find(item => item.id === data.downloadId && item.status === 'downloading');
         if (data.type !== 'completed' || !job) return;
         state.recordDownloadFile(job.id, data.file);
+        window.dispatchEvent(new CustomEvent('west:download-recorded', { detail: 1 }));
         if (job.format === 'mp4') return;
         const existing = state.tracks.find(track => track.url === job.url || track.localAudioPath === data.file);
         if (existing) void state.updateTrack(existing.id, { localAudioPath: data.file, librarySaved: true }, true);

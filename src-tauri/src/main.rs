@@ -33,6 +33,7 @@ use std::io::{BufRead, Write};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use tauri::{Emitter, Manager};
+mod youtube_account;
 use tauri_plugin_shell::ShellExt;
 use reqwest;
 
@@ -861,22 +862,28 @@ fn apply_native_window_chrome(window: &tauri::WebviewWindow, dark: bool) {
 fn apply_native_window_chrome(_window: &tauri::WebviewWindow, _dark: bool) {}
 
 #[cfg(windows)]
-fn preserve_main_window_frame(window: &tauri::WebviewWindow) -> Result<(), String> {
+pub(crate) fn preserve_window_frame(window: &tauri::WebviewWindow, tool: bool) -> Result<(), String> {
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         GetWindowLongPtrW, IsIconic, SetWindowLongPtrW, SetWindowPos, GWL_STYLE, STYLESTRUCT,
         SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WM_NCACTIVATE,
-        WM_NCDESTROY, WM_NCPAINT, WM_STYLECHANGING, WS_CAPTION,
+        WM_NCCALCSIZE, WM_NCDESTROY, WM_NCPAINT, WM_STYLECHANGING, WS_CAPTION, WS_THICKFRAME,
     };
 
     unsafe extern "system" fn app_frame(
-        hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM, id: usize, _data: usize,
+        hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM, id: usize, tool: usize,
     ) -> LRESULT {
         if message == WM_STYLECHANGING && wparam as i32 == GWL_STYLE && lparam != 0 {
             // Tao can restore the caption bits on focus, maximize and fullscreen exit.
             // Keep the resize frame and all unrelated styles.
             (*(lparam as *mut STYLESTRUCT)).styleNew &= !WS_CAPTION;
+            if tool != 0 {
+                (*(lparam as *mut STYLESTRUCT)).styleNew &= !WS_THICKFRAME;
+            }
+        }
+        if tool != 0 && message == WM_NCCALCSIZE {
+            return 0;
         }
         if message == WM_NCDESTROY {
             RemoveWindowSubclass(hwnd, Some(app_frame), id);
@@ -894,8 +901,8 @@ fn preserve_main_window_frame(window: &tauri::WebviewWindow) -> Result<(), Strin
     let hwnd = window.hwnd().map_err(|error| error.to_string())?.0 as HWND;
     // Setup runs on the window's thread, as required by SetWindowSubclass.
     unsafe {
-        if SetWindowSubclass(hwnd, Some(app_frame), 1, 0) == 0 {
-            return Err("No se pudo configurar el marco de la ventana principal".into());
+        if SetWindowSubclass(hwnd, Some(app_frame), 1, usize::from(tool)) == 0 {
+            return Err("No se pudo configurar el marco de la ventana".into());
         }
         let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
         if style & WS_CAPTION as isize != 0 {
@@ -952,13 +959,14 @@ fn main() {
 
     tauri::Builder::default()
         .manage(rendering)
+        .manage(youtube_account::AccountState::default())
         .setup(|app|{
             youtube_identity::configure(app.handle());
             let _=retire_legacy_media_windows(app.handle().clone());
             let _=media_controls::media_controls_clear(app.handle().clone());
             if let Some(main_win) = app.get_webview_window("main") {
                 #[cfg(windows)]
-                if let Err(error) = preserve_main_window_frame(&main_win) {
+                if let Err(error) = preserve_window_frame(&main_win, false) {
                     eprintln!("{error}");
                 }
                 apply_native_window_chrome(&main_win, true);
@@ -994,6 +1002,13 @@ fn main() {
             path: Mutex::new(default_download_path),
         })
         .invoke_handler(tauri::generate_handler![
+            youtube_account::west_account_status,
+            youtube_account::west_account_connect,
+            youtube_account::west_account_disconnect,
+            youtube_account::west_account_music_preference,
+            youtube_account::west_google_request,
+            youtube_account::west_account_data,
+            youtube_account::west_youtube_browse,
             native_notifications::send_workspace_notification,
             playlist_import::read_external_playlist,
             playlist_import::search_spotify_tracks,

@@ -174,7 +174,7 @@ export const BENTO_WIDGET_CATALOG: BentoWidgetCatalogEntry[] = [
     minH: 2,
     maxH: 6,
     defaultEnabled: true,
-    defaultRect: { x: 0, y: 0, w: 8, h: 2 },
+    defaultRect: { x: 0, y: 0, w: 7, h: 4 },
   },
   {
     id: 'clima_hora',
@@ -185,7 +185,7 @@ export const BENTO_WIDGET_CATALOG: BentoWidgetCatalogEntry[] = [
     minH: 1,
     maxH: 3,
     defaultEnabled: true,
-    defaultRect: { x: 8, y: 4, w: 2, h: 1 },
+    defaultRect: { x: 7, y: 2, w: 2, h: 2 },
   },
   {
     id: 'tareas_pendientes',
@@ -196,7 +196,7 @@ export const BENTO_WIDGET_CATALOG: BentoWidgetCatalogEntry[] = [
     minH: 3,
     maxH: 9,
     defaultEnabled: true,
-    defaultRect: { x: 0, y: 2, w: 8, h: 3 },
+    defaultRect: { x: 4, y: 8, w: 5, h: 4 },
   },
   {
     id: 'pomodoro_rapido',
@@ -207,7 +207,7 @@ export const BENTO_WIDGET_CATALOG: BentoWidgetCatalogEntry[] = [
     minH: 2,
     maxH: 3,
     defaultEnabled: true,
-    defaultRect: { x: 8, y: 2, w: 4, h: 2 },
+    defaultRect: { x: 9, y: 2, w: 3, h: 2 },
   },
   {
     id: 'racha',
@@ -217,7 +217,7 @@ export const BENTO_WIDGET_CATALOG: BentoWidgetCatalogEntry[] = [
     maxW: 8,
     minH: 1,
     maxH: 4,
-    defaultEnabled: true,
+    defaultEnabled: false,
     defaultRect: { x: 9, y: 5, w: 3, h: 2 },
   },
   {
@@ -229,7 +229,7 @@ export const BENTO_WIDGET_CATALOG: BentoWidgetCatalogEntry[] = [
     minH: 2,
     maxH: 6,
     defaultEnabled: true,
-    defaultRect: { x: 8, y: 0, w: 4, h: 2 },
+    defaultRect: { x: 9, y: 4, w: 3, h: 4 },
   },
   {
     id: 'constancia',
@@ -239,8 +239,8 @@ export const BENTO_WIDGET_CATALOG: BentoWidgetCatalogEntry[] = [
     maxW: 12,
     minH: 3,
     maxH: 7,
-    defaultEnabled: false,
-    defaultRect: { x: 0, y: 9, w: 12, h: 3 },
+    defaultEnabled: true,
+    defaultRect: { x: 0, y: 4, w: 9, h: 4 },
   },
   {
     id: 'destacado_eventos',
@@ -251,7 +251,7 @@ export const BENTO_WIDGET_CATALOG: BentoWidgetCatalogEntry[] = [
     minH: 2,
     maxH: 7,
     defaultEnabled: true,
-    defaultRect: { x: 5, y: 5, w: 4, h: 2 },
+    defaultRect: { x: 9, y: 8, w: 3, h: 4 },
   },
   {
     id: 'notas_recientes',
@@ -262,7 +262,7 @@ export const BENTO_WIDGET_CATALOG: BentoWidgetCatalogEntry[] = [
     minH: 2,
     maxH: 7,
     defaultEnabled: true,
-    defaultRect: { x: 0, y: 5, w: 5, h: 2 },
+    defaultRect: { x: 0, y: 8, w: 4, h: 4 },
   },
   {
     id: 'meta_diaria',
@@ -272,7 +272,7 @@ export const BENTO_WIDGET_CATALOG: BentoWidgetCatalogEntry[] = [
     maxW: 12,
     minH: 1,
     maxH: 2,
-    defaultEnabled: true,
+    defaultEnabled: false,
     defaultRect: { x: 10, y: 4, w: 2, h: 1 },
   },
   {
@@ -338,8 +338,8 @@ export const BENTO_WIDGET_CATALOG: BentoWidgetCatalogEntry[] = [
     maxW: 12,
     minH: 2,
     maxH: 4,
-    defaultEnabled: false,
-    defaultRect: { x: 0, y: 11, w: 6, h: 2 },
+    defaultEnabled: true,
+    defaultRect: { x: 7, y: 0, w: 5, h: 2 },
   },
   {
     id: 'cuenta_regresiva',

@@ -65,7 +65,25 @@ async function parsed(page:any,query='',fragment=false):Promise<MusicResult>{con
  if(page.has_continuation&&page.getContinuation){const key=crypto.randomUUID();if(sessions.size>=10)sessions.delete(sessions.keys().next().value!);sessions.set(key,{page,query});result.continuation=key;}
  return result;
 }
-async function searchCatalogOperation(query:string,kind:'all'|'song'|'artist'|'album'='all',signal?:AbortSignal,refresh=false):Promise<MusicResult>{query=cleanMusicQuery(query);const key=kind+':'+query.trim(),hit=cache.get(key);if(hit&&!refresh&&Date.now()-hit.time<600000&&continuationAvailable(hit.value.continuation))return hit.value;const yt=await client();if(signal?.aborted)throw new DOMException('Cancelado','AbortError');const page=await yt.music.search(query.trim().slice(0,200),{type:kind});if(signal?.aborted)throw new DOMException('Cancelado','AbortError');const value=await parsed(page,query);if(kind==='all'){const songResult=await searchMusicCatalog(query,'song',signal);value.songs=songResult.songs;value.continuation=songResult.continuation;value.artists.sort((a,b)=>musicRelevance(query,b.name,'')-musicRelevance(query,a.name,'')||value.songs.filter(s=>s.artistId===b.id).length-value.songs.filter(s=>s.artistId===a.id).length);}if(cache.size>=20)cache.delete(cache.keys().next().value!);cache.set(key,{time:Date.now(),value});return value;}
+async function searchCatalogOperation(query:string,kind:'all'|'song'|'artist'|'album'='all',signal?:AbortSignal,refresh=false):Promise<MusicResult>{
+ query=cleanMusicQuery(query);const key=kind+':'+query,hit=cache.get(key);
+ if(hit&&!refresh&&Date.now()-hit.time<600000&&continuationAvailable(hit.value.continuation))return hit.value;
+ const yt=await client();signal?.throwIfAborted();
+ const page=await yt.music.search(query.slice(0,200),{type:kind});signal?.throwIfAborted();
+ const value=await parsed(page,query);
+ if(kind==='all'){
+  const songs=await searchMusicCatalog(query,'song',signal).catch(()=>null);
+  signal?.throwIfAborted();
+  if(songs){
+   const unique=new Map([...songs.songs,...value.songs].map(song=>[song.id,song]));
+   value.songs=curateSongs([...unique.values()],query);
+   value.continuation=songs.continuation||value.continuation;
+  }
+  value.artists.sort((a,b)=>musicRelevance(query,b.name,'')-musicRelevance(query,a.name,''));
+ }
+ if(cache.size>=20)cache.delete(cache.keys().next().value!);cache.set(key,{time:Date.now(),value});
+ return value;
+}
 /** Share identical lookups; cancelling one subscriber never cancels another. */
 export async function searchMusicCatalog(query:string,kind:'all'|'song'|'artist'|'album'='all',signal?:AbortSignal,refresh=false):Promise<MusicResult>{
  query=cleanMusicQuery(query);if(signal?.aborted)throw new DOMException('Cancelado','AbortError');

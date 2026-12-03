@@ -126,7 +126,7 @@ export default function LyricsPlaybackClock({lines,duration,recordingDuration: _
               ? words[wi+1].time
               : (curLine.endTime&&curLine.endTime>w.time
                 ? curLine.endTime
-                : (index+1<lines.length?lines[index+1].time:w.time+0.85));
+                : Math.min(lines[index+1]?.time ?? Infinity, w.time + Math.max(0.35, Math.min(1.2, w.text.length * 0.095))));
             const wLen=w.text.length+(wi+1<words.length?1:0);
             if(adjusted>=wEnd){
               charAcc+=wLen;

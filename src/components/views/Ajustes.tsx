@@ -1,8 +1,12 @@
 import './home-layout.css';
 import { version as buildVersion } from '../../../package.json';
 import MusicConnectionSettings from '../music/MusicConnectionSettings';
+import YouTubeAccountSettings from '../music/YouTubeAccountSettings';
+import '../music/youtube-account.css';
+import '../ui/west-account.css';
 import MusicVisualizerSettings from '../music/MusicVisualizerSettings';
 import ProfileUsage from '../ui/ProfileUsage';
+import WestAccountData from '../ui/WestAccountData';
 import HabitModeSettings from './planificacion/HabitModeSettings';
 import AppearanceStudio from '../ui/AppearanceStudio';
 import CommandsSettings from '../ui/CommandsSettings';
@@ -26,7 +30,7 @@ import {
   Database, Upload,
   Wifi, WifiOff, Image, Coffee, X, Trash2, Save,
   Monitor, Activity, Sparkles, LogOut, Eye, EyeOff, CalendarDays, Clock, ChevronDown,
-  FolderOpen, Boxes, AppWindow, HardDrive, Copy, Check, RefreshCcw,
+  FolderOpen, Boxes, AppWindow, HardDrive, Copy, Check, RefreshCcw, Video,
   CheckSquare, GraduationCap, FileText, ExternalLink, Loader2,  CalendarPlus, ListTodo, Minus, Plus,
   BookOpen, Sprout, Star, Waves, Leaf, Circle, Bot, LayoutGrid, Lock, Unlock, RotateCcw, Grid2X2
 } from 'lucide-react';
@@ -43,9 +47,8 @@ import { appCacheDir, appConfigDir, appDataDir, appLocalDataDir, appLogDir, reso
 import { getVersion, getName, getTauriVersion } from '@tauri-apps/api/app';
 import { updaterStore } from '../../lib/updaterStore';
 import { openPath, openUrl } from '@tauri-apps/plugin-opener';
-import {
-  signIn, signOut, isSignedIn, onAuthChange, configureGoogle, restoreSession,
-} from '../../lib/google/index';
+import { signIn, signOut } from '../../lib/google/index';
+import { useWestAccount } from '../../lib/westAccount';
 import { isTauri } from '../../lib/tauri';
 import { exportOwaBackup, pickAndImportOwaBackup, importOwaBackupFromFile, getOwaDataFolder, revealOwaDataFolder } from '../../lib/owaBackup';
 import ToolsRepairCard from '../ui/ToolsRepairCard';
@@ -78,8 +81,6 @@ import {
   type HomeLayoutMode,
 } from '../../lib/homeWidgets';
 
-const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID || '';
-const GOOGLE_CLIENT_SECRET = import.meta.env.VITE_GOOGLE_CLIENT_SECRET || '';
 
 type SettingsTab = 'perfil' | 'inicio' | 'apariencia' | 'atajos' | 'notificaciones' | 'actualizaciones' | 'conexiones' | 'complementos' | 'estudio' | 'planificador' | 'musica' | 'sistema';
 
@@ -315,7 +316,8 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
   });
 
 
-  const [googleProfile, setGoogleProfile] = useState<{ displayName: string; givenName: string; photoUrl: string; email: string } | null>(null);
+  const account = useWestAccount();
+  const googleProfile = account.connected ? { displayName: account.name, givenName: account.name.split(' ')[0], photoUrl: account.photo, email: account.email } : null;
   const [showGoogleModal, setShowGoogleModal] = useState(false);
   const [googleBusy, setGoogleBusy] = useState<string | null>(null);
   const [lastTasksSync, setLastTasksSync] = useState<string | null>(null);
@@ -752,70 +754,22 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
   }, []);
 
 
-  useEffect(() => {
-    if (!GOOGLE_CLIENT_ID) return;
-    configureGoogle(GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET);
-    let mounted = true;
-    restoreSession().then(ok => {
-      if (!mounted) return;
-      setGoogleConnected(ok);
-      if (ok) {
-        loadGoogleProfile().then(profile => {
-          if (mounted && profile) setGoogleProfile(profile);
-        });
-      }
-    });
-    const unsub = onAuthChange(connected => setGoogleConnected(connected));
-    return () => { mounted = false; unsub(); };
-  }, [loadGoogleProfile, setGoogleConnected]);
-
-  useEffect(() => {
-    const success = localStorage.getItem('owa_auth_success');
-    if (success === 'google') {
-      localStorage.removeItem('owa_auth_success');
-      configureGoogle(GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET);
-      if (isSignedIn()) {
-        setGoogleConnected(true);
-        loadGoogleProfile().then(profile => {
-          if (profile) {
-            setGoogleProfile(profile);
-            if (profile.givenName) updateSettings({ userName: profile.givenName });
-            addNotification(`Bienvenido, ${profile.givenName || profile.displayName}`, 'success');
-          } else {
-            addNotification('Google conectado exitosamente', 'success');
-          }
-        });
-      }
-    }
-    const error = localStorage.getItem('owa_auth_error');
-    if (error) {
-      localStorage.removeItem('owa_auth_error');
-      addNotification(`Error de Autenticación: ${error}`, 'error');
-    }
-  }, [loadGoogleProfile, setGoogleConnected, updateSettings]);
-
   const handleGoogleSignIn = async () => {
-    if (!GOOGLE_CLIENT_ID) { addNotification('Configura VITE_GOOGLE_CLIENT_ID en .env', 'error'); return; }
-    const ok = await signIn();
-    if (ok) {
-      setGoogleConnected(true);
-      const profile = await loadGoogleProfile();
-      if (profile) {
-        setGoogleProfile(profile);
-        if (profile.givenName) updateSettings({ userName: profile.givenName });
-        addNotification(`Bienvenido, ${profile.givenName || profile.displayName}`, 'success');
-      } else {
-        addNotification('Google conectado exitosamente', 'success');
-      }
-    } else if (!isTauri()) {
-      addNotification('No se pudo conectar con Google', 'error');
-    }
+    if (googleBusy) return;
+    setGoogleBusy('sign-in');
+    try {
+      if (await signIn()) { setShowGoogleModal(false); addNotification('Cuenta de West conectada con Google', 'success'); }
+      else addNotification('Google no concedió acceso a los servicios solicitados.', 'info');
+    } catch (error) { addNotification(String(error instanceof Error ? error.message : error), 'error'); }
+    finally { setGoogleBusy(null); }
   };
 
-  const handleGoogleSignOut = () => {
-    signOut(); setGoogleConnected(false); setCalendarSyncEnabled(false); setLastCalendarSync(null);
-    setGoogleProfile(null);
-    addNotification('Google desconectado exitosamente', 'success');
+  const handleGoogleSignOut = async () => {
+    try {
+      await signOut();
+      setCalendarSyncEnabled(false); setLastCalendarSync(null);
+      addNotification('Sesión de West cerrada', 'success');
+    } catch (error) { addNotification(String(error), 'error'); }
   };
 
   const handleCalendarSync = async () => {
@@ -888,7 +842,7 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
         }
         case 'profile': {
           const p = await loadGoogleProfile();
-          if (p) { setGoogleProfile(p); addNotification('Perfil de Google actualizado', 'success'); }
+          if (p) addNotification('Perfil de Google disponible', 'success');
           else addNotification('No se pudo actualizar el perfil', 'error');
           break;
         }
@@ -1126,7 +1080,7 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
                     {/* Google */}
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 14px', borderRadius: 9, background: 'var(--bg-deep)', border: '1px solid var(--border-subtle)' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                        {googleConnected && googleProfile?.photoUrl ? (
+                        {account.connected && googleProfile?.photoUrl ? (
                           <div style={{ width: 22, height: 22, borderRadius: '50%', overflow: 'hidden', border: '1px solid var(--border-subtle)', background: 'var(--bg-deep)', flexShrink: 0 }}>
                             <img src={googleProfile.photoUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', objectPosition: 'center', display: 'block' }} />
                           </div>
@@ -1139,27 +1093,33 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
                           </svg>
                         )}
                         <div>
-                          <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)' }}>{googleProfile?.displayName || 'Google'}</span>
-                          <span style={{ fontSize: 11, color: googleConnected ? '#10B981' : 'var(--text-tertiary)', display: 'block', marginTop: 1 }}>{googleConnected ? (googleProfile?.email || 'Conectado') : 'Desconectado'}</span>
+                          <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)' }}>{account.name || 'Google'}</span>
+                          <span style={{ fontSize: 11, color: account.connected ? '#10B981' : 'var(--text-tertiary)', display: 'block', marginTop: 1 }}>{account.connected ? (account.email || 'Conectado') : 'Desconectado'}</span>
                         </div>
                       </div>
-                      <button
+                      {googleConnected ? <span style={{ fontSize: 12, color: 'var(--ink-2)' }}>Servicios conectados</span> : <button
                         data-ui-control=""
-                        className={googleConnected ? 'btn-secondary' : 'btn-primary'}
-                        onClick={() => { if (googleConnected) { handleGoogleSignOut(); } else { setShowGoogleModal(true); } }}
-                        style={googleConnected ? { height: 30, minHeight: 30, fontSize: 12, color: '#EF4444' } : { height: 30, minHeight: 30, fontSize: 12 }}
+                        className="btn-primary"
+                        onClick={() => void handleGoogleSignIn()}
+                        disabled={googleBusy === 'sign-in'}
+                        style={{ height: 30, minHeight: 30, fontSize: 12 }}
                       >
-                        {googleConnected ? 'Desconectar' : 'Conectar'}
-                      </button>
+                        {googleBusy === 'sign-in' ? 'Esperando a Google…' : account.connected ? 'Autorizar servicios de Google' : 'Conectar con Google'}
+                      </button>}
                     </div>
                   </div>
-                  {googleConnected && (
+                  {account.connected && (
                     <div style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid var(--border-subtle)' }}>
-                      <button data-ui-control="" className="btn-secondary" onClick={() => { signOut(); setGoogleConnected(false); setCalendarSyncEnabled(false); setLastCalendarSync(null); setGoogleProfile(null); addNotification('Google desconectado exitosamente', 'success'); }} style={{ display: 'inline-flex', alignItems: 'center', gap: 8, height: 32, color: '#EF4444' }}>
+                      <button data-ui-control="" className="btn-secondary" onClick={handleGoogleSignOut} style={{ display: 'inline-flex', alignItems: 'center', gap: 8, height: 32, color: '#EF4444' }}>
                         <LogOut size={14} /> Cerrar sesión de Google
                       </button>
                     </div>
                   )}
+                  <div className="west-google-services" aria-label="Servicios disponibles">
+                    <span><GoogleCalendarIcon size={17}/> Calendar</span><span><GoogleTasksIcon size={17}/> Tasks</span>
+                    <span><GoogleClassroomIcon size={17}/> Classroom</span><span><GoogleDriveIcon size={17}/> Drive</span>
+                  </div>
+                  <YouTubeAccountSettings compact />
                 </div>
 
                 {/* Servicios de Google */}
@@ -1220,6 +1180,7 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
                   </div>
                 )}
                 <ProfileUsage />
+                <WestAccountData />
               </section>
             )}
 
@@ -1694,6 +1655,7 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
             {/* MÚSICA */}
             {activeTab === 'musica' && (
               <section style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+                <YouTubeAccountSettings />
                 <MusicConnectionSettings/>
                 {/* Audio Format */}
                 <div className="bento-card" style={{ padding: '24px', border: '1px solid var(--border-subtle)' }}>
@@ -3364,5 +3326,3 @@ function InicioSettingsSection({ onOpenGridEditor }: { onOpenGridEditor?: () => 
     </section>
   );
 }
-
-

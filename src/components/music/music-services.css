@@ -150,3 +150,5 @@
 .music-studio-inspector .lyrics-pane .lyrics-split-header-right{padding-left:12px}
 .catalog-song-open { display:block; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:start; }
 .catalog-song-open:hover, .catalog-song-open:focus-visible { color:var(--accent); }
+.discover-best-match { margin:0 0 10px; font-size:13px; font-weight:600; color:var(--ink-2); }
+.discover-best-match + .music-catalog-grid > .catalog-song:first-child { border-color:var(--line-strong); background:var(--surface-2); }

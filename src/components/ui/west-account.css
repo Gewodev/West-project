@@ -1,0 +1,29 @@
+.west-google-services { display:flex; flex-wrap:wrap; gap:6px 14px; padding-top:12px; margin-top:12px; border-top:1px solid var(--line-soft); }
+.west-google-services > span { display:inline-flex; align-items:center; gap:5px; color:var(--ink-2); font-size:12px; }
+.west-google-services svg { flex:none; }
+.west-account-data, .west-account-card, .west-account-card form { display:grid; gap:10px; }
+.west-account-card { padding:16px; min-width:0; }
+.west-account-card header, .west-account-actions { display:flex; align-items:center; flex-wrap:wrap; gap:9px; }
+.west-account-card :is(h3,h4,p) { margin:0; }
+.west-account-card h3 { font-size:14px; }
+.west-account-card p { color:var(--ink-2); font-size:12px; overflow-wrap:anywhere; }
+.west-account-card label { font-size:12px; }
+.west-account-card textarea { display:block; width:100%; box-sizing:border-box; margin-top:5px; resize:vertical; }
+.west-account-card form > button { justify-self:start; }
+.west-account-card .west-account-feedback:empty { display:none; }
+.west-account-card .west-account-feedback[role=alert] { color:var(--error, var(--text-primary)); }
+.west-account-restore { display:grid; gap:8px; padding:10px; border:1px solid var(--line-soft); border-radius:8px; }
+.west-privacy-row { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.west-privacy-row strong { display:block; font-size:12px; font-weight:600; margin-bottom:3px; }
+.west-privacy-switch { width:42px; min-width:42px; height:25px; padding:3px; border:1px solid var(--line); border-radius:99px; background:var(--surface-2); cursor:pointer; }
+.west-privacy-switch > span { display:block; width:17px; height:17px; border-radius:50%; background:var(--ink-2); }
+.west-privacy-switch[aria-checked=true] { border-color:transparent; background:var(--accent); }
+.west-privacy-switch[aria-checked=true] > span { transform:translateX(17px); background:white; }
+.west-privacy-switch:disabled { cursor:wait; opacity:.7; }
+.west-privacy-switch:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.west-support-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr)); gap:8px; }
+.west-support-fields > div { display:grid; gap:5px; min-width:0; }
+.west-support-fields .west-select-trigger { width:100%; min-width:0!important; }
+.west-account-metric-table { overflow:auto; }
+.west-account-metric-table table { border-collapse:collapse; width:100%; }
+.west-account-metric-table :is(td,th) { padding:6px; text-align:left; border-bottom:1px solid var(--line-soft); }

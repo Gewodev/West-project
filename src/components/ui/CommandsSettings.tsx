@@ -120,21 +120,17 @@ function ShortcutCaptureBox({
 
       heldCodesRef.current.add(event.code);
 
-      const mods = {
-        ctrl: peakModsRef.current.ctrl || event.ctrlKey,
-        shift: peakModsRef.current.shift || event.shiftKey,
-        alt: peakModsRef.current.alt || event.altKey,
-        meta: peakModsRef.current.meta || event.metaKey,
-      };
-      peakModsRef.current = mods;
+      const pressed = { ctrl: event.ctrlKey, shift: event.shiftKey, alt: event.altKey, meta: event.metaKey };
 
       if (!isModifierKey(event)) {
         const token = keyTokenFromEvent(event);
-        if (token) {
+        if (token && !event.repeat) {
           peakKeyRef.current = token;
+          peakModsRef.current = pressed;
         }
       }
 
+      const mods = peakKeyRef.current ? peakModsRef.current : pressed;
       const previewParts: string[] = [];
       if (mods.ctrl) previewParts.push('Ctrl');
       if (mods.shift) previewParts.push('Mayús');

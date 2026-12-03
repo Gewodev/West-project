@@ -9,6 +9,8 @@ import {nextMusicSelection} from './lib/musicRadio';
 import {useYouTubeRecovery} from './hooks/useYouTubeRecovery';
 import {primeStudyAlarm} from './lib/studyAlarm';
 import MediaDownloadBridge from './components/music/MediaDownloadBridge';
+import WestUsageBridge from './components/ui/WestUsageBridge';
+import ClassroomCoursePicker from './components/ui/ClassroomCoursePicker';
 import CatalogDownloadBridge from './components/music/CatalogDownloadBridge';
 import {useWallpaperPalette} from './hooks/useWallpaperPalette';
 import {useAppSlice,useAppSnapshot,globalAudio} from './store/AppContext';
@@ -138,6 +140,15 @@ export function AppContent() {
   useEffect(()=>{window.addEventListener('pointerdown',primeStudyAlarm,{once:true});return()=>window.removeEventListener('pointerdown',primeStudyAlarm);},[]);
   const dock=useAutoDock(),[launcherOpen,setLauncherOpen]=useState(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
+  useEffect(() => {
+    const openMusicSettings = () => {
+      try { localStorage.setItem('owa_settings_category_v1', 'musica'); } catch { /* optional preference */ }
+      setSettingsModalOpen(true);
+      window.dispatchEvent(new Event('apheka:open-music-network-settings'));
+    };
+    window.addEventListener('apheka:music-connection', openMusicSettings);
+    return () => window.removeEventListener('apheka:music-connection', openMusicSettings);
+  }, []);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const pluginsState = usePluginsStore();
   const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
@@ -260,11 +271,12 @@ export function AppContent() {
     // tampoco la hay, se continua con la siguiente cancion sin molestar.
     onFallback:()=>{
       const s=readState();
+      if (s.currentTrackId !== generalYtControl.automaticTrackId) return false;
       const result=nextMusicSelection({tracks:s.tracks,currentId:s.currentTrackId,queue:s.musicQueue,sourcePool:s.queueSource?.pool,shuffle:s.shuffleMode,repeat:s.repeatMode,history:s.trackHistory,counts:s.playCounts,offline:s.settings.musicOffline,cyclePlayed:s.musicCyclePlayed});
       if(!result.id||result.id===s.currentTrackId)return false;
       if(result.cycleReset)s.resetMusicCycle([result.id]);
       setMusicQueue(result.queue);
-      playTrack(result.id,true);
+      playTrack(result.id,true,undefined,true);
       return true;
     },
   });
@@ -299,13 +311,13 @@ export function AppContent() {
         return;
       }
       const again = nextMusicSelection({tracks:s.tracks,currentId:s.currentTrackId,queue:s.musicQueue,sourcePool:s.queueSource?.pool,shuffle:s.shuffleMode,repeat:s.repeatMode,history:s.trackHistory,counts:s.playCounts,offline:s.settings.musicOffline,cyclePlayed:s.musicCyclePlayed});
-      if (again.id) { setMusicQueue(again.queue); playTrack(again.id,true); setIsPlayingMusic(true); return; }
+      if (again.id) { setMusicQueue(again.queue); playTrack(again.id,true,undefined,true); setIsPlayingMusic(true); return; }
     }
     const selected=nextMusicSelection({tracks:s.tracks,currentId:s.currentTrackId,queue:s.musicQueue,sourcePool:s.queueSource?.pool,shuffle:s.shuffleMode,repeat:s.repeatMode,history:s.trackHistory,counts:s.playCounts,offline:s.settings.musicOffline,cyclePlayed:s.musicCyclePlayed});
     if(selected.cycleReset)s.resetMusicCycle(selected.id?[selected.id]:[]);
     setMusicQueue(selected.queue);
     if(selected.id===s.currentTrackId&&selected.id&&youtubeVideoUrl){generalYtControl.seekTo?.(0);generalYtControl.playVideo?.();setIsPlayingMusic(true);return;}
-    if(selected.id)playTrack(selected.id,true);else setIsPlayingMusic(false);
+    if(selected.id)playTrack(selected.id,true,undefined,true);else setIsPlayingMusic(false);
   },[readState,youtubeVideoUrl,setMusicQueue,playTrack,setIsPlayingMusic]);
   const handleYtEndedRef = useRef(handleYtEnded);
   handleYtEndedRef.current = handleYtEnded;
@@ -403,6 +415,9 @@ export function AppContent() {
             onError:(e:any)=>{if(!cancelled)ytRecovery.onError(e);},
             onStateChange: (e: any) => {
               if (cancelled) return;
+              const actual = e.target.getVideoData?.()?.video_id;
+              const expected = extractYouTubeId(youtubeSourceRef.current || '');
+              if (expected && actual !== expected) return;
               generalYtControl.restorePosition?.();
               if (e.data === 1) {
                 const d = ytPlayerRef.current?.getDuration?.() || 0;
@@ -414,8 +429,7 @@ export function AppContent() {
               if ((e.data === 1 || e.data === 3) && !isPlayingMusicRef.current) {
                 try { e.target.pauseVideo?.(); } catch { /* noop */ }
               }
-              if (e.data === 0) {
-                const actual=e.target.getVideoData?.()?.video_id,expected=extractYouTubeId(youtubeSourceRef.current||'');if(actual&&expected&&actual!==expected)return;
+              if (e.data === 0 && isPlayingMusicRef.current) {
                 // ENDED → cola / "después de la actual" / loop — misma lógica del general
                 handleYtEndedRef.current();
               }
@@ -672,6 +686,25 @@ export function AppContent() {
   const [popupAddName, setPopupAddName] = useState('');
   const [popupAddColor, setPopupAddColor] = useState('#758bfa');
   const [popupAddCover, setPopupAddCover] = useState<string | undefined>(undefined);
+  const [popupClassroom, setPopupClassroom] = useState('');
+  const [creatingCourse, setCreatingCourse] = useState(false);
+  const createPopupCourse = async () => {
+    const name = popupAddName.trim();
+    if (!name || creatingCourse) return;
+    if (courses.some(course => course.name.toLowerCase() === name.toLowerCase() || popupClassroom && course.googleClassroomId === popupClassroom)) {
+      toast.error('La asignatura ya está en West'); return;
+    }
+    setCreatingCourse(true);
+    try {
+      const linked = popupClassroom ? await (await import('./lib/google/classroom')).readClassroomMaterial(popupClassroom) : { groups: [], studyTopics: [] };
+      const id = addCourse({ name, color: popupAddColor, progress: 0, totalTasks: 0, completedTasks: 0, hoursStudied: 0,
+        coverImage: popupAddCover, coverUrl: popupAddCover, ...linked, googleClassroomId: popupClassroom || undefined });
+      setPopupAddName(''); setPopupAddColor('#758bfa'); setPopupAddCover(undefined); setPopupClassroom(''); setShowPopupAddModal(false);
+      setSelectedCourseId(id); setActiveView('curso_detalle'); setShowCoursesPopup(false);
+      toast.success('Asignatura creada');
+    } catch (error) { toast.error(String(error instanceof Error ? error.message : error)); }
+    finally { setCreatingCourse(false); }
+  };
   const fileInputRefPopup = useRef<HTMLInputElement>(null);
   const EASE_POPUP = 'cubic-bezier(0.16, 1, 0.3, 1)';
   const backgroundLoadAttemptedRef = useRef(false);
@@ -1482,7 +1515,7 @@ export function AppContent() {
         <ReleaseNotice/>
         <UpdateNotice/>
         <UpdateDialog/>
-        <MediaDownloadBridge/><GlobalPlayer sidebarCollapsed={isCollapsed} />
+        <MediaDownloadBridge/><WestUsageBridge/><GlobalPlayer sidebarCollapsed={isCollapsed} />
         <TrackArtworkDialog/>
         <HabitReminderHost/><SchedulePeek onConfigure={() => openScheduleEditor(setActiveView)}/>
         <AppCommandsPanel onNavigate={view=>setActiveView(view)} onOpenNote={openNote} onOpenTask={openTask}/>
@@ -1909,16 +1942,7 @@ export function AppContent() {
                   value={popupAddName}
                   onChange={e => setPopupAddName(e.target.value)}
                   onKeyDown={e => {
-                    if (e.key === 'Enter' && popupAddName.trim()) {
-                      const name = popupAddName.trim();
-                      if (courses.some(c => c.name.toLowerCase() === name.toLowerCase())) { toast.error('Ya existe'); return; }
-                      const newId = addCourse({ name, color: popupAddColor, progress: 0, totalTasks: 0, completedTasks: 0, hoursStudied: 0, coverImage: popupAddCover, coverUrl: popupAddCover, groups: [], studyTopics: [] });
-                      setPopupAddName(''); setPopupAddColor('#758bfa'); setPopupAddCover(undefined); setShowPopupAddModal(false);
-                      setSelectedCourseId(typeof newId === 'string' ? newId : '');
-                      setActiveView('curso_detalle');
-                      setShowCoursesPopup(false);
-                      toast.success('Asignatura creada');
-                    }
+                    if (e.key === 'Enter') { e.preventDefault(); void createPopupCourse(); }
                   }}
                   className="input-base"
                   style={{ width: '100%', height: 42, fontSize: 13.5, padding: '0 13px', boxSizing: 'border-box' }}
@@ -1926,6 +1950,11 @@ export function AppContent() {
                   autoFocus
                 />
               </div>
+
+              <ClassroomCoursePicker value={popupClassroom} onChange={(id, name) => {
+                setPopupClassroom(id);
+                if (name && !popupAddName.trim()) setPopupAddName(name);
+              }} />
 
               <div>
                 <label className="west-field-label">Color identificador</label>
@@ -2016,21 +2045,11 @@ export function AppContent() {
                 <button
                   type="button"
                   className="btn-primary"
-                  disabled={!popupAddName.trim()}
+                  disabled={!popupAddName.trim() || creatingCourse}
                   style={{ height: 38, padding: '0 18px' }}
-                  onClick={() => {
-                    const name = popupAddName.trim();
-                    if (!name) { toast.error('El nombre es obligatorio'); return; }
-                    if (courses.some(c => c.name.toLowerCase() === name.toLowerCase())) { toast.error('Ya existe'); return; }
-                    const newId = addCourse({ name, color: popupAddColor, progress: 0, totalTasks: 0, completedTasks: 0, hoursStudied: 0, coverImage: popupAddCover, coverUrl: popupAddCover, groups: [], studyTopics: [] });
-                    setPopupAddName(''); setPopupAddColor('#758bfa'); setPopupAddCover(undefined); setShowPopupAddModal(false);
-                    setSelectedCourseId(typeof newId === 'string' ? newId : '');
-                    setActiveView('curso_detalle');
-                    setShowCoursesPopup(false);
-                    toast.success('Asignatura creada');
-                  }}
+                  onClick={() => void createPopupCourse()}
                 >
-                  Crear Asignatura
+                  {creatingCourse ? 'Creando asignatura…' : 'Crear Asignatura'}
                 </button>
               </div>
             </div>

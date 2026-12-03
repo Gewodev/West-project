@@ -36,7 +36,7 @@ import { musicDownloadPath } from '../lib/musicDownloadPath';
 import { generalYtControl } from '../lib/ytEngine';
 import { normalizeEditorHtml } from '../lib/editorHtml';
 import { readNewestMirroredState, writeMirroredState } from '../lib/persistentMirror';
-import { enrichTrackMetadata, isUnknownArtist } from '../lib/trackMetadataEnrich';
+import { audioFileStem, enrichTrackMetadata, isUnknownArtist, titleFromAudioFilename } from '../lib/trackMetadataEnrich';
 
 // Browser preview has no native event bridge. Desktop keeps its real implementation.
 const emit: typeof nativeEmit = (event, payload) => isTauri() ? nativeEmit(event, payload) : Promise.resolve();
@@ -244,6 +244,7 @@ export interface Course {
   room?: string;
   code?: string;
   googleDriveFolderId?: string;
+  googleClassroomId?: string;
   topics?: string[];
   groups?: SubjectGroup[];
   studyTopics?: SubjectTopic[];
@@ -557,7 +558,7 @@ export interface AppContextType extends AppState {
   deleteCompletedTasks: () => void;
   deleteOldCompletedTasks: () => void;
   reorderTasks: (taskIds: string[]) => void;
-  updateTask: (id: string, updates: Partial<Task>) => void;
+  updateTask: (id: string, updates: Partial<Task>, syncGoogle?: boolean) => void;
   deleteTask: (id: string) => void;
   toggleTaskStatus: (id: string) => void;
   addSubTask: (taskId: string, title: string) => void;
@@ -632,7 +633,7 @@ export interface AppContextType extends AppState {
   downloadPath: string;
   setDownloadPathCtx: (path: string) => void;
   importState: ImportState;
-  playTrack: (id: string, preserveQueue?: boolean, direction?:MusicTravel) => void;
+  playTrack: (id: string, preserveQueue?: boolean, direction?:MusicTravel, automatic?: boolean) => void;
   toggleMusicPlayback: () => void;
   setIsPlayingMusic: (v: boolean | ((prev: boolean) => boolean)) => void;
   setMusicVolume: (volume: number) => void;
@@ -884,6 +885,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [notes, setNotes] = useState<Note[]>([]);
   const [noteFolders, setNoteFolders] = useState<NoteFolder[]>(defaultFolders);
   const [courses, setCourses] = useState<Course[]>(defaultCourses);
+  const latestCourses = useRef(courses);
+  useEffect(() => { latestCourses.current = courses; }, [courses]);
   const coursesLiveRef=useRef(courses);coursesLiveRef.current=courses;
   const [events, setEvents] = useState<ScheduleEvent[]>([]);
   const [planEvents, setPlanEvents] = useState<PlanEventBridge[]>(() => {
@@ -1148,7 +1151,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
    const repeatModeRef = useRef(repeatMode);
    const musicQueueRef = useRef(musicQueue);
    const queueSourceRef = useRef(queueSource);
-   const playTrackRef = useRef<(id: string, preserveQueue?: boolean,direction?:MusicTravel) => void>(() => {});
+   const playTrackRef = useRef<AppContextType['playTrack']>(() => {});
    const trackHistoryRef = useRef(trackHistory);
    const playCountsRef = useRef(playCounts);
   const musicVolumeRef = useRef(musicVolume);
@@ -1258,6 +1261,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [focusedTaskId, setFocusedTaskId] = useState<string | null>(null);
   const [focusedEventId, setFocusedEventId] = useState<string | null>(null);
   const [googleConnected, setGoogleConnected] = useState(false);
+  useEffect(() => {
+    let active = true;
+    let unsubscribe: (() => void) | undefined;
+    void import('../lib/google').then(async google => {
+      if (!active) return;
+      unsubscribe = google.onAuthChange(setGoogleConnected);
+      const connected = await google.restoreSession();
+      if (active) setGoogleConnected(connected);
+    });
+    return () => { active = false; unsubscribe?.(); };
+  }, []);
   const [calendarSyncEnabled, setCalendarSyncEnabled] = useState(() => localStorage.getItem('owa_calendar_sync_enabled') === '1');
   const [lastCalendarSync, setLastCalendarSync] = useState<string | null>(null);
 
@@ -1764,9 +1778,26 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
         const toResave: Track[] = [];
         const cleanedTracks: Track[] = [];
+        const indexedLocalPaths = new Set(allMerged.flatMap(track => [track.url, track.filePath, track.localAudioPath]).map(normPath).filter(Boolean));
         for (const rawTrack of [...nonDiskTracks, ...keptDiskTracks]) {
           let title = cleanTrackTitle(rawTrack.title) || rawTrack.title;
           let artist = AUDIO_EXT_RE.test(rawTrack.artist || '') ? cleanTrackTitle(rawTrack.artist) : rawTrack.artist;
+          const file = [rawTrack.filePath, rawTrack.localAudioPath, rawTrack.url].find(path => path && normPath(path));
+          if (file) {
+            const stem = audioFileStem(file);
+            const canonical = titleFromAudioFilename(file);
+            const normalized = normPath(file);
+            const basenameStart = normalized.lastIndexOf('/') + 1;
+            const neighbor = normalized.slice(0, basenameStart) + canonical.toLowerCase() + normalized.slice(basenameStart + stem.length);
+            const storedCopy = rawTrack.audioFile && audioFileStem(rawTrack.audioFile) === stem;
+            if (canonical && stem !== canonical && (storedCopy || rawTrack.id.startsWith('disk_') || indexedLocalPaths.has(neighbor))) {
+              const titleKey = title.toLowerCase();
+              if (titleKey === stem.toLowerCase()) title = canonical;
+              else if (stem.toLowerCase() === `${artist} - ${title}`.toLowerCase()) {
+                title = canonical.slice(`${artist} - `.length);
+              }
+            }
+          }
           if (isGenericArtist(artist) && title.includes(' - ')) {
             const parts = title.split(' - ');
             const left = parts[0]?.trim();
@@ -2687,7 +2718,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  const updateTask = useCallback((id: string, updates: Partial<Task>) => {
+  const updateTask = useCallback((id: string, updates: Partial<Task>, syncGoogle = true) => {
     const old=tasksRef.current.find(t=>t.id===id);
     if(!old)return;
     if(updates.estimatedMinutes!==undefined){const estimatedMinutes=taskMinutes(updates.estimatedMinutes),subtasks=prepareTaskSteps(estimatedMinutes,updates.title||old.title,updates.subtasks||old.subtasks);updates={...updates,estimatedMinutes:subtasks.length?subtasks.reduce((sum,s)=>sum+(s.estimatedMinutes||0),0):estimatedMinutes,subtasks};}
@@ -2699,7 +2730,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const doneDelta=Number(c.name===next.course&&next.status==='completado')-Number(c.name===old.course&&old.status==='completado');
       return totalDelta||doneDelta?{...c,totalTasks:Math.max(0,c.totalTasks+totalDelta),completedTasks:Math.max(0,c.completedTasks+doneDelta)}:c;
     }));
-    if (updates.status) {
+    if (syncGoogle && updates.status && updates.status !== old.status) {
       const current = tasksRef.current.find(t => t.id === id);
       if (current) void pushTaskStatusToGoogle({ ...current, ...updates });
     }
@@ -3520,17 +3551,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (fileList.length === 0) return 0;
 
     const known = new Set(tracksRef.current.map(t => normalizeLocalPath(t.filePath || t.url || '')));
-    const fresh = fileList.filter(p => !known.has(p));
-    // Archivos ya conocidos: se marcan como vistos para no reimportarlos.
-    fresh.forEach(p => known.add(p));
+    const fresh = fileList.filter(p => {
+      if (known.has(p)) return false;
+      known.add(p);
+      return true;
+    });
     const total = fresh.length;
 
     setImportState({ active: true, current: 0, total, fileName: '', phase: 'loading_file', phaseProgress: 0, overallProgress: 0 });
     const newTracks: Track[] = [];
-    // Nombres ocupados en la carpeta propia (evita choques "Artista - Título").
-    const takenNames = new Set(
-      tracksRef.current.map(t => (t.audioFile || (t.url || '').split('/').pop() || '').toLowerCase()).filter(Boolean)
-    );
     try {
       for (let i = 0; i < fresh.length; i++) {
         const path = fresh[i];
@@ -3552,7 +3581,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           // 2) Metadata con el buffer ya leído (sin re-leer ni fetch en cascada).
           // Títulos/artistas normalizados: sin espacios dobles, primera letra en mayúscula.
           const meta = await extractAudioMetadata(path, fileData);
-          const title = toDisplayName(meta.title || name.replace(/\.[^/.]+$/, '')) || 'Sin título';
+          const title = toDisplayName(meta.title || titleFromAudioFilename(name)) || 'Sin título';
           const artist = toDisplayName(meta.artist || '');
           const id = crypto.randomUUID();
           // 3) Referencia directa sin duplicar archivos en AppData/music (0 B extra en el peso de West).
@@ -3665,14 +3694,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [collectAudioFiles, importLocalZeroCopy]);
 
   // --- Normaliza y repara biblioteca: metadatos embebidos + catálogo online (artista, título y portada) + nombres legibles ---
-  const normalizeMusicFilenames = useCallback(async (): Promise<number> => {
+  const normalizeMusicFilenames = useCallback(async (onlyMissing = false): Promise<number> => {
     let fixed = 0;
     const allowOnline = !playbackSettingsRef.current.musicOffline;
-    const snapshot = [...tracksRef.current];
+    const snapshot = onlyMissing
+      ? tracksRef.current.filter(track => isUnknownArtist(track.artist) || (!track.coverImage && !track.coverUrl))
+      : [...tracksRef.current];
     if (!snapshot.length) return 0;
 
     let musicDir = '';
-    if (isTauri()) {
+    if (!onlyMissing && isTauri()) {
       try { musicDir = normalizeLocalPath(await getMusicDir()); } catch { musicDir = ''; }
     }
     const taken = new Set(
@@ -3783,10 +3814,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
       return;
     }
     try { localStorage.setItem('west_music_meta_repair_v2', '1'); } catch { /* noop */ }
-    void normalizeMusicFilenames().catch(() => {});
+    void normalizeMusicFilenames(true).catch(() => {});
   }, [hydrated, tracks.length, normalizeMusicFilenames]);
 
-   const playTrack = useCallback((id: string, preserveQueue = false, direction?:MusicTravel) => {
+   const playTrack = useCallback((id: string, preserveQueue = false, direction?:MusicTravel, automatic = false) => {
     const requested = tracksRef.current.find(track=>track.id===id);
     if(!requested)return;
     if(settings.musicOffline&&!canPlayOffline(requested)){addNotification('La reproducción online está desactivada. Puedes usar tu biblioteca local.','info');return;}
@@ -3794,6 +3825,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if(requested.url&&spotifyTrackLink(requested.url))void openUrl(requested.url).catch(()=>addNotification('No se pudo abrir esta canción en Spotify.','info'));
       return;
     }
+    generalYtControl.automaticTrackId = automatic ? id : undefined;
     // Same track already loaded ” just resume (no reload)
     if (currentTrackIdRef.current === id && youtubeVideoUrl && generalYtControl.playVideo && generalYtControl.directAudioTrackId !== id) {
       setIsPlayingMusic(true);
@@ -3925,12 +3957,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setPlayCounts(prev => ({ ...prev, [id]: (prev[id] || 0) + 1 }));
       loadedTrackIdRef.current = null;
       loadingTrackIdRef.current = null;
-      if (resumeStayPausedRef.current) {
-        resumeStayPausedRef.current = false;
-      } else {
-        // Play síncrono: si el iframe ya está listo, arrancar sin esperar el re-render
-        try { generalYtControl.playVideo?.(); } catch { /* noop */ }
-      }
       return;
     }
     setYoutubeVideoUrl(null);
@@ -4171,6 +4197,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       return;
     }
     if (!track) return;
+    generalYtControl.automaticTrackId = undefined;
 
     const videoUrl = track.url || (track.catalogId?.startsWith('ytm:') ? `https://www.youtube.com/watch?v=${track.catalogId.slice(4)}` : '');
     const hasDirectAudio = generalYtControl.directAudioTrackId === cid && !!globalAudio.getAttribute('src');
@@ -4339,7 +4366,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       musicQueueRef.current = result.queue;
       setMusicQueue(result.queue);
       if (result.id) {
-        playTrackRef.current(result.id, true);
+        playTrackRef.current(result.id, true, undefined, true);
         if (coverModalTrackIdRef.current) setCoverModalTrackId(result.id);
       } else {
         globalAudio.pause();
@@ -4355,9 +4382,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
       autoPlayRef.current = false;
       setIsAudioLoading(false);
       setIsPlayingMusic(false);
-      const next = musicQueueRef.current.find(id => recovery.canAdvance(id) &&
+      const automatic = currentTrackIdRef.current === generalYtControl.automaticTrackId;
+      const next = automatic && musicQueueRef.current.find(id => recovery.canAdvance(id) &&
         tracksRef.current.some(track => track.id === id && canPlayTrack(track, playbackSettingsRef.current.musicOffline)));
-      if (next) playTrackRef.current(next, true);
+      if (next) playTrackRef.current(next, true, undefined, true);
       else {
         audio.pause();
         addNotification('No se pudo reproducir esta pista. Revisa la conexión o el archivo y vuelve a intentarlo.', 'error');
@@ -5073,13 +5101,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
           urgent: false, important: false, dueDate: t.dueDate,
           notes: t.notes, googleTaskId: t.googleTaskId,
         });
+        if (t.status === 'completed') setTasks(previous => previous.map(task => task.googleTaskId === t.googleTaskId
+          ? { ...task, status: 'completado', completedAt: new Date().toISOString() } : task));
       }
       // Aplicar actualizaciones traÃ­das desde Google
       for (const u of res.updates) {
         updateTask(u.id, {
           title: u.changes.title, notes: u.changes.notes, dueDate: u.changes.dueDate,
           status: u.changes.status === 'completed' ? 'completado' : u.changes.status === 'in_progress' ? 'progreso' : 'inicio',
-        });
+        }, false);
       }
       return { created: res.created, updated: res.updated, pushed: res.pushed, deleted: res.deleted, errors: res.errors };
     } catch (e) {
@@ -5104,17 +5134,61 @@ export function AppProvider({ children }: { children: ReactNode }) {
     let disposed = false;
     const runAutoSync = async () => {
       if (disposed || !googleConnectedRef.current || !calendarSyncEnabledRef.current) return;
+      if (document.hidden || !navigator.onLine) return;
       const now = Date.now();
       if (now - lastAutoSyncRef.current < 60_000) return;
       lastAutoSyncRef.current = now;
       try { await syncCalendarTwoWayRef.current(); } catch (e) { console.error('Auto-sync Calendar falló:', e); }
       try { await syncTasksTwoWayRef.current(); } catch (e) { console.error('Auto-sync Tasks falló:', e); }
     };
-    // Primera sincronización tras conectar y, luego, cada 15 minutos.
+    const onVisible = () => { void runAutoSync(); };
     const first = setTimeout(() => { runAutoSync(); }, 10_000);
-    const iv = setInterval(runAutoSync, 15 * 60 * 1000);
-    return () => { disposed = true; clearTimeout(first); clearInterval(iv); };
+    const iv = setInterval(runAutoSync, 5 * 60 * 1000);
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('online', onVisible);
+    return () => { disposed = true; clearTimeout(first); clearInterval(iv); document.removeEventListener('visibilitychange', onVisible); window.removeEventListener('online', onVisible); };
   }, [googleConnected, calendarSyncEnabled]);
+
+  useEffect(() => {
+    if (!googleConnected) return;
+    let disposed = false;
+    let active = false;
+    const refreshClassroom = async () => {
+      const linked = latestCourses.current.filter(course => course.googleClassroomId);
+      if (disposed || active || !linked.length || document.hidden || !navigator.onLine) return;
+      active = true;
+      try {
+        const { readClassroomMaterial } = await import('../lib/google/classroom');
+        for (const entry of linked) {
+          if (disposed) return;
+          try {
+            const remote = await readClassroomMaterial(entry.googleClassroomId!);
+            if (disposed) return;
+            setCourses(previous => {
+              const course = previous.find(item => item.id === entry.id && item.googleClassroomId === entry.googleClassroomId);
+              if (!course) return previous;
+              const groups = [...(course.groups || [])];
+              const topics = [...(course.studyTopics || [])];
+              let changed = false;
+              for (const group of remote.groups || []) if (!groups.some(local => local.id === group.id)) { groups.push(group); changed = true; }
+              const byId = new Map(topics.map((topic,index) => [topic.id,index]));
+              for (const topic of remote.studyTopics || []) {
+                const index = byId.get(topic.id);
+                if (index === undefined) { topics.push(topic); changed = true; continue; }
+                const known = new Set(topics[index].materials.map(material => material.id));
+                const added = topic.materials.filter(material => !known.has(material.id));
+                if (added.length) { topics[index] = { ...topics[index], materials: [...topics[index].materials, ...added] }; changed = true; }
+              }
+              return changed ? previous.map(item => item === course ? { ...course, groups, studyTopics: topics } : item) : previous;
+            });
+          } catch { /* An inaccessible class stays intact. */ }
+        }
+      } finally { active = false; }
+    };
+    const first = window.setTimeout(refreshClassroom, 25_000);
+    const timer = window.setInterval(refreshClassroom, 15 * 60_000);
+    return () => { disposed = true; window.clearTimeout(first); window.clearInterval(timer); };
+  }, [googleConnected]);
 
   const searchYouTubeMusicCb = useCallback(async (query: string) => {
     try {
@@ -5136,7 +5210,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const { courses: imported } = await importClassroomCourses();
       for (const c of imported) {
         const exists = courses.find(x => x.id === c.id || x.name === c.name);
-        if (!exists) addCourse({ id: c.id, name: c.name, color: c.color || '#6366f1', progress: 0, totalTasks: 0, completedTasks: 0, hoursStudied: 0 });
+        if (!exists) addCourse({ id: c.id, googleClassroomId: c.id, name: c.name, color: c.color || '#6366f1', progress: 0, totalTasks: 0, completedTasks: 0, hoursStudied: 0 });
       }
     } catch (e) { console.error('Classroom import failed:', e); }
   }, [courses, addCourse]);
@@ -5145,9 +5219,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     try {
       const { importClassroomAssignments } = await import('../lib/google/classroom');
       let count = 0;
-      for (const course of courses) {
+      for (const course of courses.filter(course => course.googleClassroomId || /^\d{6,}$/.test(course.id))) {
         try {
-          const { assignments } = await importClassroomAssignments(course.id);
+          const { assignments } = await importClassroomAssignments(course.googleClassroomId || course.id);
           for (const a of assignments) {
             const exists = tasks.find(t => t.title === a.title && t.course === course.name);
             if (!exists) {
