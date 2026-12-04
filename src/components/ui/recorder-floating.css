@@ -1,0 +1,193 @@
+.west-recorder-dock {
+  position: fixed;
+  top: 48px;
+  right: 18px;
+  z-index: 99997;
+  width: min(312px, calc(100vw - 32px));
+  display: grid;
+  gap: 11px;
+  padding: 13px 15px 13px 16px;
+  border-radius: 16px;
+  border: 1px solid color-mix(in srgb, var(--border-default) 85%, rgba(255, 255, 255, 0.08));
+  border-left: 3px solid #ef4444;
+  background: color-mix(in srgb, var(--bg-elevated, var(--surface-2)) 97%, var(--canvas, #0d0f14));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 20px 48px rgba(0, 0, 0, 0.42);
+  pointer-events: auto;
+  contain: layout style paint;
+  transform: translateZ(0);
+  -webkit-app-region: no-drag;
+  animation: westRecorderDockIn 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: top 180ms ease, border-left-color 180ms ease;
+}
+.west-recorder-dock[data-paused="true"] {
+  border-left-color: #f59e0b;
+}
+.west-recorder-dock[data-speaking="true"]:not([data-paused="true"]) {
+  border-left-color: #10b981;
+}
+.west-recorder-dock[data-saving="true"] {
+  border-left-color: var(--accent);
+}
+body[data-west-update-notice="1"] .west-recorder-dock {
+  top: 222px;
+}
+.west-recorder-dock button {
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
+}
+.west-recorder-dock-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.west-recorder-dock-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.west-recorder-dock-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background: #ef4444;
+  box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.22);
+  animation: westRecPulse 1.5s ease-in-out infinite;
+}
+.west-recorder-dock[data-paused="true"] .west-recorder-dock-dot {
+  background: #f59e0b;
+  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.16);
+  animation: none;
+}
+.west-recorder-dock[data-speaking="true"]:not([data-paused="true"]) .west-recorder-dock-dot {
+  background: #10b981;
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.24);
+}
+.west-recorder-dock[data-saving="true"] .west-recorder-dock-dot {
+  background: var(--accent);
+  box-shadow: none;
+}
+.west-recorder-dock-label {
+  font: 600 12px/1.2 var(--font-primary);
+  color: var(--ink, var(--text-primary));
+  letter-spacing: -0.01em;
+}
+.west-recorder-dock-marks {
+  padding: 2px 6px;
+  border-radius: 999px;
+  font: 600 10px/1.1 var(--font-mono);
+  color: var(--ink-2, var(--text-secondary));
+  background: var(--surface-1, var(--bg-deep));
+  border: 1px solid var(--border-subtle);
+}
+.west-recorder-dock-clock {
+  font: 650 12.5px/1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink, var(--text-primary));
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: var(--surface-1, var(--bg-deep));
+  border: 1px solid var(--border-subtle);
+}
+.west-recorder-dock-wave {
+  height: 24px;
+  padding: 3px 8px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--surface-1, var(--bg-deep)) 80%, transparent);
+  border: 1px solid var(--border-subtle);
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  align-items: center;
+  gap: 4px;
+}
+.west-recorder-dock-wave > span {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  background: color-mix(in srgb, #ef4444 82%, white);
+  transform-origin: center;
+  transform: scaleY(0.18);
+  will-change: transform;
+  transition: transform 110ms linear, background-color 150ms ease;
+}
+.west-recorder-dock[data-speaking="true"] .west-recorder-dock-wave > span {
+  background: #10b981;
+}
+.west-recorder-dock[data-paused="true"] .west-recorder-dock-wave > span {
+  background: color-mix(in srgb, #f59e0b 68%, var(--ink-3));
+}
+.west-recorder-dock-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.west-recorder-dock-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.west-recorder-dock-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  border: 1px solid var(--border-default);
+  background: var(--surface-1, var(--bg-surface));
+  color: var(--ink, var(--text-primary));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease, transform 120ms ease;
+}
+.west-recorder-dock-icon:hover:not(:disabled) {
+  border-color: var(--line-strong, var(--border-default));
+  background: var(--surface-2, var(--bg-hover));
+  transform: translateY(-1px);
+}
+.west-recorder-dock-stop {
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 0;
+  background: #ef4444;
+  color: #ffffff;
+  font: 600 12px/1 var(--font-primary);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(239, 68, 68, 0.28);
+  transition: opacity 140ms ease, transform 120ms ease;
+}
+.west-recorder-dock-stop:hover:not(:disabled) {
+  opacity: 0.94;
+  transform: translateY(-1px);
+}
+.west-recorder-dock-stop:disabled,
+.west-recorder-dock-icon:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+@keyframes westRecorderDockIn {
+  from { opacity: 0; transform: translateY(-8px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes westRecPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.9); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .west-recorder-dock,
+  .west-recorder-dock-dot {
+    animation: none;
+  }
+  .west-recorder-dock-wave > span {
+    transition: none;
+  }
+}

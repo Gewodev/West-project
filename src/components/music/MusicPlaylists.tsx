@@ -1,4 +1,4 @@
-import {libraryRadioOrder,recordRecentMusicPlay,isLibraryTrack} from '../../lib/musicRadio';
+import {libraryRadioOrder,recordRecentMusicPlay,isLibraryTrack,sequentialContextOrder} from '../../lib/musicRadio';
 import MusicTrackDialog from './MusicTrackDialog';
 import SongArtwork from './SongArtwork';
 import React, { useMemo, useRef, useState } from 'react';
@@ -27,7 +27,7 @@ function Cover({ list, tracks }: {
 export default function MusicPlaylists({ storageKey = 'apheka_playlist' }: {
     storageKey?: string;
 }) {
-    const a = useAppSlice(['tracks', 'playlists', 'addPlaylist', 'updatePlaylist', 'deletePlaylist', 'importFolderAsPlaylist', 'playTrack', 'setMusicQueue', 'setQueueSource', 'settings', 'currentTrackId', 'shuffleMode', 'trackHistory', 'playCounts','setRepeatMode','toggleTrackFavorite','resetMusicCycle']), [selected, setSelected] = useState<string | null>(() => sessionStorage.getItem(storageKey)), [edit, setEdit] = useState<{
+    const a = useAppSlice(['tracks', 'playlists', 'addPlaylist', 'updatePlaylist', 'deletePlaylist', 'importFolderAsPlaylist', 'playTrack', 'setMusicQueue', 'setQueueSource', 'settings', 'currentTrackId', 'shuffleMode', 'repeatMode', 'trackHistory', 'playCounts','setRepeatMode','toggleTrackFavorite','resetMusicCycle']), [selected, setSelected] = useState<string | null>(() => sessionStorage.getItem(storageKey)), [edit, setEdit] = useState<{
         id?: string;
         name: string;
         ids: string[];cover?:string;
@@ -81,7 +81,7 @@ export default function MusicPlaylists({ storageKey = 'apheka_playlist' }: {
         recordRecentMusicPlay(currentId);
         const nextQueue = a.shuffleMode
             ? libraryRadioOrder(valid, currentId, a.trackHistory, a.playCounts, a.settings.musicOffline, Math.random, true, [currentId])
-            : [...ids.slice(index + 1), ...ids.slice(0, index)];
+            : sequentialContextOrder(ids, currentId, a.repeatMode === 'all');
         flushSync(() => { a.resetMusicCycle([currentId]); a.setQueueSource({ pool: ids, name: list?.name || 'Lista' }); a.setMusicQueue(nextQueue); });
         a.playTrack(currentId, true);
     };

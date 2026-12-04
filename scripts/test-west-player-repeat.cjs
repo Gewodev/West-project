@@ -21,6 +21,7 @@ async function run() {
     await page.goto(base + '/qa-repeat');
     const preferences = await page.evaluate(async () => {
       const { dailyMusicOrder } = await import('/src/lib/dailyMusicOrder.ts');
+      const { representativeMusicSearch } = await import('/src/lib/combinedMusic.ts');
       const { randomMusicQueue } = await import('/src/lib/musicRadio.ts');
       const { savePersistedLyricsOffset, getPersistedLyricsOffset } = await import('/src/lib/lyrics.ts');
       const items = Array.from({length: 12}, (_, index) => ({id: String(index)}));
@@ -34,6 +35,13 @@ async function run() {
         nextDay: dayOne.join() !== dailyMusicOrder(items, '2026-12-02').map(track => track.id).join(),
         shuffle: randomMusicQueue(ids, ['0', '5'], () => 0),
         offsets: [getPersistedLyricsOffset('first'), getPersistedLyricsOffset('second')],
+        representative: representativeMusicSearch([
+          { id: 'original', title: 'Yo Perreo Sola', artist: 'Bad Bunny' },
+          { id: 'homonym', title: 'Yo Perreo Sola', artist: 'Otro artista' },
+        ], [
+          { id: 'adjacent', title: 'EoO', artist: 'Bad Bunny' },
+          { id: 'unrelated', title: 'Tema ajeno', artist: 'Otro artista' },
+        ], 'yo perreo sola').map(song => song.id),
       };
     });
     assert.equal(preferences.stable, true);
@@ -42,6 +50,7 @@ async function run() {
     assert.equal(new Set(preferences.shuffle).size, 10);
     assert.ok(!preferences.shuffle.includes('0') && !preferences.shuffle.includes('5'));
     assert.deepEqual(preferences.offsets, [0, -0.8]);
+    assert.deepEqual(preferences.representative, ['original', 'adjacent']);
     await page.reload();
     assert.equal(await page.evaluate(async () => (await import('/src/lib/lyrics.ts')).getPersistedLyricsOffset('second')), -0.8);
     const sequence = await page.evaluate(async () => {

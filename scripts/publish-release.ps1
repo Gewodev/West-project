@@ -1,4 +1,4 @@
-param(
+﻿param(
   [string]$Version = '',
   [string]$Notes = '',
   [string]$Target = 'main',
@@ -67,15 +67,17 @@ Todos tus datos (notas, cursos, música y actividad) se conservan durante la act
 "@ }
 
 $sigContent = (Get-Content -LiteralPath $sigPath -Raw).Trim()
+$platformEntry = [ordered]@{
+  signature = $sigContent
+  url       = "https://github.com/$repo/releases/download/$tag/West_${Version}_x64-setup.exe"
+}
 $latestPayload = [ordered]@{
   version  = $Version
   notes    = $body
   pub_date = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
   platforms = [ordered]@{
-    'windows-x86_64' = [ordered]@{
-      signature = $sigContent
-      url       = "https://github.com/$repo/releases/download/$tag/West_${Version}_x64-setup.exe"
-    }
+    'windows-x86_64'      = $platformEntry
+    'windows-x86_64-nsis' = $platformEntry
   }
 }
 [IO.File]::WriteAllText($manifest, ($latestPayload | ConvertTo-Json -Depth 4), (New-Object Text.UTF8Encoding($false)))

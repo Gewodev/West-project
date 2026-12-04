@@ -1,6 +1,7 @@
 import type { Track } from '../store/AppContext';
 import { readFile, writeFile, mkdir, exists, remove, copyFile, stat } from '@tauri-apps/plugin-fs';
 import { appDataDir, join } from '@tauri-apps/api/path';
+import { readNewestMirroredState, writeMirroredState } from './persistentMirror';
 
 // --- Nombres de archivo legibles: solo el título ("Título.ext") ---
 // El artista vive en los metadatos, no en el nombre. Sin caracteres
@@ -162,112 +163,84 @@ function openDB(): Promise<IDBDatabase> {
   });
 }
 
+function runDbTx<T>(
+  database: IDBDatabase,
+  storeName: string,
+  mode: IDBTransactionMode,
+  op: (store: IDBObjectStore) => IDBRequest<T>,
+  errLabel: string
+): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const transaction = database.transaction(storeName, mode);
+    const store = transaction.objectStore(storeName);
+    const request = op(store);
+    let settled = false;
+    const fail = (reason: unknown) => {
+      if (settled) return;
+      settled = true;
+      reject(`${errLabel}: ${reason}`);
+    };
+    request.onerror = () => fail(request.error);
+    transaction.onerror = () => fail(transaction.error);
+    transaction.onabort = () => fail(transaction.error || 'Transaction aborted');
+    transaction.oncomplete = () => {
+      if (settled) return;
+      settled = true;
+      resolve(request.result);
+    };
+  });
+}
+
 // --- METADATA OPERATIONS (exact AETHER pattern) ---
 
 export async function saveTrackMetadata(track: Track): Promise<void> {
   const database = await openDB();
-  return new Promise((resolve, reject) => {
-    const transaction = database.transaction(METADATA_STORE_NAME, 'readwrite');
-    const store = transaction.objectStore(METADATA_STORE_NAME);
-    const request = store.put(track);
-
-    request.onsuccess = () => resolve();
-    request.onerror = () => reject(`Error saving metadata for track ${track.id}: ${request.error}`);
-  });
+  await runDbTx(database, METADATA_STORE_NAME, 'readwrite', store => store.put(track), `Error saving metadata for track ${track.id}`);
 }
 
 export async function getAllTracksMetadata(): Promise<Track[]> {
   const database = await openDB();
-  return new Promise((resolve, reject) => {
-    const transaction = database.transaction(METADATA_STORE_NAME, 'readonly');
-    const store = transaction.objectStore(METADATA_STORE_NAME);
-    const request = store.getAll();
-
-    request.onsuccess = () => {
-      resolve(request.result || []);
-    };
-    request.onerror = () => reject('Error fetching all track metadata: ' + request.error);
-  });
+  const res = await runDbTx<Track[]>(database, METADATA_STORE_NAME, 'readonly', store => store.getAll(), 'Error fetching all track metadata');
+  return res || [];
 }
 
 export async function deleteTrackMetadata(id: string): Promise<void> {
   const database = await openDB();
-  return new Promise((resolve, reject) => {
-    const transaction = database.transaction(METADATA_STORE_NAME, 'readwrite');
-    const store = transaction.objectStore(METADATA_STORE_NAME);
-    const request = store.delete(id);
-
-    request.onsuccess = () => resolve();
-    request.onerror = () => reject('Error deleting track metadata: ' + request.error);
-  });
+  await runDbTx(database, METADATA_STORE_NAME, 'readwrite', store => store.delete(id), 'Error deleting track metadata');
 }
 
 export async function clearAllTracksMetadata(): Promise<void> {
   const database = await openDB();
-  return new Promise((resolve, reject) => {
-    const transaction = database.transaction(METADATA_STORE_NAME, 'readwrite');
-    const store = transaction.objectStore(METADATA_STORE_NAME);
-    const request = store.clear();
-
-    request.onsuccess = () => resolve();
-    request.onerror = () => reject('Error clearing track metadata: ' + request.error);
-  });
+  await runDbTx(database, METADATA_STORE_NAME, 'readwrite', store => store.clear(), 'Error clearing track metadata');
 }
 
 // --- FILE OPERATIONS (exact AETHER pattern) ---
 
 export async function addTrackFileToDB(id: string, file: File): Promise<void> {
   const database = await openDB();
-  return new Promise((resolve, reject) => {
-    const transaction = database.transaction(FILES_STORE_NAME, 'readwrite');
-    const store = transaction.objectStore(FILES_STORE_NAME);
-    const request = store.put({ id, file });
-
-    request.onsuccess = () => resolve();
-    request.onerror = () => reject('Error adding track file to DB: ' + request.error);
-  });
+  await runDbTx(database, FILES_STORE_NAME, 'readwrite', store => store.put({ id, file }), 'Error adding track file to DB');
 }
 
 export async function getTrackFileFromDB(id: string): Promise<File | undefined> {
   const database = await openDB();
-  return new Promise((resolve, reject) => {
-    const transaction = database.transaction(FILES_STORE_NAME, 'readonly');
-    const store = transaction.objectStore(FILES_STORE_NAME);
-    const request = store.get(id);
-
-    request.onsuccess = () => {
-      if (request.result) {
-        resolve(request.result.file);
-      } else {
-        resolve(undefined);
-      }
-    };
-    request.onerror = () => reject('Error fetching track file from DB: ' + request.error);
-  });
+  const res = await runDbTx<{ id: string; file?: File } | undefined>(
+    database,
+    FILES_STORE_NAME,
+    'readonly',
+    store => store.get(id),
+    'Error fetching track file from DB'
+  );
+  return res?.file;
 }
 
 export async function deleteTrackFileFromDB(id: string): Promise<void> {
   const database = await openDB();
-  return new Promise((resolve, reject) => {
-    const transaction = database.transaction(FILES_STORE_NAME, 'readwrite');
-    const store = transaction.objectStore(FILES_STORE_NAME);
-    const request = store.delete(id);
-
-    request.onsuccess = () => resolve();
-    request.onerror = () => reject('Error deleting track file from DB: ' + request.error);
-  });
+  await runDbTx(database, FILES_STORE_NAME, 'readwrite', store => store.delete(id), 'Error deleting track file from DB');
 }
 
 export async function clearAllTrackFiles(): Promise<void> {
   const database = await openDB();
-  return new Promise((resolve, reject) => {
-    const transaction = database.transaction(FILES_STORE_NAME, 'readwrite');
-    const store = transaction.objectStore(FILES_STORE_NAME);
-    const request = store.clear();
-
-    request.onsuccess = () => resolve();
-    request.onerror = () => reject('Error clearing track files: ' + request.error);
-  });
+  await runDbTx(database, FILES_STORE_NAME, 'readwrite', store => store.clear(), 'Error clearing track files');
 }
 
 export async function getAudioFilesDbStats(): Promise<{ count: number; bytes: number }> {
@@ -395,6 +368,99 @@ export async function loadAllTracks(): Promise<Track[]> {
   } catch {
     return [];
   }
+}
+
+const DELETED_TRACK_IDS_LS_KEY = 'west_deleted_track_ids_v1';
+const DELETED_TRACK_IDS_DISK_KEY = 'deleted_tracks';
+const DELETED_TRACK_IDS_IDB_KEY = 'west_deleted_track_ids_v1';
+const MAX_DELETED_TRACK_IDS = 2500;
+
+function sanitizeIdList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const clean = item.trim();
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+  }
+  return out.length > MAX_DELETED_TRACK_IDS ? out.slice(-MAX_DELETED_TRACK_IDS) : out;
+}
+
+export function readLocalDeletedTrackIds(): string[] {
+  try {
+    const raw = localStorage.getItem(DELETED_TRACK_IDS_LS_KEY);
+    if (!raw) return [];
+    return sanitizeIdList(JSON.parse(raw));
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalDeletedTrackIds(ids: string[]): void {
+  try {
+    const clean = sanitizeIdList(ids);
+    if (clean.length === 0) {
+      localStorage.removeItem(DELETED_TRACK_IDS_LS_KEY);
+    } else {
+      localStorage.setItem(DELETED_TRACK_IDS_LS_KEY, JSON.stringify(clean));
+    }
+  } catch { /* ignore storage quota */ }
+}
+
+export async function loadDeletedTrackIds(): Promise<Set<string>> {
+  const local = readLocalDeletedTrackIds();
+  const mirrored = await readNewestMirroredState<string[]>(
+    DELETED_TRACK_IDS_DISK_KEY,
+    DELETED_TRACK_IDS_IDB_KEY,
+    0
+  ).catch(() => null);
+  const merged = sanitizeIdList([
+    ...local,
+    ...(Array.isArray(mirrored?.data) ? mirrored.data : []),
+  ]);
+  if (merged.length > local.length) {
+    writeLocalDeletedTrackIds(merged);
+  }
+  return new Set(merged);
+}
+
+export function recordDeletedTrackIds(ids: Iterable<string>): void {
+  const incoming = sanitizeIdList(Array.from(ids));
+  if (incoming.length === 0) return;
+  const prev = readLocalDeletedTrackIds();
+  const incomingSet = new Set(incoming);
+  const next = sanitizeIdList([...prev.filter(id => !incomingSet.has(id)), ...incoming]);
+  writeLocalDeletedTrackIds(next);
+  writeMirroredState(DELETED_TRACK_IDS_DISK_KEY, DELETED_TRACK_IDS_IDB_KEY, next);
+}
+
+export function unmarkDeletedTrackIds(ids: Iterable<string>): void {
+  const restoreSet = new Set(sanitizeIdList(Array.from(ids)));
+  if (restoreSet.size === 0) return;
+  const prev = readLocalDeletedTrackIds();
+  if (!prev.some(id => restoreSet.has(id))) return;
+  const next = prev.filter(id => !restoreSet.has(id));
+  writeLocalDeletedTrackIds(next);
+  writeMirroredState(DELETED_TRACK_IDS_DISK_KEY, DELETED_TRACK_IDS_IDB_KEY, next);
+}
+
+export async function removeTracksFromLegacyAllTracks(ids: Iterable<string>): Promise<void> {
+  const idSet = new Set(Array.from(ids).filter((id): id is string => typeof id === 'string' && id.length > 0));
+  if (idSet.size === 0) return;
+  try {
+    const { get, set } = await import('idb-keyval');
+    const raw = await get(MUSIC_TRACKS_KEY);
+    if (!raw) return;
+    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (!Array.isArray(parsed)) return;
+    const filtered = parsed.filter((t: any) => !t || typeof t !== 'object' || !idSet.has(t.id));
+    if (filtered.length !== parsed.length) {
+      await set(MUSIC_TRACKS_KEY, JSON.stringify(filtered));
+    }
+  } catch { /* non-fatal */ }
 }
 
 // --- AETHER PATTERN: Store audio files in IndexedDB for reliable playback ---
@@ -543,25 +609,62 @@ export async function renameAudioInStorage(oldFileName: string, newFileName: str
   return newPath;
 }
 
-export async function removeAudioFromStorage(trackId: string, fileName?: string): Promise<void> {
-  const musicDir = await getMusicDir();
+async function removeManagedFileWithRetry(targetPath: string): Promise<void> {
+  if (!(await exists(targetPath))) return;
+  try {
+    await remove(targetPath);
+  } catch {
+    await new Promise(resolve => setTimeout(resolve, 300));
+    try {
+      if (await exists(targetPath)) await remove(targetPath);
+    } catch { /* keep non-fatal if OS still holds lock */ }
+  }
+}
+
+export async function removeAudioFromStorage(
+  trackId: string,
+  fileName?: string,
+  candidatePaths: Array<string | undefined> = [],
+): Promise<void> {
+  let musicDir = '';
+  try {
+    musicDir = await getMusicDir();
+  } catch {
+    return;
+  }
+  if (!musicDir) return;
+
+  const seen = new Set<string>();
+  const targets: string[] = [];
+  const registerIfInsideMusicDir = (raw?: string) => {
+    const p = String(raw || '').trim();
+    if (!p || /^https?:\/\//i.test(p) || p.startsWith('blob:') || p.startsWith('data:')) return;
+    if (!isPathInsideDir(p, musicDir)) return;
+    const norm = normWinPath(p);
+    if (!norm || seen.has(norm)) return;
+    seen.add(norm);
+    targets.push(p);
+  };
+
   if (fileName) {
     try {
-      const p = await join(musicDir, fileName);
-      if (await exists(p)) await remove(p);
-      return;
-    } catch { /* cae al modo legacy */ }
+      registerIfInsideMusicDir(await join(musicDir, fileName));
+    } catch { /* ignore */ }
   }
-  const exts = ['mp3', 'wav', 'flac', 'ogg', 'm4a', 'aac', 'wma', 'opus', 'mp4'];
+  for (const cand of candidatePaths) {
+    registerIfInsideMusicDir(cand);
+  }
+  const exts = ['mp3', 'wav', 'flac', 'ogg', 'm4a', 'aac', 'wma', 'opus', 'mp4', 'webm'];
   for (const ext of exts) {
-    const p = await join(musicDir, `${trackId}.${ext}`);
     try {
-      const fileExists = await exists(p);
-      if (fileExists) {
-        await remove(p);
-        return;
-      }
-    } catch { /* try next extension */ }
+      registerIfInsideMusicDir(await join(musicDir, `${trackId}.${ext}`));
+    } catch { /* ignore */ }
+  }
+
+  for (const target of targets) {
+    try {
+      await removeManagedFileWithRetry(target);
+    } catch { /* non-fatal */ }
   }
 }
 

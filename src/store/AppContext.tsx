@@ -8,7 +8,7 @@ import type {SavedMusicArtist} from '../lib/artistIdentity';
 import {artistKey} from '../lib/artistIdentity';
 import {readQueueIntent,rememberQueueSource,resumeLibraryQueue} from '../lib/queueResume';
 import {prepareTaskSteps,appendTaskStep,taskMinutes} from '../lib/taskStudyPlan';
-import {isLibraryTrack,libraryRadioOrder,nextMusicSelection,radioTracks,randomMusicQueue,recordRecentMusicPlay,sequentialUnseenOrder,MUSIC_REPEAT_MODES,type MusicRepeatMode} from '../lib/musicRadio';
+import {isLibraryTrack,libraryRadioOrder,nextMusicSelection,radioTracks,randomMusicQueue,recordRecentMusicPlay,removeRecentMusicPlays,sequentialContextOrder,sequentialUnseenOrder,MUSIC_REPEAT_MODES,type MusicRepeatMode} from '../lib/musicRadio';
 import {recoverYouTubeRecording,resolvedYouTubeUrl} from '../lib/youtubePlayback';
 import {useNetworkOnline} from '../lib/networkState';
 import {canPlayOffline,canPlayTrack} from '../lib/musicAvailability';
@@ -25,18 +25,31 @@ import React, { createContext, useContext, useState, useEffect, useLayoutEffect,
 import {createSelectionStore} from '../lib/selectionStore';
 import {PlaybackRecovery} from '../lib/playbackRecovery';
 import { emit as nativeEmit, listen as nativeListen } from '@tauri-apps/api/event';
-import { convertFileSrc, isTauri } from '@tauri-apps/api/core';
+import { convertFileSrc, invoke, isTauri } from '@tauri-apps/api/core';
+import { musicConnection } from '../lib/musicNetwork';
 import { copyFile, mkdir, exists, readFile, writeFile, readDir, BaseDirectory } from '@tauri-apps/plugin-fs';
 import { get, set, del } from 'idb-keyval';
 import { extractAudioMetadata } from '../lib/audioMetadata';
 import { format, parseISO, subDays, addDays } from 'date-fns';
 import { appDataDir, appCacheDir, join, extname } from '@tauri-apps/api/path';
-import { saveAllTracks, loadAllTracks, copyAudioToStorage, removeAudioFromStorage, clearAllAudioFiles, exportMusicLibrary as exportMusicToDir, importMusicLibrary as importMusicFromDir, saveTrackMetadata, getAllTracksMetadata, deleteTrackMetadata, clearAllTracksMetadata, addTrackFileToDB, getTrackFileFromDB, deleteTrackFileFromDB, clearAllTrackFiles, storeTrackFileInDB, buildAudioFileName, toDisplayName, renameAudioInStorage, getMusicDir } from '../lib/musicDb';
+import { saveAllTracks, loadAllTracks, copyAudioToStorage, removeAudioFromStorage, clearAllAudioFiles, exportMusicLibrary as exportMusicToDir, importMusicLibrary as importMusicFromDir, saveTrackMetadata, getAllTracksMetadata, deleteTrackMetadata, clearAllTracksMetadata, addTrackFileToDB, getTrackFileFromDB, deleteTrackFileFromDB, clearAllTrackFiles, storeTrackFileInDB, buildAudioFileName, toDisplayName, renameAudioInStorage, getMusicDir, loadDeletedTrackIds, readLocalDeletedTrackIds, recordDeletedTrackIds, unmarkDeletedTrackIds, removeTracksFromLegacyAllTracks } from '../lib/musicDb';
 import { musicDownloadPath } from '../lib/musicDownloadPath';
 import { generalYtControl } from '../lib/ytEngine';
 import { normalizeEditorHtml } from '../lib/editorHtml';
 import { readNewestMirroredState, writeMirroredState } from '../lib/persistentMirror';
-import { enrichTrackMetadata, isUnknownArtist } from '../lib/trackMetadataEnrich';
+import { loadPlanner, savePlanner } from '../lib/plannerStore';
+import { dedupeAppTasks, dedupePlannerEvents, normalizeSyncText, taskFingerprint } from '../lib/google/syncDedupe';
+import {
+  audioFileStem,
+  cleanArtistName,
+  cleanMetadataTitle,
+  enrichTrackMetadata,
+  isJunkUploaderArtist,
+  isOfficialSquareCoverUrl,
+  isUnknownArtist,
+  splitArtistTitle,
+  titleFromAudioFilename,
+} from '../lib/trackMetadataEnrich';
 
 // Browser preview has no native event bridge. Desktop keeps its real implementation.
 const emit: typeof nativeEmit = (event, payload) => isTauri() ? nativeEmit(event, payload) : Promise.resolve();
@@ -244,6 +257,7 @@ export interface Course {
   room?: string;
   code?: string;
   googleDriveFolderId?: string;
+  googleClassroomId?: string;
   topics?: string[];
   groups?: SubjectGroup[];
   studyTopics?: SubjectTopic[];
@@ -557,7 +571,7 @@ export interface AppContextType extends AppState {
   deleteCompletedTasks: () => void;
   deleteOldCompletedTasks: () => void;
   reorderTasks: (taskIds: string[]) => void;
-  updateTask: (id: string, updates: Partial<Task>) => void;
+  updateTask: (id: string, updates: Partial<Task>, syncGoogle?: boolean) => void;
   deleteTask: (id: string) => void;
   toggleTaskStatus: (id: string) => void;
   addSubTask: (taskId: string, title: string) => void;
@@ -593,7 +607,7 @@ export interface AppContextType extends AppState {
   setHabits: Dispatch<SetStateAction<Habit[]>>;
   addTrack: (track: Omit<Track, 'id'>) => string;
   updateTrack: (id: string, updates: Partial<Track>, skipRename?: boolean) => Promise<void>;
-  deleteTrack: (id: string) => void;
+  deleteTrack: (id: string) => Promise<boolean>;
   toggleTrackFavorite: (id: string) => void;
   importLocalTracks: (paths: string[]) => Promise<void>;
   scanFolderForAudio: (folderPath: string) => Promise<Track[]>;
@@ -602,7 +616,7 @@ export interface AppContextType extends AppState {
   importLocalZeroCopy: (paths: string[], isFolder?: boolean) => Promise<number>;
   importFolderAsPlaylist: (folderPath: string) => Promise<{ playlistId: string; name: string; count: number } | null>;
   removeDuplicateTracks: () => Promise<number>;
-  normalizeMusicFilenames: () => Promise<number>;
+  normalizeMusicFilenames: (onlyMissing?: boolean, onProgress?: (done: number, total: number) => void) => Promise<number>;
   setCoverModalTrackId: Dispatch<SetStateAction<string | null>>;
   isAudioLoading: boolean;
   currentTrackId: string | null;
@@ -625,6 +639,7 @@ export interface AppContextType extends AppState {
   musicTraversal: MusicTraversal;
   playCounts: Record<string, number>;
   musicQueue: string[];
+  upNextQueue: string[];
   musicCyclePlayed: string[];
   queueSource: { pool: string[]; name?: string } | null;
   artists: SavedMusicArtist[];
@@ -632,7 +647,7 @@ export interface AppContextType extends AppState {
   downloadPath: string;
   setDownloadPathCtx: (path: string) => void;
   importState: ImportState;
-  playTrack: (id: string, preserveQueue?: boolean, direction?:MusicTravel) => void;
+  playTrack: (id: string, preserveQueue?: boolean, direction?:MusicTravel, automatic?: boolean) => void;
   toggleMusicPlayback: () => void;
   setIsPlayingMusic: (v: boolean | ((prev: boolean) => boolean)) => void;
   setMusicVolume: (volume: number) => void;
@@ -640,6 +655,10 @@ export interface AppContextType extends AppState {
   setShuffleMode: (mode: boolean) => void;
   setRepeatMode: (mode: MusicRepeatMode) => void;
   setMusicQueue: (queue: string[] | ((prev: string[]) => string[])) => void;
+  addToUpNext: (id: string) => void;
+  removeFromUpNext: (id: string) => void;
+  reorderUpNext: (ids: string[]) => void;
+  clearUpNext: () => void;
   resetMusicCycle: (initialIds?: string[]) => void;
   setQueueSource: (source: { pool: string[]; name?: string } | null) => void;
   clearCurrentTrack: () => void;
@@ -884,6 +903,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [notes, setNotes] = useState<Note[]>([]);
   const [noteFolders, setNoteFolders] = useState<NoteFolder[]>(defaultFolders);
   const [courses, setCourses] = useState<Course[]>(defaultCourses);
+  const latestCourses = useRef(courses);
+  useEffect(() => { latestCourses.current = courses; }, [courses]);
   const coursesLiveRef=useRef(courses);coursesLiveRef.current=courses;
   const [events, setEvents] = useState<ScheduleEvent[]>([]);
   const [planEvents, setPlanEvents] = useState<PlanEventBridge[]>(() => {
@@ -905,6 +926,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [plannedSessions, setPlannedSessions] = useState<PlannedSession[]>([]);
   const [hydrated, setHydrated] = useState(false);
   const musicMetadataLoadedRef=useRef(false);
+  const tracksMutationCountRef = useRef(0);
+  const collectionsMutationCountRef = useRef(0);
+  const compactTracksForMirror = (list: Track[]) =>
+    list.map(t => ({
+      ...t,
+      coverImage: typeof t.coverImage === 'string' && t.coverImage.length <= 160_000 ? t.coverImage : undefined,
+    }));
+  const flushTracksMirrorNow = (list: Track[]) => {
+    writeMirroredState('tracks_metadata', 'west_tracks_metadata_v1', compactTracksForMirror(list));
+  };
   const lastBackupTsRef = useRef(0);
   const lastDiskBackupTsRef = useRef(0);
   const diskWritesRef=useRef<Promise<void>>(Promise.resolve());
@@ -1055,7 +1086,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
         [...seen,currentTrackIdRef.current||'']);
       musicQueueRef.current=radio;setMusicQueue(radio);
     }else{
-      const ordered=sequentialUnseenOrder(source.pool.filter(id=>tracksRef.current.some(t=>t.id===id&&canPlayTrack(t,playbackSettingsRef.current.musicOffline))),currentTrackIdRef.current,seen);
+      const eligibleIds = source.pool.filter(id=>tracksRef.current.some(t=>t.id===id&&canPlayTrack(t,playbackSettingsRef.current.musicOffline)));
+      const ordered = queueSourceRef.current
+        ? sequentialContextOrder(eligibleIds, currentTrackIdRef.current, repeatModeRef.current === 'all')
+        : sequentialUnseenOrder(eligibleIds, currentTrackIdRef.current, seen);
       musicQueueRef.current=ordered;setMusicQueue(ordered);
     }
   }, []);
@@ -1078,6 +1112,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
    const [playlists, setPlaylists] = useState<Playlist[]>([]);
 
   const [musicQueue, setMusicQueue] = useState<string[]>([]);
+  const [upNextQueue, setUpNextQueue] = useState<string[]>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('west_up_next_queue_v1') || '[]');
+      return Array.isArray(saved) ? saved.filter((id): id is string => typeof id === 'string') : [];
+    } catch { return []; }
+  });
   const [queueSource, setQueueSource] = useState<{ pool: string[]; name?: string } | null>(null);
   const [isAudioLoading, setIsAudioLoading] = useState(false);
   const [downloadQueue, setDownloadQueue] = useState<DownloadItem[]>([]);
@@ -1144,11 +1184,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
    const currentTrackIdRef = useRef(currentTrackId);
    const tracksRef = useRef(tracks);
    const playlistsRef = useRef(playlists);
+   const artistsRef = useRef(artists);
    const shuffleModeRef = useRef(shuffleMode);
    const repeatModeRef = useRef(repeatMode);
    const musicQueueRef = useRef(musicQueue);
+   const upNextQueueRef = useRef(upNextQueue);
    const queueSourceRef = useRef(queueSource);
-   const playTrackRef = useRef<(id: string, preserveQueue?: boolean,direction?:MusicTravel) => void>(() => {});
+   const playTrackRef = useRef<AppContextType['playTrack']>(() => {});
    const trackHistoryRef = useRef(trackHistory);
    const playCountsRef = useRef(playCounts);
   const musicVolumeRef = useRef(musicVolume);
@@ -1197,9 +1239,39 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const source={...previous,pool};queueSourceRef.current=source;setQueueSource(source);musicQueueRef.current=queue;setMusicQueue(queue);
     },[libraryMembership,settings.musicOffline]);
     useEffect(() => { playlistsRef.current = playlists; }, [playlists]);
+    useEffect(() => { artistsRef.current = artists; }, [artists]);
+    useEffect(() => { musicTraversalRef.current = musicTraversal; }, [musicTraversal]);
     useEffect(() => { shuffleModeRef.current = shuffleMode; }, [shuffleMode]);
    useEffect(() => { repeatModeRef.current = repeatMode; }, [repeatMode]);
     useEffect(() => { musicQueueRef.current = musicQueue; }, [musicQueue]);
+    useEffect(() => {
+      upNextQueueRef.current = upNextQueue;
+      try { localStorage.setItem('west_up_next_queue_v1', JSON.stringify(upNextQueue)); } catch {}
+    }, [upNextQueue]);
+    const addToUpNext = useCallback((id: string) => {
+      if (!id || id === currentTrackIdRef.current) return;
+      setUpNextQueue(prev => {
+        const next = [...prev.filter(tid => tid !== id), id];
+        upNextQueueRef.current = next;
+        return next;
+      });
+    }, []);
+    const removeFromUpNext = useCallback((id: string) => {
+      setUpNextQueue(prev => {
+        const next = prev.filter(tid => tid !== id);
+        upNextQueueRef.current = next;
+        return next;
+      });
+    }, []);
+    const reorderUpNext = useCallback((ids: string[]) => {
+      const clean = [...new Set(ids)];
+      upNextQueueRef.current = clean;
+      setUpNextQueue(clean);
+    }, []);
+    const clearUpNext = useCallback(() => {
+      upNextQueueRef.current = [];
+      setUpNextQueue([]);
+    }, []);
     useEffect(() => { queueSourceRef.current = queueSource; }, [queueSource]);
     useEffect(() => { musicVolumeRef.current = musicVolume; }, [musicVolume]);
   useLayoutEffect(() => { isPlayingMusicRef.current = isPlayingMusic; }, [isPlayingMusic]);
@@ -1258,8 +1330,28 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [focusedTaskId, setFocusedTaskId] = useState<string | null>(null);
   const [focusedEventId, setFocusedEventId] = useState<string | null>(null);
   const [googleConnected, setGoogleConnected] = useState(false);
+  useEffect(() => {
+    let active = true;
+    let unsubscribe: (() => void) | undefined;
+    void import('../lib/google').then(async google => {
+      if (!active) return;
+      unsubscribe = google.onAuthChange(setGoogleConnected);
+      const connected = await google.restoreSession();
+      if (active) setGoogleConnected(connected);
+    });
+    return () => { active = false; unsubscribe?.(); };
+  }, []);
   const [calendarSyncEnabled, setCalendarSyncEnabled] = useState(() => localStorage.getItem('owa_calendar_sync_enabled') === '1');
-  const [lastCalendarSync, setLastCalendarSync] = useState<string | null>(null);
+  const [lastCalendarSync, setLastCalendarSyncState] = useState<string | null>(() => {
+    try { return localStorage.getItem('west_last_calendar_sync'); } catch { return null; }
+  });
+  const setLastCalendarSync = useCallback((v: string | null) => {
+    setLastCalendarSyncState(v);
+    try {
+      if (v) localStorage.setItem('west_last_calendar_sync', v);
+      else localStorage.removeItem('west_last_calendar_sync');
+    } catch {}
+  }, []);
 
   const setCalendarSyncEnabledPersist = useCallback((v: boolean) => {
     setCalendarSyncEnabled(v);
@@ -1671,6 +1763,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
           };
         };
 
+        const deletedTrackIds = await withTimeout(
+          loadDeletedTrackIds(),
+          1500,
+          new Set(readLocalDeletedTrackIds())
+        );
+
         const dbTracks: Track[] = await withTimeout(getAllTracksMetadata(), 2800, []);
         const legacyTracks: Track[] = await withTimeout(loadAllTracks(), 2200, []);
         const mirroredTracksPayload = await withTimeout(
@@ -1695,12 +1793,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const byId = new Map<string, Track>();
         for (const t of [...lsBackupTracks, ...(oldTracks || []), ...legacyTracks, ...mirroredTracks, ...dbTracks]) {
           if (!t || typeof t !== 'object' || !t.id) continue;
+          if (deletedTrackIds.has(t.id)) continue;
           const prev = byId.get(t.id);
           byId.set(t.id, prev ? mergeTwoTracks(prev, t) : t);
         }
 
         const dbIds = new Set(dbTracks.map(t => t.id));
         const dbSnapshotById = new Map(dbTracks.map(t => [t.id, t]));
+        const deletedDbIds = dbTracks
+          .map(t => t?.id)
+          .filter((id): id is string => typeof id === 'string' && deletedTrackIds.has(id));
+        const legacyHadDeleted = legacyTracks.some(
+          t => t && typeof t === 'object' && typeof t.id === 'string' && deletedTrackIds.has(t.id)
+        );
+        const mirrorHadDeleted = mirroredTracks.some(
+          t => t && typeof t === 'object' && typeof t.id === 'string' && deletedTrackIds.has(t.id)
+        );
         const allMerged = Array.from(byId.values());
         const nonDiskTracks = allMerged.filter(t => !t.id.startsWith('disk_'));
         const diskTracks = allMerged.filter(t => t.id.startsWith('disk_'));
@@ -1764,9 +1872,26 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
         const toResave: Track[] = [];
         const cleanedTracks: Track[] = [];
+        const indexedLocalPaths = new Set(allMerged.flatMap(track => [track.url, track.filePath, track.localAudioPath]).map(normPath).filter(Boolean));
         for (const rawTrack of [...nonDiskTracks, ...keptDiskTracks]) {
           let title = cleanTrackTitle(rawTrack.title) || rawTrack.title;
           let artist = AUDIO_EXT_RE.test(rawTrack.artist || '') ? cleanTrackTitle(rawTrack.artist) : rawTrack.artist;
+          const file = [rawTrack.filePath, rawTrack.localAudioPath, rawTrack.url].find(path => path && normPath(path));
+          if (file) {
+            const stem = audioFileStem(file);
+            const canonical = titleFromAudioFilename(file);
+            const normalized = normPath(file);
+            const basenameStart = normalized.lastIndexOf('/') + 1;
+            const neighbor = normalized.slice(0, basenameStart) + canonical.toLowerCase() + normalized.slice(basenameStart + stem.length);
+            const storedCopy = rawTrack.audioFile && audioFileStem(rawTrack.audioFile) === stem;
+            if (canonical && stem !== canonical && (storedCopy || rawTrack.id.startsWith('disk_') || indexedLocalPaths.has(neighbor))) {
+              const titleKey = title.toLowerCase();
+              if (titleKey === stem.toLowerCase()) title = canonical;
+              else if (stem.toLowerCase() === `${artist} - ${title}`.toLowerCase()) {
+                title = canonical.slice(`${artist} - `.length);
+              }
+            }
+          }
           if (isGenericArtist(artist) && title.includes(' - ')) {
             const parts = title.split(' - ');
             const left = parts[0]?.trim();
@@ -1785,10 +1910,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
             migratedFilePath ||
             (rawTrack.catalogId?.startsWith('ytm:') ? `https://www.youtube.com/watch?v=${rawTrack.catalogId.slice(4)}` : '');
 
+          const dbSnap = dbSnapshotById.get(rawTrack.id);
           const fixed: Track = {
             ...rawTrack,
             title,
             artist: artist || 'Artista desconocido',
+            ...(dbSnap ? { isFavorite: dbSnap.isFavorite, librarySaved: dbSnap.librarySaved } : {}),
             localAudioPath: migratedLocalPath,
             filePath: migratedFilePath,
             url: fallbackUrl,
@@ -1812,13 +1939,21 @@ export function AppProvider({ children }: { children: ReactNode }) {
         }
 
         const resolvedTracks = cleanedTracks;
-        if (resolvedTracks.length > 0 || toDeleteIds.length > 0) {
+        if (resolvedTracks.length > 0 || toDeleteIds.length > 0 || deletedDbIds.length > 0 || legacyHadDeleted || mirrorHadDeleted) {
+          tracksRef.current = resolvedTracks;
           setTracks(resolvedTracks);
+          if (mirrorHadDeleted) {
+            flushTracksMirrorNow(resolvedTracks);
+          }
           // Persist cleaned track metadata in the background so startup is never blocked
-          if (toDeleteIds.length > 0 || toResave.length > 0) {
+          if (toDeleteIds.length > 0 || deletedDbIds.length > 0 || legacyHadDeleted || toResave.length > 0) {
             void (async () => {
-              for (const delId of toDeleteIds) {
+              for (const delId of new Set([...toDeleteIds, ...deletedDbIds])) {
                 await deleteTrackMetadata(delId).catch(() => {});
+                await deleteTrackFileFromDB(delId).catch(() => {});
+              }
+              if (legacyHadDeleted || toDeleteIds.length > 0) {
+                await removeTracksFromLegacyAllTracks(new Set([...toDeleteIds, ...deletedTrackIds])).catch(() => {});
               }
               for (const t of toResave) {
                 await saveTrackMetadata(t).catch(() => {});
@@ -1849,7 +1984,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
             } catch { /* ignore */ }
           }
           const remapTrackId = (tid: string) => idRemap.get(tid) || tid;
-          const dedupeIds = (ids: string[]) => Array.from(new Set(ids.filter(Boolean).map(remapTrackId)));
+          const dedupeIds = (ids: string[]) =>
+            Array.from(new Set(ids.filter(Boolean).map(remapTrackId).filter(id => !deletedTrackIds.has(id))));
 
           const primaryPlaylists: Playlist[] = Array.isArray(loadedData?.playlists) ? loadedData.playlists : [];
           const mirrorPlaylists: Playlist[] = Array.isArray(mirroredCollections?.data?.playlists) ? mirroredCollections.data.playlists : [];
@@ -1883,21 +2019,25 @@ export function AppProvider({ children }: { children: ReactNode }) {
             const prev = mergedArtistsMap.get(ar.id);
             const nextCatalog = Array.isArray(ar.catalogTrackIds) ? dedupeIds(ar.catalogTrackIds) : undefined;
             const nextTrackIds = Array.isArray(ar.trackIds) ? dedupeIds(ar.trackIds) : undefined;
+            const nextExcluded = Array.isArray(ar.excludedTrackIds) ? dedupeIds(ar.excludedTrackIds) : undefined;
             if (!prev) {
               mergedArtistsMap.set(ar.id, {
                 ...ar,
                 ...(nextCatalog ? { catalogTrackIds: nextCatalog } : {}),
                 ...(nextTrackIds ? { trackIds: nextTrackIds } : {}),
+                ...(nextExcluded ? { excludedTrackIds: nextExcluded } : {}),
               });
             } else {
               const combinedCatalog = dedupeIds([...(prev.catalogTrackIds || []), ...(nextCatalog || [])]);
               const combinedTrackIds = dedupeIds([...(prev.trackIds || []), ...(nextTrackIds || [])]);
+              const combinedExcluded = dedupeIds([...(prev.excludedTrackIds || []), ...(nextExcluded || [])]);
               mergedArtistsMap.set(ar.id, {
                 ...prev,
                 ...ar,
                 profileImage: ar.profileImage || prev.profileImage,
                 ...(combinedCatalog.length > 0 ? { catalogTrackIds: combinedCatalog } : {}),
                 ...(combinedTrackIds.length > 0 ? { trackIds: combinedTrackIds } : {}),
+                ...(combinedExcluded.length > 0 ? { excludedTrackIds: combinedExcluded } : {}),
               });
             }
           }
@@ -1905,24 +2045,41 @@ export function AppProvider({ children }: { children: ReactNode }) {
             setArtists(Array.from(mergedArtistsMap.values()));
           }
         } catch { /* non-fatal */ }
-        if (resolvedTracks.length > 0) {
-          const resumeId =
-            (loadedData && loadedData.currentTrackId) ||
-            (() => { try { return localStorage.getItem('owa_current_track_id') || ''; } catch { return ''; } })();
-          if (resumeId && resolvedTracks.some(t => t.id === resumeId)) {
-            const savedProg = (() => {
-              try { return Number(localStorage.getItem('owa_music_progress') || 0); } catch { return 0; }
-            })();
-            const savedDur = (() => {
-              try { return Number(localStorage.getItem('owa_music_duration') || 0); } catch { return 0; }
-            })();
-            resumePlaybackRef.current = {
-              trackId: resumeId,
-              progress: loadedData?.musicProgress || savedProg || 0,
-              duration: loadedData?.musicDuration || savedDur || 0,
-              isPlaying: false,
-            };
-          }
+        if (deletedTrackIds.size > 0) {
+          setMusicQueue(prev => prev.filter(id => !deletedTrackIds.has(id)));
+          setUpNextQueue(prev => prev.filter(id => !deletedTrackIds.has(id)));
+          setTrackHistory(prev => prev.filter(id => !deletedTrackIds.has(id)));
+        }
+        const resumeId =
+          (loadedData && loadedData.currentTrackId) ||
+          (() => { try { return localStorage.getItem('owa_current_track_id') || ''; } catch { return ''; } })();
+        if (resolvedTracks.length > 0 && resumeId && !deletedTrackIds.has(resumeId) && resolvedTracks.some(t => t.id === resumeId)) {
+          const savedProg = (() => {
+            try { return Number(localStorage.getItem('owa_music_progress') || 0); } catch { return 0; }
+          })();
+          const savedDur = (() => {
+            try { return Number(localStorage.getItem('owa_music_duration') || 0); } catch { return 0; }
+          })();
+          resumePlaybackRef.current = {
+            trackId: resumeId,
+            progress: loadedData?.musicProgress || savedProg || 0,
+            duration: loadedData?.musicDuration || savedDur || 0,
+            isPlaying: false,
+          };
+        } else if (resumeId) {
+          currentTrackIdRef.current = null;
+          setCurrentTrackId(null);
+          setYoutubeVideoUrl(null);
+          setMusicProgress(0);
+          setMusicDuration(0);
+          restoreSeekRef.current = null;
+          restoreDurationRef.current = null;
+          resumePlaybackRef.current = null;
+          try {
+            localStorage.removeItem('owa_current_track_id');
+            localStorage.removeItem('owa_music_progress');
+            localStorage.removeItem('owa_music_duration');
+          } catch { /* noop */ }
         }
         musicMetadataLoadedRef.current=true;
       } catch (e) {
@@ -2285,8 +2442,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // La posicion de la cancion se guarda aparte: es un dato diminuto que cambia
   // cada segundo y no debe forzar la reescritura del estado completo.
   useEffect(() => {
-    if (!hydrated || !currentTrackId) return;
+    if (!hydrated) return;
     try {
+      if (!currentTrackId) {
+        localStorage.removeItem('owa_current_track_id');
+        localStorage.removeItem('owa_music_progress');
+        localStorage.removeItem('owa_music_duration');
+        return;
+      }
       localStorage.setItem('owa_current_track_id', currentTrackId);
       localStorage.setItem('owa_music_progress', String(musicProgress));
       localStorage.setItem('owa_music_duration', String(musicDuration));
@@ -2618,9 +2781,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const result=await Promise.allSettled(writes);
     if(!mirrored && result.every(r=>r.status==='rejected'))throw new Error('No storage accepted the closing snapshot');
     try {
-      localStorage.setItem('owa_current_track_id',currentTrackIdRef.current || '');
-      localStorage.setItem('owa_music_progress',String(liveProgress));
-      localStorage.setItem('owa_music_duration',String(musicDuration));
+      if (currentTrackIdRef.current) {
+        localStorage.setItem('owa_current_track_id', currentTrackIdRef.current);
+        localStorage.setItem('owa_music_progress', String(liveProgress));
+        localStorage.setItem('owa_music_duration', String(musicDuration));
+      } else {
+        localStorage.removeItem('owa_current_track_id');
+        localStorage.removeItem('owa_music_progress');
+        localStorage.removeItem('owa_music_duration');
+      }
     } catch {}
   };
 
@@ -2637,7 +2806,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
       apuntes: task.apuntes || '',
       studyTime: 0
     };
-    setTasks(prev => [...prev, newTask]);
+    setTasks(prev => {
+      if (task.googleTaskId && prev.some(existing => existing.googleTaskId === task.googleTaskId)) {
+        return prev;
+      }
+      return [...prev, newTask];
+    });
     setCourses(prev => prev.map(c => c.name === task.course ? { ...c, totalTasks: c.totalTasks + 1 } : c));
   }, []);
 
@@ -2687,7 +2861,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  const updateTask = useCallback((id: string, updates: Partial<Task>) => {
+  const updateTask = useCallback((id: string, updates: Partial<Task>, syncGoogle = true) => {
     const old=tasksRef.current.find(t=>t.id===id);
     if(!old)return;
     if(updates.estimatedMinutes!==undefined){const estimatedMinutes=taskMinutes(updates.estimatedMinutes),subtasks=prepareTaskSteps(estimatedMinutes,updates.title||old.title,updates.subtasks||old.subtasks);updates={...updates,estimatedMinutes:subtasks.length?subtasks.reduce((sum,s)=>sum+(s.estimatedMinutes||0),0):estimatedMinutes,subtasks};}
@@ -2699,7 +2873,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const doneDelta=Number(c.name===next.course&&next.status==='completado')-Number(c.name===old.course&&old.status==='completado');
       return totalDelta||doneDelta?{...c,totalTasks:Math.max(0,c.totalTasks+totalDelta),completedTasks:Math.max(0,c.completedTasks+doneDelta)}:c;
     }));
-    if (updates.status) {
+    if (syncGoogle && updates.status && updates.status !== old.status) {
       const current = tasksRef.current.find(t => t.id === id);
       if (current) void pushTaskStatusToGoogle({ ...current, ...updates });
     }
@@ -2923,7 +3097,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   // Ã¢â€â‚¬Ã¢â€â‚¬ EVENTS Ã¢â€â‚¬Ã¢â€â‚¬
   const addEvent = useCallback((event: Omit<ScheduleEvent, 'id'>) => {
-    setEvents(prev => [...prev, { ...event, id: Date.now().toString() }]);
+    const id = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : Date.now().toString() + Math.random().toString(36).slice(2, 7);
+    setEvents(prev => {
+      if (event.googleEventId && prev.some(existing => existing.googleEventId === event.googleEventId)) {
+        return prev;
+      }
+      return [...prev, { ...event, id }];
+    });
   }, []);
 
   const updateEvent = useCallback((id: string, updates: Partial<ScheduleEvent>) => {
@@ -2988,12 +3170,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const id = crypto.randomUUID();
     const cleanedTitle = (track.title || '').trim().replace(/\.(mp3|m4a|wav|ogg|flac|aac|opus|webm|wma|mp4|aiff|ape)$/i, '').trim() || track.title;
     const newTrack: Track = { ...track, title: cleanedTitle, ...(track.isFavorite?{librarySaved:true}:{}), id };
+    tracksMutationCountRef.current += 1;
     tracksRef.current=[...tracksRef.current,newTrack];
     setTracks(prev => [...prev, newTrack]);
     saveTrackMetadata(newTrack).catch((e: any) => console.error('Error saving track:', e));
-    // Auto-enrich missing cover or unknown artist in background so every added song gets artwork & metadata
-    if ((!newTrack.coverImage && !newTrack.coverUrl) || isUnknownArtist(newTrack.artist)) {
-      void enrichTrackMetadata(newTrack, { allowOnline: !playbackSettingsRef.current.musicOffline })
+    // Auto-enrich missing cover or unknown/uploader artist in background (defer slightly on quick preview so playback starts first)
+    if ((!newTrack.coverImage && !isOfficialSquareCoverUrl(newTrack.coverUrl)) || isUnknownArtist(newTrack.artist) || isJunkUploaderArtist(newTrack.artist)) {
+      const delayMs = newTrack.librarySaved === false && Boolean(newTrack.title && newTrack.artist && newTrack.coverUrl) ? 1500 : 0;
+      const runEnrich = () => void enrichTrackMetadata(newTrack, { allowOnline: !playbackSettingsRef.current.musicOffline })
         .then(({ patch, changed }) => {
           if (!changed) return;
           const live = tracksRef.current.find(t => t.id === id);
@@ -3004,6 +3188,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
           void saveTrackMetadata(merged).catch(() => {});
         })
         .catch(() => {});
+      if (delayMs > 0) window.setTimeout(runEnrich, delayMs);
+      else runEnrich();
     }
     return id;
   }, []);
@@ -3045,58 +3231,200 @@ export function AppProvider({ children }: { children: ReactNode }) {
       ...(updated.audioFile !== current.audioFile ? { audioFile: updated.audioFile, url: updated.url } : {}),
       ...(updates.isFavorite===true?{librarySaved:true}:updates.librarySaved===false?{isFavorite:false}:{})
     });
+    tracksMutationCountRef.current += 1;
     tracksRef.current=tracksRef.current.map(t=>t.id===id?updated:t);
     setTracks(prev => prev.map(t => t.id === id ? updated : t));
     saveTrackMetadata(updated).catch((e: any) => console.error('Error saving track metadata:', e));
   }, []);
 
-  const deleteTrack = useCallback((id: string) => {
-    const doomed = tracksRef.current.find(t => t.id === id);
-    if (!doomed) return;
-    if (currentTrackIdRef.current === id) {
+  const deleteTracksInternal = useCallback(async (rawIds: string[]): Promise<number> => {
+    const idSet = new Set(
+      rawIds.filter((tid): tid is string => typeof tid === 'string' && tid.trim().length > 0)
+    );
+    if (idSet.size === 0) return 0;
+
+    const doomedList = tracksRef.current.filter(t => idSet.has(t.id));
+    recordDeletedTrackIds(idSet);
+
+    if (currentTrackIdRef.current && idSet.has(currentTrackIdRef.current)) {
       currentTrackIdRef.current = null;
       activePlaySessionIdRef.current = null;
       loadingTrackIdRef.current = null;
       loadedTrackIdRef.current = null;
       autoPlayRef.current = false;
+      restoreSeekRef.current = null;
+      restoreDurationRef.current = null;
+      resumePlaybackRef.current = null;
       generalYtControl.directAudioTrackId = undefined;
+      generalYtControl.directAudioPending = undefined;
       generalYtControl.pendingSeek = undefined;
+      try { generalYtControl.pauseVideo?.(); } catch { /* noop */ }
+      if (currentBlobUrlRef.current) {
+        try { URL.revokeObjectURL(currentBlobUrlRef.current); } catch { /* noop */ }
+        currentBlobUrlRef.current = null;
+      }
+      intentionalPauseRef.current = true;
+      try {
+        globalAudio.pause();
+        globalAudio.removeAttribute('src');
+        globalAudio.load();
+      } catch { /* noop */ }
+      intentionalPauseRef.current = false;
       setCurrentTrackId(null);
       setIsPlayingMusic(false);
+      setIsAudioLoading(false);
       setMusicProgress(0);
       setMusicDuration(0);
       setYoutubeVideoUrl(null);
-      globalAudio.pause();
-      globalAudio.removeAttribute('src');
-      globalAudio.load();
+      try {
+        localStorage.removeItem('owa_current_track_id');
+        localStorage.removeItem('owa_music_progress');
+        localStorage.removeItem('owa_music_duration');
+      } catch { /* noop */ }
     }
-    tracksRef.current = tracksRef.current.filter(t => t.id !== id);
-    setTracks(tracksRef.current);
-    setPlaylists(prev=>prev.map(list=>list.trackIds.includes(id)?{...list,trackIds:list.trackIds.filter(trackId=>trackId!==id)}:list));
-    setArtists(prev => prev.map(artist => {
-      if (!artist.trackIds?.includes(id) && !artist.catalogTrackIds?.includes(id)) return artist;
+
+    if (coverModalTrackIdRef.current && idSet.has(coverModalTrackIdRef.current)) {
+      coverModalTrackIdRef.current = null;
+      setCoverModalTrackId(null);
+    }
+
+    tracksMutationCountRef.current += 1;
+    const nextTracks = tracksRef.current.filter(t => !idSet.has(t.id));
+    tracksRef.current = nextTracks;
+    setTracks(nextTracks);
+
+    const nextPlaylists = playlistsRef.current.map(list =>
+      list.trackIds.some(tid => idSet.has(tid))
+        ? { ...list, trackIds: list.trackIds.filter(tid => !idSet.has(tid)) }
+        : list
+    );
+    playlistsRef.current = nextPlaylists;
+    setPlaylists(nextPlaylists);
+
+    const nextArtists = artistsRef.current.map(artist => {
+      const hasTrack =
+        artist.trackIds?.some(tid => idSet.has(tid)) ||
+        artist.catalogTrackIds?.some(tid => idSet.has(tid)) ||
+        artist.excludedTrackIds?.some(tid => idSet.has(tid));
+      if (!hasTrack) return artist;
       return {
         ...artist,
-        trackIds: artist.trackIds?.filter(trackId => trackId !== id),
-        catalogTrackIds: artist.catalogTrackIds?.filter(trackId => trackId !== id),
+        trackIds: artist.trackIds?.filter(tid => !idSet.has(tid)),
+        catalogTrackIds: artist.catalogTrackIds?.filter(tid => !idSet.has(tid)),
+        excludedTrackIds: artist.excludedTrackIds?.filter(tid => !idSet.has(tid)),
       };
-    }));
-    setMusicQueue(prev=>prev.filter(trackId=>trackId!==id));
-    setTrackHistory(prev => prev.filter(trackId => trackId !== id));
+    });
+    artistsRef.current = nextArtists;
+    setArtists(nextArtists);
+
+    const nextQueue = musicQueueRef.current.filter(tid => !idSet.has(tid));
+    musicQueueRef.current = nextQueue;
+    setMusicQueue(nextQueue);
+
+    const nextUpNext = upNextQueueRef.current.filter(tid => !idSet.has(tid));
+    upNextQueueRef.current = nextUpNext;
+    setUpNextQueue(nextUpNext);
+    try { localStorage.setItem('west_up_next_queue_v1', JSON.stringify(nextUpNext)); } catch { /* noop */ }
+
+    const nextHistory = trackHistoryRef.current.filter(tid => !idSet.has(tid));
+    trackHistoryRef.current = nextHistory;
+    setTrackHistory(nextHistory);
+    try { localStorage.setItem('owa_music_recent_ids_v1', JSON.stringify(nextHistory.slice(0, 50))); } catch { /* noop */ }
+    removeRecentMusicPlays(idSet);
+
+    const nextCounts = { ...playCountsRef.current };
+    let countsChanged = false;
+    for (const delId of idSet) {
+      if (delId in nextCounts) {
+        delete nextCounts[delId];
+        countsChanged = true;
+      }
+    }
+    if (countsChanged) {
+      playCountsRef.current = nextCounts;
+      setPlayCounts(nextCounts);
+    }
+
+    const curTraversal = musicTraversalRef.current;
+    if (curTraversal.back.some(tid => idSet.has(tid)) || curTraversal.forward.some(tid => idSet.has(tid))) {
+      const nextTraversal: MusicTraversal = {
+        back: curTraversal.back.filter(tid => !idSet.has(tid)),
+        forward: curTraversal.forward.filter(tid => !idSet.has(tid)),
+      };
+      musicTraversalRef.current = nextTraversal;
+      setMusicTraversal(nextTraversal);
+    }
+
+    let cycleChanged = false;
+    for (const delId of idSet) {
+      if (cyclePlayedRef.current.delete(delId)) cycleChanged = true;
+    }
+    if (cycleChanged) setMusicCyclePlayed(Array.from(cyclePlayedRef.current));
+
     const source = queueSourceRef.current;
-    if (source?.pool.includes(id)) {
-      const next = { ...source, pool: source.pool.filter(trackId => trackId !== id) };
-      queueSourceRef.current = next;
-      setQueueSource(next);
-      rememberQueueSource(next);
+    if (source?.pool.some(tid => idSet.has(tid))) {
+      const nextSource = { ...source, pool: source.pool.filter(tid => !idSet.has(tid)) };
+      queueSourceRef.current = nextSource;
+      setQueueSource(nextSource);
+      rememberQueueSource(nextSource);
     }
-    deleteTrackMetadata(id).catch((e: any) => console.error('Error deleting track metadata:', e));
-    deleteTrackFileFromDB(id).catch(() => {});
-    // Solo eliminar archivo en AppData/music si West gestionaba esa copia interna; jamás tocar archivos externos del usuario.
-    if (doomed?.audioFile || (doomed?.url && /[/\\]music[/\\]/i.test(doomed.url) && /appdata/i.test(doomed.url))) {
-      removeAudioFromStorage(id, doomed?.audioFile).catch(() => {});
+
+    // Flush mirrors & strip legacy localStorage track lists immediately so a fast reload never resurrects deleted tracks.
+    flushTracksMirrorNow(nextTracks);
+    collectionsMutationCountRef.current += 1;
+    writeMirroredState('music_collections', 'west_music_collections_v1', {
+      playlists: nextPlaylists,
+      artists: nextArtists,
+    });
+    for (const key of ['owa_studio_data', 'owa_studio_data_backup']) {
+      try {
+        const raw = localStorage.getItem(key);
+        if (!raw) continue;
+        const parsed = JSON.parse(raw);
+        let dirty = false;
+        if (Array.isArray(parsed?.tracks)) {
+          delete parsed.tracks;
+          dirty = true;
+        }
+        if (parsed?.currentTrackId && idSet.has(parsed.currentTrackId)) {
+          parsed.currentTrackId = null;
+          parsed.youtubeVideoUrl = null;
+          parsed.musicProgress = 0;
+          parsed.musicDuration = 0;
+          dirty = true;
+        }
+        if (dirty) {
+          localStorage.setItem(key, JSON.stringify(parsed));
+        }
+      } catch { /* ignore */ }
     }
+
+    const persistenceOps: Promise<unknown>[] = [
+      removeTracksFromLegacyAllTracks(idSet),
+    ];
+    for (const delId of idSet) {
+      persistenceOps.push(deleteTrackMetadata(delId));
+      persistenceOps.push(deleteTrackFileFromDB(delId));
+    }
+    for (const doomed of doomedList) {
+      // Only remove managed audio copies inside AppData/music (never touch external user folders).
+      const hasManagedCandidate = Boolean(
+        doomed.audioFile ||
+        (doomed.localAudioPath && /[/\\]music[/\\]/i.test(doomed.localAudioPath)) ||
+        (doomed.url && /[/\\]music[/\\]/i.test(doomed.url))
+      );
+      if (hasManagedCandidate) {
+        persistenceOps.push(removeAudioFromStorage(doomed.id, doomed.audioFile, [doomed.localAudioPath, doomed.url]));
+      }
+    }
+    await Promise.allSettled(persistenceOps);
+    return doomedList.length;
   }, []);
+
+  const deleteTrack = useCallback(async (id: string): Promise<boolean> => {
+    const removed = await deleteTracksInternal([id]);
+    return removed > 0;
+  }, [deleteTracksInternal]);
 
   const toggleTrackFavorite = useCallback((id: string) => {
     const current = tracksRef.current.find(t => t.id === id);
@@ -3152,16 +3480,41 @@ export function AppProvider({ children }: { children: ReactNode }) {
   },[hydrated]);
 
   const clearAllMusicData = useCallback(() => {
+    const doomedIds = tracksRef.current.map(t => t.id).filter(Boolean);
+    if (doomedIds.length > 0) recordDeletedTrackIds(doomedIds);
+    tracksMutationCountRef.current += 1;
+    tracksRef.current = [];
+    currentTrackIdRef.current = null;
+    activePlaySessionIdRef.current = null;
+    loadingTrackIdRef.current = null;
+    loadedTrackIdRef.current = null;
+    autoPlayRef.current = false;
+    generalYtControl.directAudioTrackId = undefined;
+    generalYtControl.directAudioPending = undefined;
+    generalYtControl.pendingSeek = undefined;
+    try { generalYtControl.pauseVideo?.(); } catch { /* noop */ }
     setTracks([]);
     setMusicQueue([]);
+    musicQueueRef.current = [];
     setCurrentTrackId(null);
+    setYoutubeVideoUrl(null);
     setIsPlayingMusic(false);
     setMusicProgress(0);
     setMusicDuration(0);
+    try {
+      localStorage.removeItem('owa_current_track_id');
+      localStorage.removeItem('owa_music_progress');
+      localStorage.removeItem('owa_music_duration');
+    } catch { /* noop */ }
     if (globalAudio) {
+      intentionalPauseRef.current = true;
       globalAudio.pause();
-      globalAudio.src = '';
+      globalAudio.removeAttribute('src');
+      globalAudio.load();
+      intentionalPauseRef.current = false;
     }
+    flushTracksMirrorNow([]);
+    saveAllTracks([]).catch(() => {});
     clearAllTracksMetadata().catch((e: any) => console.error('Error clearing track metadata:', e));
     clearAllTrackFiles().catch((e: any) => console.error('Error clearing track files:', e));
     clearAllAudioFiles().catch(() => {});
@@ -3178,6 +3531,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const importMusicLibrary = useCallback(async (srcDir: string): Promise<number> => {
     const result = await importMusicFromDir(srcDir);
+    unmarkDeletedTrackIds(result.tracks.map(t => t.id));
+    tracksMutationCountRef.current += 1;
+    tracksRef.current = result.tracks;
     setTracks(result.tracks);
     for (const track of result.tracks) {
       await saveTrackMetadata(track).catch((e: any) => console.error('Error saving imported track:', e));
@@ -3288,8 +3644,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const duration = meta.duration || 0;
         updateProgress('validating_audio', 100);
 
-        const trackTitle = meta.title || name.replace(/\.[^/.]+$/, "");
-        const trackArtist = meta.artist || '';
+        const fallbackName = titleFromAudioFilename(name);
+        const tagArtist = cleanArtistName(meta.artist);
+        const hasRealTagArtist = Boolean(tagArtist && !isJunkUploaderArtist(tagArtist));
+        const splitFromFile = hasRealTagArtist ? {} : splitArtistTitle(meta.title || fallbackName);
+        const trackTitle = toDisplayName(cleanMetadataTitle(meta.title || '')) || splitFromFile.title || toDisplayName(fallbackName) || fallbackName;
+        const trackArtist = hasRealTagArtist ? toDisplayName(tagArtist) : (splitFromFile.artist || '');
         const trackDuration = duration || 0;
         const trackCoverImage = meta.coverUrl || undefined;
 
@@ -3318,6 +3678,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         updateProgress('saving_to_db', 100);
 
         knownPaths.add(identity);
+        tracksMutationCountRef.current += 1;
+        tracksRef.current = [...tracksRef.current, newTrack];
         setTracks(prev => [...prev, newTrack]);
 
         imported++;
@@ -3372,10 +3734,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
             seenPaths.add(fullPath);
             try {
               const meta = await extractAudioMetadata(fullPath);
+              const fallbackName = titleFromAudioFilename(fullPath);
+              const tagArtist = cleanArtistName(meta.artist);
+              const hasRealTagArtist = Boolean(tagArtist && !isJunkUploaderArtist(tagArtist));
+              const splitFromFile = hasRealTagArtist ? {} : splitArtistTitle(meta.title || fallbackName);
               found.push({
                 id: crypto.randomUUID(),
-                title: meta.title || fullPath.split('/').pop()?.replace(/\.[^/.]+$/, '') || 'Unknown',
-                artist: meta.artist || '',
+                title: toDisplayName(cleanMetadataTitle(meta.title || '')) || splitFromFile.title || toDisplayName(fallbackName) || 'Unknown',
+                artist: hasRealTagArtist ? toDisplayName(tagArtist) : (splitFromFile.artist || ''),
                 duration: Math.round(meta.duration || 0),
                 source: 'local',
                 url: fullPath,
@@ -3455,15 +3821,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (t.title) seenContent.add(contentKey);
     }
     if (dupIds.size === 0) return 0;
-    setTracks(prev => prev.filter(t => !dupIds.has(t.id)));
-    setMusicQueue(prev => prev.filter(id => !dupIds.has(id)));
-    for (const id of dupIds) {
-      deleteTrackMetadata(id).catch(() => {});
-      deleteTrackFileFromDB(id).catch(() => {});
-    }
-    addNotification(`${dupIds.size} ${dupIds.size === 1 ? 'duplicado eliminado' : 'duplicados eliminados'}`, 'success');
-    return dupIds.size;
-  }, []);
+    const removed = await deleteTracksInternal(Array.from(dupIds));
+    addNotification(`${removed} ${removed === 1 ? 'duplicado eliminado' : 'duplicados eliminados'}`, 'success');
+    return removed;
+  }, [deleteTracksInternal]);
 
   // --- Limpieza de faltantes: verifica la ruta REPRODUCIBLE (url = copia gestionada) ---
   // Usa tracksRef (siempre fresco) en vez del closure: evita purgas con datos viejos.
@@ -3484,15 +3845,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
 
     if (goneIds.size > 0) {
-      setTracks(prev => prev.filter(t => !goneIds.has(t.id)));
-      for (const id of goneIds) {
-        deleteTrackMetadata(id).catch(() => {});
-      }
-      addNotification(`${goneIds.size} ${goneIds.size === 1 ? 'canción eliminada (archivo no encontrado)' : 'canciones eliminadas (archivo no encontrado)'}`, 'info');
+      const removed = await deleteTracksInternal(Array.from(goneIds));
+      addNotification(`${removed} ${removed === 1 ? 'canción eliminada (archivo no encontrado)' : 'canciones eliminadas (archivo no encontrado)'}`, 'info');
+      return { removed };
     }
 
-    return { removed: goneIds.size };
-  }, [checkLocalFileExists]);
+    return { removed: 0 };
+  }, [deleteTracksInternal]);
 
   // --- Alta local con COPIA a la carpeta propia (máxima fiabilidad) ---
   // Cada archivo se lee UNA vez a RAM y con ese mismo buffer se extrae metadata,
@@ -3520,17 +3879,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (fileList.length === 0) return 0;
 
     const known = new Set(tracksRef.current.map(t => normalizeLocalPath(t.filePath || t.url || '')));
-    const fresh = fileList.filter(p => !known.has(p));
-    // Archivos ya conocidos: se marcan como vistos para no reimportarlos.
-    fresh.forEach(p => known.add(p));
+    const fresh = fileList.filter(p => {
+      if (known.has(p)) return false;
+      known.add(p);
+      return true;
+    });
     const total = fresh.length;
 
     setImportState({ active: true, current: 0, total, fileName: '', phase: 'loading_file', phaseProgress: 0, overallProgress: 0 });
     const newTracks: Track[] = [];
-    // Nombres ocupados en la carpeta propia (evita choques "Artista - Título").
-    const takenNames = new Set(
-      tracksRef.current.map(t => (t.audioFile || (t.url || '').split('/').pop() || '').toLowerCase()).filter(Boolean)
-    );
     try {
       for (let i = 0; i < fresh.length; i++) {
         const path = fresh[i];
@@ -3552,8 +3909,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
           // 2) Metadata con el buffer ya leído (sin re-leer ni fetch en cascada).
           // Títulos/artistas normalizados: sin espacios dobles, primera letra en mayúscula.
           const meta = await extractAudioMetadata(path, fileData);
-          const title = toDisplayName(meta.title || name.replace(/\.[^/.]+$/, '')) || 'Sin título';
-          const artist = toDisplayName(meta.artist || '');
+          const fallbackName = titleFromAudioFilename(name);
+          const tagArtist = cleanArtistName(meta.artist);
+          const hasRealTagArtist = Boolean(tagArtist && !isJunkUploaderArtist(tagArtist));
+          const splitFromFile = hasRealTagArtist ? {} : splitArtistTitle(meta.title || fallbackName);
+          const title = toDisplayName(cleanMetadataTitle(meta.title || '')) || splitFromFile.title || toDisplayName(fallbackName) || 'Sin título';
+          const artist = hasRealTagArtist ? toDisplayName(tagArtist) : (splitFromFile.artist || '');
           const id = crypto.randomUUID();
           // 3) Referencia directa sin duplicar archivos en AppData/music (0 B extra en el peso de West).
           const storedPath = normalizeLocalPath(path);
@@ -3582,6 +3943,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
       if (newTracks.length > 0) {
         setImportState(prev => ({ ...prev, phase: 'saving_to_db', phaseProgress: 50, overallProgress: 95 }));
+        tracksMutationCountRef.current += 1;
         tracksRef.current = [...tracksRef.current, ...newTracks];
         setTracks(prev => [...prev, ...newTracks]);
         for (const track of newTracks) {
@@ -3664,15 +4026,21 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return { playlistId, name: finalName, count: trackIds.length };
   }, [collectAudioFiles, importLocalZeroCopy]);
 
-  // --- Normaliza y repara biblioteca: metadatos embebidos + catálogo online (artista, título y portada) + nombres legibles ---
-  const normalizeMusicFilenames = useCallback(async (): Promise<number> => {
+  // --- Normaliza y repara biblioteca: metadatos embebidos + consenso Deezer/iTunes/LRCLIB (título, letra, artista y portada) ---
+  const normalizeMusicFilenames = useCallback(async (onlyMissing = false, onProgress?: (done: number, total: number) => void): Promise<number> => {
     let fixed = 0;
     const allowOnline = !playbackSettingsRef.current.musicOffline;
-    const snapshot = [...tracksRef.current];
+    const snapshot = onlyMissing
+      ? tracksRef.current.filter(track =>
+          isUnknownArtist(track.artist) ||
+          isJunkUploaderArtist(track.artist) ||
+          (!track.coverImage && track.coverSource !== 'manual' && !isOfficialSquareCoverUrl(track.coverUrl))
+        )
+      : [...tracksRef.current];
     if (!snapshot.length) return 0;
 
     let musicDir = '';
-    if (isTauri()) {
+    if (!onlyMissing && isTauri()) {
       try { musicDir = normalizeLocalPath(await getMusicDir()); } catch { musicDir = ''; }
     }
     const taken = new Set(
@@ -3680,8 +4048,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     );
 
     const updatedMap = new Map<string, Track>();
-    const CONCURRENCY = 4;
+    const CONCURRENCY = 5;
     let cursor = 0;
+    let doneCount = 0;
 
     const worker = async () => {
       while (cursor < snapshot.length) {
@@ -3689,7 +4058,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const t = snapshot[idx];
         if (!t) continue;
         try {
-          const { patch, changed } = await enrichTrackMetadata(t, { allowOnline, preferOnlineTitle: false });
+          const { patch, changed } = await enrichTrackMetadata(t, {
+            allowOnline,
+            preferOnlineTitle: !onlyMissing,
+            deepNormalize: !onlyMissing,
+          });
           let next: Track = changed ? { ...t, ...patch } : t;
           let trackFixed = changed;
 
@@ -3722,6 +4095,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
             fixed++;
           }
         } catch { /* non-fatal per track */ }
+        doneCount++;
+        if (onProgress && (doneCount % 2 === 0 || doneCount === snapshot.length)) {
+          onProgress(doneCount, snapshot.length);
+        }
       }
     };
 
@@ -3732,13 +4109,31 @@ export function AppProvider({ children }: { children: ReactNode }) {
       for (const live of tracksRef.current) {
         const repair = updatedMap.get(live.id);
         if (!repair) continue;
-        const next = { ...repair, coverImage: live.coverImage || repair.coverImage, coverUrl: live.coverUrl || repair.coverUrl,
-          coverSource: live.coverSource || repair.coverSource, lyricsOffsetSeconds: live.lyricsOffsetSeconds ?? repair.lyricsOffsetSeconds };
+        const preferOfficial = Boolean(
+          repair.coverUrl &&
+          isOfficialSquareCoverUrl(repair.coverUrl) &&
+          !live.coverImage &&
+          live.coverSource !== 'manual' &&
+          !isOfficialSquareCoverUrl(live.coverUrl)
+        );
+        const next = {
+          ...repair,
+          coverImage: live.coverImage || repair.coverImage,
+          coverUrl: preferOfficial ? repair.coverUrl : (live.coverUrl || repair.coverUrl),
+          coverSource: live.coverSource || repair.coverSource,
+          lyricsOffsetSeconds: live.lyricsOffsetSeconds ?? repair.lyricsOffsetSeconds,
+        };
         updated.set(live.id, next);
         void saveTrackMetadata(next).catch(() => {});
       }
       tracksRef.current = tracksRef.current.map(x => updated.get(x.id) || x);
       setTracks(prev => prev.map(x => updated.get(x.id) || x));
+      // Immediately flush disk mirror so corrected artists and persistent covers survive immediate restarts.
+      const compact = tracksRef.current.map(t => ({
+        ...t,
+        coverImage: typeof t.coverImage === 'string' && t.coverImage.length <= 160_000 ? t.coverImage : undefined,
+      }));
+      writeMirroredState('tracks_metadata', 'west_tracks_metadata_v1', compact);
     }
     return fixed;
   }, []);
@@ -3746,16 +4141,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // Durable disk mirror of track metadata (west-prefs/tracks_metadata.json) so IDs, artists,
   // covers and playlist links survive WebView2/IndexedDB resets across updates and migrations.
   useEffect(() => {
-    if (!hydrated || !musicMetadataLoadedRef.current || tracks.length === 0) return;
+    if (!hydrated || !musicMetadataLoadedRef.current) return;
+    if (tracks.length === 0 && tracksMutationCountRef.current === 0) return;
     const timer = window.setTimeout(() => {
-      const compact = tracks.map(t => {
-        const keepInlineCover = typeof t.coverImage === 'string' && t.coverImage.length <= 160_000 ? t.coverImage : undefined;
-        return {
-          ...t,
-          coverImage: keepInlineCover,
-        };
-      });
-      writeMirroredState('tracks_metadata', 'west_tracks_metadata_v1', compact);
+      flushTracksMirrorNow(tracks);
     }, 1500);
     return () => window.clearTimeout(timer);
   }, [hydrated, tracks]);
@@ -3763,7 +4152,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // Durable disk mirror of playlists & saved artists (west-prefs/music_collections.json)
   useEffect(() => {
     if (!hydrated || !musicMetadataLoadedRef.current) return;
-    if (playlists.length === 0 && artists.length === 0) return;
+    if (playlists.length === 0 && artists.length === 0 && collectionsMutationCountRef.current === 0) return;
     const timer = window.setTimeout(() => {
       writeMirroredState('music_collections', 'west_music_collections_v1', { playlists, artists });
     }, 1200);
@@ -3775,18 +4164,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (!hydrated || !musicMetadataLoadedRef.current || tracks.length === 0) return;
     if (playbackSettingsRef.current.musicOffline) return;
     try {
-      if (localStorage.getItem('west_music_meta_repair_v2') === '1') return;
+      if (localStorage.getItem('west_music_meta_repair_v3') === '1') return;
     } catch { return; }
-    const needsRepair = tracks.filter(t => isUnknownArtist(t.artist) || (!t.coverImage && !t.coverUrl));
+    const needsRepair = tracks.filter(t =>
+      isUnknownArtist(t.artist) ||
+      isJunkUploaderArtist(t.artist) ||
+      (!t.coverImage && t.coverSource !== 'manual' && !isOfficialSquareCoverUrl(t.coverUrl))
+    );
     if (needsRepair.length === 0) {
-      try { localStorage.setItem('west_music_meta_repair_v2', '1'); } catch { /* noop */ }
+      try { localStorage.setItem('west_music_meta_repair_v3', '1'); } catch { /* noop */ }
       return;
     }
-    try { localStorage.setItem('west_music_meta_repair_v2', '1'); } catch { /* noop */ }
-    void normalizeMusicFilenames().catch(() => {});
+    try { localStorage.setItem('west_music_meta_repair_v3', '1'); } catch { /* noop */ }
+    void normalizeMusicFilenames(true).catch(() => {});
   }, [hydrated, tracks.length, normalizeMusicFilenames]);
 
-   const playTrack = useCallback((id: string, preserveQueue = false, direction?:MusicTravel) => {
+   const playTrack = useCallback((id: string, preserveQueue = false, direction?:MusicTravel, automatic = false) => {
     const requested = tracksRef.current.find(track=>track.id===id);
     if(!requested)return;
     if(settings.musicOffline&&!canPlayOffline(requested)){addNotification('La reproducción online está desactivada. Puedes usar tu biblioteca local.','info');return;}
@@ -3794,6 +4187,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if(requested.url&&spotifyTrackLink(requested.url))void openUrl(requested.url).catch(()=>addNotification('No se pudo abrir esta canción en Spotify.','info'));
       return;
     }
+    generalYtControl.automaticTrackId = automatic ? id : undefined;
     // Same track already loaded ” just resume (no reload)
     if (currentTrackIdRef.current === id && youtubeVideoUrl && generalYtControl.playVideo && generalYtControl.directAudioTrackId !== id) {
       setIsPlayingMusic(true);
@@ -3830,6 +4224,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const travel=visitMusic(musicTraversalRef.current,currentTrackIdRef.current,id,direction);
     musicTraversalRef.current=travel;setMusicTraversal(travel);
     markTrackPlayedInCycle(id);
+    if (upNextQueueRef.current.includes(id)) {
+      const filteredUp = upNextQueueRef.current.filter(tid => tid !== id);
+      upNextQueueRef.current = filteredUp;
+      setUpNextQueue(filteredUp);
+    }
     const playSessionId = crypto.randomUUID();
     activePlaySessionIdRef.current = playSessionId;
     loadingTrackIdRef.current = id;
@@ -3913,7 +4312,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const seen=Array.from(cyclePlayedRef.current);
         const unseen=pool.filter(tid=>tid!==id&&!seen.includes(tid));
         if(!unseen.length)return [];
-        return shuffleModeRef.current?randomMusicQueue(unseen,[]):sequentialUnseenOrder(pool,id,seen);
+        if(shuffleModeRef.current)return randomMusicQueue(unseen,[]);
+        return queueSourceRef.current
+          ? sequentialContextOrder(pool,id,repeatModeRef.current==='all')
+          : sequentialUnseenOrder(pool,id,seen);
       });
       if (resumeStayPausedRef.current) {
         resumeStayPausedRef.current = false;
@@ -3925,12 +4327,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setPlayCounts(prev => ({ ...prev, [id]: (prev[id] || 0) + 1 }));
       loadedTrackIdRef.current = null;
       loadingTrackIdRef.current = null;
-      if (resumeStayPausedRef.current) {
-        resumeStayPausedRef.current = false;
-      } else {
-        // Play síncrono: si el iframe ya está listo, arrancar sin esperar el re-render
-        try { generalYtControl.playVideo?.(); } catch { /* noop */ }
-      }
       return;
     }
     setYoutubeVideoUrl(null);
@@ -4152,7 +4548,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const shuffled = randomMusicQueue(unseen, []);
         return [...after, ...shuffled];
       }
-      const ordered = sequentialUnseenOrder(pool, id, Array.from(seen)).filter(tid => !after.includes(tid));
+      const ordered = (queueSourceRef.current
+        ? sequentialContextOrder(pool, id, repeatModeRef.current === 'all')
+        : sequentialUnseenOrder(pool, id, Array.from(seen))
+      ).filter(tid => !after.includes(tid));
       return [...after, ...ordered];
     });
 
@@ -4171,6 +4570,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       return;
     }
     if (!track) return;
+    generalYtControl.automaticTrackId = undefined;
 
     const videoUrl = track.url || (track.catalogId?.startsWith('ytm:') ? `https://www.youtube.com/watch?v=${track.catalogId.slice(4)}` : '');
     const hasDirectAudio = generalYtControl.directAudioTrackId === cid && !!globalAudio.getAttribute('src');
@@ -4320,6 +4720,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         tracks: tracksRef.current,
         currentId: currentTrackIdRef.current,
         queue: musicQueueRef.current,
+        upNext: upNextQueueRef.current,
         sourcePool: queueSourceRef.current?.pool,
         shuffle: shuffleModeRef.current,
         repeat: repeatModeRef.current,
@@ -4331,6 +4732,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (result.cycleReset) {
         resetMusicCycle(result.id ? [result.id] : []);
       }
+      if (result.consumedUpNext) {
+        const nextUp = result.upNext || [];
+        upNextQueueRef.current = nextUp;
+        setUpNextQueue(nextUp);
+      }
       if (result.id === currentTrackIdRef.current && result.id) {
         globalAudio.currentTime = 0;
         void globalAudio.play().catch(() => setIsPlayingMusic(false));
@@ -4339,7 +4745,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       musicQueueRef.current = result.queue;
       setMusicQueue(result.queue);
       if (result.id) {
-        playTrackRef.current(result.id, true);
+        playTrackRef.current(result.id, true, undefined, true);
         if (coverModalTrackIdRef.current) setCoverModalTrackId(result.id);
       } else {
         globalAudio.pause();
@@ -4355,9 +4761,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
       autoPlayRef.current = false;
       setIsAudioLoading(false);
       setIsPlayingMusic(false);
-      const next = musicQueueRef.current.find(id => recovery.canAdvance(id) &&
+      const automatic = currentTrackIdRef.current === generalYtControl.automaticTrackId;
+      const next = automatic && musicQueueRef.current.find(id => recovery.canAdvance(id) &&
         tracksRef.current.some(track => track.id === id && canPlayTrack(track, playbackSettingsRef.current.musicOffline)));
-      if (next) playTrackRef.current(next, true);
+      if (next) playTrackRef.current(next, true, undefined, true);
       else {
         audio.pause();
         addNotification('No se pudo reproducir esta pista. Revisa la conexión o el archivo y vuelve a intentarlo.', 'error');
@@ -4380,6 +4787,39 @@ export function AppProvider({ children }: { children: ReactNode }) {
         }, delay);
       } else {
         const track = tracksRef.current.find(item => item.id === cid);
+        const ytUrl = track?.url || (track?.catalogId?.startsWith('ytm:') ? `https://www.youtube.com/watch?v=${track.catalogId.slice(4)}` : '');
+        // If a YouTube direct stream URL expired mid-playback on desktop, refresh the stream URL once before failing over.
+        if (isTauri() && track?.source === 'youtube' && generalYtControl.directAudioTrackId === cid && ytUrl && !playbackSettingsRef.current.musicOffline) {
+          catalogRecovery?.abort();
+          const controller = new AbortController();
+          catalogRecovery = controller;
+          const session = activePlaySessionIdRef.current;
+          const savedTime = Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
+          const net = musicConnection.getTransportOptions();
+          void invoke<string>('stream_youtube_audio', {
+            url: ytUrl,
+            proxyMode: net.mode,
+            proxyUrl: net.mode === 'custom' && net.proxyUrl ? net.proxyUrl : null,
+            forceRefresh: true,
+          })
+            .then(async freshUrl => {
+              if (controller.signal.aborted || currentTrackIdRef.current !== cid || activePlaySessionIdRef.current !== session) return;
+              if (!freshUrl || !/^https?:\/\//i.test(freshUrl)) { advanceAfterError(); return; }
+              generalYtControl.directAudioPending = freshUrl;
+              try {
+                audio.src = freshUrl;
+                audio.load();
+                if (savedTime > 0) audio.currentTime = savedTime;
+                if (isPlayingMusicRef.current) await audio.play();
+              } catch {
+                advanceAfterError();
+              } finally {
+                if (generalYtControl.directAudioPending === freshUrl) generalYtControl.directAudioPending = undefined;
+              }
+            })
+            .catch(() => { if (!controller.signal.aborted && currentTrackIdRef.current === cid) advanceAfterError(); });
+          return;
+        }
         if (track?.source !== 'audius' || playbackSettingsRef.current.musicOffline) {
           advanceAfterError();
           return;
@@ -4468,7 +4908,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     // sync state when tab becomes visible again (lid open, tab switch)
     const onVisibilityChange = () => {
       if (document.hidden) {
-        // Tab hidden â†’ save listening time, pause audio
+        // Tab hidden -> save listening time, pause audio
         wasPlayingBeforeHiddenRef.current = !globalAudio.paused;
         if (currentTrackStartTimeRef.current !== null && currentTrackIdRef.current) {
           const endTime = Date.now() / 1000;
@@ -4489,16 +4929,21 @@ export function AppProvider({ children }: { children: ReactNode }) {
           intentionalPauseRef.current = false;
         }
       } else {
-        // Tab visible again ” resume if we were playing
-        if (wasPlayingBeforeHiddenRef.current && currentTrackIdRef.current && loadedTrackIdRef.current) {
-          const playSessionId = activePlaySessionIdRef.current;
+        // Tab visible again -> resume local or direct-stream YouTube tracks if playing prior to hide
+        const hasPlayableAudio = Boolean(
+          loadedTrackIdRef.current ||
+          (generalYtControl.directAudioTrackId === currentTrackIdRef.current && globalAudio.getAttribute('src'))
+        );
+        if (wasPlayingBeforeHiddenRef.current && currentTrackIdRef.current && hasPlayableAudio) {
+          const playSessionId = crypto.randomUUID();
+          activePlaySessionIdRef.current = playSessionId;
           globalAudio.play().then(() => {
-            if (activePlaySessionIdRef.current === playSessionId && activePlaySessionIdRef.current) {
+            if (activePlaySessionIdRef.current === playSessionId) {
               setIsPlayingMusic(true);
               setCurrentTrackStartTime(Date.now() / 1000);
             }
           }).catch(() => {
-            if (activePlaySessionIdRef.current === playSessionId && activePlaySessionIdRef.current) {
+            if (activePlaySessionIdRef.current === playSessionId) {
               setIsPlayingMusic(false);
               setCurrentTrackStartTime(null);
             }
@@ -4948,59 +5393,110 @@ export function AppProvider({ children }: { children: ReactNode }) {
     } catch (e) { console.error('Import events failed:', e); return 0; }
   }, [addEvent]);
 
-  const syncCalendarTwoWayCb = useCallback(async (): Promise<{ created: number; updated: number; pushed: number; deleted: number; errors: number }> => {
+  type SyncCounts = { created: number; updated: number; pushed: number; deleted: number; errors: number };
+  const runningGoogleSync = useRef<Partial<Record<'calendar' | 'tasks', Promise<SyncCounts>>>>({});
+  const runGoogleSync = useCallback((service: 'calendar' | 'tasks', sync: () => Promise<SyncCounts>) => {
+    const running = runningGoogleSync.current[service];
+    if (running) return running;
+    const next = Promise.resolve().then(sync).finally(() => { delete runningGoogleSync.current[service]; });
+    runningGoogleSync.current[service] = next;
+    return next;
+  }, []);
+
+  const syncCalendarTwoWayCb = useCallback(() => runGoogleSync('calendar', async () => {
     try {
-      const { syncCalendarTwoWay } = await import('../lib/google/calendar');
-      const mainEvents = events.map(e => ({
-        id: e.id, title: e.title, description: e.description, date: e.date,
-        startTime: e.startTime, endTime: e.endTime, allDay: e.allDay, color: e.color, googleEventId: e.googleEventId,
+      const [{ syncCalendarTwoWay }, planner] = await Promise.all([
+        import('../lib/google/calendar'),
+        loadPlanner(),
+      ]);
+      const { events: cleanLocal, removed: initialRemoved } = dedupePlannerEvents(planner.events);
+      const bridgeInput = cleanLocal.map(p => ({
+        id: 'plan:' + p.id,
+        title: p.title,
+        description: p.description || '',
+        date: p.date,
+        startTime: p.startTime || '',
+        endTime: p.endTime || '',
+        allDay: !!p.allDay,
+        color: p.color || 'var(--accent)',
+        googleEventId: p.googleEventId,
       }));
-      const bridgeEvents: PlanEventBridge[] = planEvents.map(p => ({
-        id: 'plan:' + p.id, title: p.title, description: p.description, date: p.date,
-        startTime: p.startTime, endTime: p.endTime, allDay: !!p.allDay, color: p.color, googleEventId: p.googleEventId,
-      }));
-      const res = await syncCalendarTwoWay([...mainEvents, ...bridgeEvents]);
-      // Guardar mapeos de los eventos recién creados en Google
+      const res = await syncCalendarTwoWay(bridgeInput);
+
+      const mapById = new Map<string, string>();
       for (const m of res.newMappings) {
-        if (m.appEventId.startsWith('plan:')) continue;
-        updateEvent(m.appEventId, { googleEventId: m.googleEventId });
+        const localId = m.appEventId.startsWith('plan:') ? m.appEventId.slice(5) : m.appEventId;
+        mapById.set(localId, m.googleEventId);
       }
-      // Mapeos de eventos del Planificador
-      const planMaps = res.newMappings.filter(m => m.appEventId.startsWith('plan:'));
-      if (planMaps.length) {
-        const mapById = new Map(planMaps.map(m => [m.appEventId.slice(5), m.googleEventId]));
-        setPlanEvents(prev => prev.map(p => mapById.has(p.id) ? { ...p, googleEventId: mapById.get(p.id)! } : p));
-      }
-      // Importar eventos externos de Google
-      for (const ev of res.imported) {
-        addEvent({ title: ev.title, description: ev.description, date: ev.date, startTime: ev.startTime, endTime: ev.endTime, color: ev.color, allDay: ev.allDay, tags: [], files: [], recurring: 'none', googleEventId: ev.googleEventId });
-      }
-      // Actualizar en la app los eventos externos modificados en Google
+      const updatesByAppId = new Map<string, (typeof res.updates)[number]>();
+      const updatesByGoogleId = new Map<string, (typeof res.updates)[number]>();
       for (const u of res.updates) {
-        if (u.id.startsWith('plan:')) continue;
-        updateEvent(u.id, u.changes);
+        const localId = u.id.startsWith('plan:') ? u.id.slice(5) : u.id;
+        updatesByAppId.set(localId, u);
+        if (u.googleEventId) updatesByGoogleId.set(u.googleEventId, u);
       }
-      // Reflejar esas actualizaciones en el Planificador (match por googleEventId)
-      setPlanEvents(prev => prev.map(p => {
-        if (!p.googleEventId) return p;
-        const u = res.updates.find(x => x.googleEventId && x.googleEventId === p.googleEventId);
-        return u ? { ...p, ...u.changes, googleEventId: p.googleEventId } : p;
-      }));
-      // Exponer importaciones al Planificador para que las muestre en su store
-      setPlanSyncImports(res.imported.map(ev => ({
-        id: 'gcal_' + ev.googleEventId,
-        title: ev.title, description: ev.description, date: ev.date,
-        startTime: ev.startTime, endTime: ev.endTime, allDay: ev.allDay,
-        color: ev.color, googleEventId: ev.googleEventId,
-      })));
-      setPlanSyncTick(t => t + 1);
-      setLastCalendarSync(new Date().toISOString());
+
+      let nextEvents = cleanLocal.map(ev => {
+        const mappedGid = mapById.get(ev.id);
+        const upd = updatesByAppId.get(ev.id) || (ev.googleEventId ? updatesByGoogleId.get(ev.googleEventId) : undefined);
+        if (!mappedGid && !upd) return ev;
+        return {
+          ...ev,
+          ...(upd ? {
+            title: upd.changes.title,
+            description: upd.changes.description,
+            date: upd.changes.date,
+            startTime: upd.changes.startTime,
+            endTime: upd.changes.endTime,
+            allDay: upd.changes.allDay,
+          } : {}),
+          ...(mappedGid ? { googleEventId: mappedGid } : upd?.googleEventId ? { googleEventId: upd.googleEventId } : {}),
+        };
+      });
+
+      const knownGoogleIds = new Set(nextEvents.map(e => e.googleEventId).filter(Boolean) as string[]);
+      let appended = false;
+      for (const ev of res.imported) {
+        if (ev.googleEventId && knownGoogleIds.has(ev.googleEventId)) continue;
+        if (ev.googleEventId) knownGoogleIds.add(ev.googleEventId);
+        nextEvents.push({
+          id: ev.googleEventId ? 'gcal_' + ev.googleEventId : (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : Date.now().toString()),
+          title: ev.title,
+          date: ev.date,
+          allDay: !!ev.allDay,
+          startTime: ev.startTime,
+          endTime: ev.endTime,
+          color: ev.color,
+          description: ev.description,
+          googleEventId: ev.googleEventId,
+          repeat: 'none',
+          attachments: [],
+        });
+        appended = true;
+      }
+
+      const finalPass = dedupePlannerEvents(nextEvents);
+      nextEvents = finalPass.events;
+      const storeChanged = initialRemoved > 0 || finalPass.removed > 0 || mapById.size > 0 || res.updates.length > 0 || appended;
+
+      if (storeChanged) {
+        await savePlanner(nextEvents, planner.classes);
+        setPlanEvents(nextEvents.map(e => ({
+          id: e.id, title: e.title, description: e.description || '', date: e.date,
+          startTime: e.startTime || '', endTime: e.endTime || '', allDay: !!e.allDay,
+          color: e.color || 'var(--accent)', googleEventId: e.googleEventId,
+        })));
+        setPlanSyncImports([]);
+        setPlanSyncTick(t => t + 1);
+      }
+
+      if (!res.errors) setLastCalendarSync(new Date().toISOString());
       return { created: res.created, updated: res.updated, pushed: res.pushed, deleted: res.deleted, errors: res.errors };
     } catch (e) {
       console.error('Calendar two-way sync failed:', e);
       return { created: 0, updated: 0, pushed: 0, deleted: 0, errors: 1 };
     }
-  }, [events, planEvents, addEvent, updateEvent, setLastCalendarSync, setPlanEvents]);
+  }), [setLastCalendarSync, setPlanEvents, runGoogleSync]);
 
   const triggerTasksSync = useCallback(async () => {
     try {
@@ -5054,39 +5550,84 @@ export function AppProvider({ children }: { children: ReactNode }) {
     } catch (e) { console.error('Import tasks failed:', e); return 0; }
   }, [addTask]);
 
-  const syncTasksTwoWayCb = useCallback(async (): Promise<{ created: number; updated: number; pushed: number; deleted: number; errors: number }> => {
+  const syncTasksTwoWayCb = useCallback(() => runGoogleSync('tasks', async () => {
     try {
       const { syncTasksTwoWay } = await import('../lib/google/tasks');
+      const { tasks: cleanSnapshot, removed: initialRemoved } = dedupeAppTasks(tasksRef.current);
       const res = await syncTasksTwoWay(
-        tasks.map(t => ({
+        cleanSnapshot.map(t => ({
           id: t.id, title: t.title, notes: t.notes || '', dueDate: t.dueDate,
           status: t.status === 'completado' ? 'completed' as const : t.status === 'progreso' ? 'in_progress' as const : 'pending' as const,
           googleTaskId: t.googleTaskId,
         }))
       );
-      // Guardar mapeos de las tareas recién creadas en Google
-      for (const m of res.newMappings) updateTask(m.appTaskId, { googleTaskId: m.googleTaskId });
-      // Importar tareas añadidas directamente en la lista de Google
-      for (const t of res.imported) {
-        addTask({
-          title: t.title, course: '', courseColor: '', priority: 'medium',
-          urgent: false, important: false, dueDate: t.dueDate,
-          notes: t.notes, googleTaskId: t.googleTaskId,
+      const mappings = new Map(res.newMappings.map(m => [m.appTaskId, m.googleTaskId]));
+      const updatesById = new Map(res.updates.map(u => [u.id, u.changes]));
+
+      if (initialRemoved > 0 || mappings.size > 0 || res.updates.length > 0 || res.imported.length > 0) {
+        setTasks(prev => {
+          let next = dedupeAppTasks(prev).tasks.map(t => {
+            const gid = mappings.get(t.id);
+            const ch = updatesById.get(t.id);
+            if (!gid && !ch) return t;
+            const nextStatus = ch
+              ? (ch.status === 'completed' ? 'completado' : ch.status === 'in_progress' ? 'progreso' : 'inicio')
+              : t.status;
+            return {
+              ...t,
+              ...(gid ? { googleTaskId: gid } : {}),
+              ...(ch ? {
+                title: ch.title,
+                notes: ch.notes,
+                dueDate: ch.dueDate,
+                status: nextStatus,
+                ...(nextStatus === 'completado' && t.status !== 'completado' ? { completedAt: new Date().toISOString() } : {}),
+                ...(nextStatus !== 'completado' && t.status === 'completado' ? { completedAt: undefined } : {}),
+              } : {}),
+            };
+          });
+          const knownGoogleIds = new Set(next.map(t => t.googleTaskId).filter(Boolean) as string[]);
+          const knownFps = new Set(next.map(t => taskFingerprint(t)));
+          for (const t of res.imported) {
+            if (t.googleTaskId && knownGoogleIds.has(t.googleTaskId)) continue;
+            const fp = taskFingerprint(t);
+            if (knownFps.has(fp)) continue;
+            if (t.googleTaskId) knownGoogleIds.add(t.googleTaskId);
+            knownFps.add(fp);
+            const isCompleted = t.status === 'completed';
+            next.push({
+              id: (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : Date.now().toString() + Math.random().toString(36).slice(2, 6)),
+              title: t.title,
+              course: '',
+              courseColor: '',
+              priority: 'medium',
+              urgent: false,
+              important: false,
+              dueDate: t.dueDate,
+              notes: t.notes || '',
+              apuntes: '',
+              files: [],
+              subtasks: [],
+              studyTime: 0,
+              createdAt: new Date().toISOString(),
+              status: isCompleted ? 'completado' : 'inicio',
+              ...(isCompleted ? { completedAt: new Date().toISOString() } : {}),
+              googleTaskId: t.googleTaskId,
+            });
+          }
+          return dedupeAppTasks(next).tasks;
         });
       }
-      // Aplicar actualizaciones traÃ­das desde Google
-      for (const u of res.updates) {
-        updateTask(u.id, {
-          title: u.changes.title, notes: u.changes.notes, dueDate: u.changes.dueDate,
-          status: u.changes.status === 'completed' ? 'completado' : u.changes.status === 'in_progress' ? 'progreso' : 'inicio',
-        });
+
+      if (!res.errors) {
+        try { localStorage.setItem('west_last_tasks_sync', new Date().toISOString()); } catch {}
       }
       return { created: res.created, updated: res.updated, pushed: res.pushed, deleted: res.deleted, errors: res.errors };
     } catch (e) {
       console.error('Tasks two-way sync failed:', e);
       return { created: 0, updated: 0, pushed: 0, deleted: 0, errors: 1 };
     }
-  }, [tasks, addTask, updateTask]);
+  }), [runGoogleSync]);
 
   // ── Auto-sync de Google (Calendar + Tasks) ────────────────────────────────
   const googleConnectedRef = useRef(googleConnected);
@@ -5104,17 +5645,61 @@ export function AppProvider({ children }: { children: ReactNode }) {
     let disposed = false;
     const runAutoSync = async () => {
       if (disposed || !googleConnectedRef.current || !calendarSyncEnabledRef.current) return;
+      if (document.hidden || !navigator.onLine) return;
       const now = Date.now();
       if (now - lastAutoSyncRef.current < 60_000) return;
       lastAutoSyncRef.current = now;
       try { await syncCalendarTwoWayRef.current(); } catch (e) { console.error('Auto-sync Calendar falló:', e); }
       try { await syncTasksTwoWayRef.current(); } catch (e) { console.error('Auto-sync Tasks falló:', e); }
     };
-    // Primera sincronización tras conectar y, luego, cada 15 minutos.
+    const onVisible = () => { void runAutoSync(); };
     const first = setTimeout(() => { runAutoSync(); }, 10_000);
-    const iv = setInterval(runAutoSync, 15 * 60 * 1000);
-    return () => { disposed = true; clearTimeout(first); clearInterval(iv); };
+    const iv = setInterval(runAutoSync, 5 * 60 * 1000);
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('online', onVisible);
+    return () => { disposed = true; clearTimeout(first); clearInterval(iv); document.removeEventListener('visibilitychange', onVisible); window.removeEventListener('online', onVisible); };
   }, [googleConnected, calendarSyncEnabled]);
+
+  useEffect(() => {
+    if (!googleConnected) return;
+    let disposed = false;
+    let active = false;
+    const refreshClassroom = async () => {
+      const linked = latestCourses.current.filter(course => course.googleClassroomId);
+      if (disposed || active || !linked.length || document.hidden || !navigator.onLine) return;
+      active = true;
+      try {
+        const { readClassroomMaterial } = await import('../lib/google/classroom');
+        for (const entry of linked) {
+          if (disposed) return;
+          try {
+            const remote = await readClassroomMaterial(entry.googleClassroomId!);
+            if (disposed) return;
+            setCourses(previous => {
+              const course = previous.find(item => item.id === entry.id && item.googleClassroomId === entry.googleClassroomId);
+              if (!course) return previous;
+              const groups = [...(course.groups || [])];
+              const topics = [...(course.studyTopics || [])];
+              let changed = false;
+              for (const group of remote.groups || []) if (!groups.some(local => local.id === group.id)) { groups.push(group); changed = true; }
+              const byId = new Map(topics.map((topic,index) => [topic.id,index]));
+              for (const topic of remote.studyTopics || []) {
+                const index = byId.get(topic.id);
+                if (index === undefined) { topics.push(topic); changed = true; continue; }
+                const known = new Set(topics[index].materials.map(material => material.id));
+                const added = topic.materials.filter(material => !known.has(material.id));
+                if (added.length) { topics[index] = { ...topics[index], materials: [...topics[index].materials, ...added] }; changed = true; }
+              }
+              return changed ? previous.map(item => item === course ? { ...course, groups, studyTopics: topics } : item) : previous;
+            });
+          } catch { /* An inaccessible class stays intact. */ }
+        }
+      } finally { active = false; }
+    };
+    const first = window.setTimeout(refreshClassroom, 25_000);
+    const timer = window.setInterval(refreshClassroom, 15 * 60_000);
+    return () => { disposed = true; window.clearTimeout(first); window.clearInterval(timer); };
+  }, [googleConnected]);
 
   const searchYouTubeMusicCb = useCallback(async (query: string) => {
     try {
@@ -5134,22 +5719,35 @@ export function AppProvider({ children }: { children: ReactNode }) {
     try {
       const { importClassroomCourses } = await import('../lib/google/classroom');
       const { courses: imported } = await importClassroomCourses();
+      const snapshot = latestCourses.current;
       for (const c of imported) {
-        const exists = courses.find(x => x.id === c.id || x.name === c.name);
-        if (!exists) addCourse({ id: c.id, name: c.name, color: c.color || '#6366f1', progress: 0, totalTasks: 0, completedTasks: 0, hoursStudied: 0 });
+        const norm = normalizeSyncText(c.name);
+        const exists = snapshot.find(x =>
+          x.id === c.id ||
+          x.googleClassroomId === c.id ||
+          normalizeSyncText(x.name) === norm,
+        );
+        if (!exists) addCourse({ id: c.id, googleClassroomId: c.id, name: c.name, color: c.color || '#6366f1', progress: 0, totalTasks: 0, completedTasks: 0, hoursStudied: 0 });
       }
     } catch (e) { console.error('Classroom import failed:', e); }
-  }, [courses, addCourse]);
+  }, [addCourse]);
 
   const importClassroomAssignmentsCb = useCallback(async (): Promise<number> => {
     try {
       const { importClassroomAssignments } = await import('../lib/google/classroom');
       let count = 0;
-      for (const course of courses) {
+      const currentCourses = latestCourses.current;
+      const currentTasks = tasksRef.current;
+      for (const course of currentCourses.filter(course => course.googleClassroomId || /^\d{6,}$/.test(course.id))) {
         try {
-          const { assignments } = await importClassroomAssignments(course.id);
+          const { assignments } = await importClassroomAssignments(course.googleClassroomId || course.id);
+          const courseNorm = normalizeSyncText(course.name);
           for (const a of assignments) {
-            const exists = tasks.find(t => t.title === a.title && t.course === course.name);
+            const titleNorm = normalizeSyncText(a.title);
+            const exists = currentTasks.find(t =>
+              (normalizeSyncText(t.title) === titleNorm && normalizeSyncText(t.course) === courseNorm) ||
+              (a.url && Array.isArray(t.files) && t.files.some(f => f.path === a.url)),
+            );
             if (!exists) {
               // Extract file url if present and build a list item
               const filesList = a.url ? [{ id: Date.now().toString() + Math.random().toString(36).substr(2, 5), name: 'Enlace a Classroom', path: a.url, type: 'link' }] : [];
@@ -5176,7 +5774,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       console.error('Classroom assignments import failed:', e);
       return 0;
     }
-  }, [courses, tasks, addTask]);
+  }, [addTask]);
 
   const exportNotesToGoogleDocCb = useCallback(async (): Promise<string | null> => {
     try {
@@ -5259,7 +5857,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     activeTaskId, activeSubtaskId, timerLocked, isTimerActive, roundsCompleted, showCompletion,
     showRestPrompt, setShowRestPrompt, handlePomodoroBannerClick,
     currentTrackId, coverModalTrackId, youtubeVideoUrl, setYoutubeVideoUrl, isPlayingMusic, isAudioLoading, musicVolume, musicProgress, musicDuration, setMusicDuration: setMusicDurationCb, musicListeningTime, dailyMusicTime, weeklyMusicTime, monthlyMusicTime, shuffleMode, repeatMode,
-    trackHistory, musicTraversal, playCounts, musicQueue, musicCyclePlayed, queueSource, downloadQueue, artists,
+    trackHistory, musicTraversal, playCounts, musicQueue, upNextQueue, musicCyclePlayed, queueSource, downloadQueue, artists,
     googleConnected, calendarSyncEnabled, lastCalendarSync, importState,
     addTask, updateTask, deleteTask, toggleTaskStatus, clearAllTasks, deleteCompletedTasks, deleteOldCompletedTasks, reorderTasks,
     addSubTask, toggleSubTask, deleteSubTask, addTaskFile, removeTaskFile, incrementTaskStudyTime,
@@ -5270,7 +5868,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     addTrack, updateTrack, deleteTrack, toggleTrackFavorite, importLocalTracks,
     scanFolderForAudio, checkLocalFileExists, cleanupMissingLocalFiles, importLocalZeroCopy, importFolderAsPlaylist, removeDuplicateTracks, normalizeMusicFilenames,
     playTrack, toggleMusicPlayback, setIsPlayingMusic, clearCurrentTrack, setMusicVolume: setMusicVolumeCb, setMusicProgress: setMusicProgressCb, setMusicProgressRaw: setMusicProgress,
-    setShuffleMode, setRepeatMode, setMusicQueue, resetMusicCycle, setQueueSource:setQueueSourcePersisted, clearAllMusicData,
+    setShuffleMode, setRepeatMode, setMusicQueue, addToUpNext, removeFromUpNext, reorderUpNext, clearUpNext, resetMusicCycle, setQueueSource:setQueueSourcePersisted, clearAllMusicData,
     exportMusicLibrary, importMusicLibrary,
     setCoverModalTrackId,
     addArtist: useCallback((name: string, profileImage?: string, catalogId?:string) => {

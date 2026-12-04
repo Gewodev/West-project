@@ -1,51 +1,51 @@
 import { useEffect } from 'react';
-import { isTauri } from '../lib/tauri';
+import WestLogo from './ui/WestLogo';
 
 export default function OAuthCallback() {
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const code = params.get('code');
-    const error = params.get('error');
-
-    if (isTauri()) {
-      if (code) {
-        import('../lib/google/index').then(async ({ exchangeCode, configureGoogle, isSignedIn }) => {
-          configureGoogle(
-            import.meta.env.VITE_GOOGLE_CLIENT_ID || '',
-            import.meta.env.VITE_GOOGLE_CLIENT_SECRET || '',
-          );
-          const ok = await exchangeCode(code);
-          if (ok) {
-            try { localStorage.setItem('owa_auth_success', 'google'); } catch { /* cuota */ }
-          } else {
-            localStorage.setItem('owa_auth_error', 'google');
-          }
-          localStorage.removeItem('owa_auth_pending');
-          window.location.href = window.location.origin;
-        });
-      } else if (error) {
-        try { localStorage.setItem('owa_auth_error', error); } catch { /* cuota */ }
-        localStorage.removeItem('owa_auth_pending');
-        window.location.href = window.location.origin;
-      } else {
-        window.location.href = window.location.origin;
-      }
-    } else if (window.opener) {
-      if (code) {
-        window.opener.postMessage({ type: 'google:authcode', code }, window.location.origin);
-      } else if (error) {
-        window.opener.postMessage({ type: 'google:error', error }, window.location.origin);
-      }
-      window.close();
-    }
+    const timer = window.setTimeout(() => {
+      const destination = new URL('/', window.location.href);
+      window.location.replace(destination);
+    }, 650);
+    return () => window.clearTimeout(timer);
   }, []);
-
   return (
-    <div className="flex items-center justify-center h-full bg-background">
-      <div className="text-center">
-        <div className="w-8 h-8 border-2 border-accent border-t-transparent rounded-full animate-spin mx-auto mb-3" />
-        <p className="text-sm text-textDim">Completando autenticación...</p>
+    <main
+      role="status"
+      style={{
+        minHeight: '100vh',
+        display: 'grid',
+        placeItems: 'center',
+        padding: 24,
+        background: 'var(--bg-base, #09090c)',
+        color: 'var(--text-primary, #f4f4f6)',
+        fontFamily: 'var(--font-primary, system-ui, sans-serif)',
+      }}
+    >
+      <div
+        style={{
+          maxWidth: 420,
+          width: '100%',
+          padding: '28px 26px',
+          borderRadius: 18,
+          background: 'var(--bg-surface, #111116)',
+          border: '1px solid var(--border-subtle, rgba(255,255,255,0.09))',
+          boxShadow: '0 24px 60px rgba(0,0,0,0.4)',
+          display: 'grid',
+          gap: 14,
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <WestLogo size={28} />
+          <strong style={{ fontSize: 13, letterSpacing: '0.1em', textTransform: 'uppercase' }}>West</strong>
+        </div>
+        <h1 style={{ margin: 0, fontSize: 20, fontWeight: 650, letterSpacing: '-0.02em' }}>
+          Conexión completada
+        </h1>
+        <p style={{ margin: 0, fontSize: 13.5, color: 'var(--text-secondary, #a1a1ad)', lineHeight: 1.55 }}>
+          Volviendo automáticamente a tu espacio de estudio…
+        </p>
       </div>
-    </div>
+    </main>
   );
 }

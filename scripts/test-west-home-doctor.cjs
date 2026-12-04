@@ -95,6 +95,10 @@ async function run() {
       headers: { 'access-control-allow-origin': '*' },
       json: { current: { temperature_2m: 18, apparent_temperature: 18, relative_humidity_2m: 45, weather_code: 2, wind_speed_10m: 3 } },
     }));
+    await clean.route('https://geocoding-api.open-meteo.com/**', route => route.fulfill({
+      headers: { 'access-control-allow-origin': '*' },
+      json: { results: [{ id: 12, name: 'Arequipa', country: 'Perú', country_code: 'PE', latitude: -16.4, longitude: -71.54 }] },
+    }));
     await clean.clock.setFixedTime(new Date(2026, 10, 16, 14, 0));
     await clean.addInitScript(() => {
       localStorage.setItem('owa_studio_data', JSON.stringify({
@@ -113,21 +117,24 @@ async function run() {
     await clean.goto(base, { waitUntil: 'domcontentloaded' });
     const weather = clean.getByRole('region', { name: 'Clima local' });
     await weather.getByText('18°C',{exact:true}).waitFor();
-    await weather.getByRole('button', {name:'Ciudad del clima'}).waitFor();
-    assert.equal(await clean.locator('[data-widget-id="meta_diaria"]').getAttribute('data-widget-h'), '1');
+    assert.equal(await weather.getByRole('button').count(), 0);
+    assert.equal(await clean.locator('[data-widget-id="meta_diaria"]').count(), 0);
     const climate = clean.locator('[data-widget-id="clima_hora"]');
     const music = clean.locator('[data-widget-id="musica_reciente"]');
-    assert.equal(await climate.getAttribute('data-widget-h'), '1');
-    assert.equal(await music.evaluate(el => el.style.getPropertyValue('--gy')), '1');
+    assert.equal(await climate.getAttribute('data-widget-h'), '2');
+    assert.equal(await music.evaluate(el => el.style.getPropertyValue('--gy')), '5');
     assert.ok(await climate.evaluate(el => Number(el.style.getPropertyValue('--gy'))) > 1);
     await music.getByText('Tema de prueba',{exact:true}).waitFor();
     await clean.waitForFunction(() => document.querySelector('.west-home-music-art img')?.naturalWidth === 64);
+    await clean.waitForFunction(() => getComputedStyle(document.querySelector('.west-home-music-controls')).opacity === '0');
+    await music.hover();
+    await clean.waitForFunction(() => getComputedStyle(document.querySelector('.west-home-music-controls')).opacity === '1');
+    await clean.mouse.move(4, 4);
     assert.equal(await clean.locator('[data-widget-id="agua_ejercicio"]').count(), 0);
     const activeBlock = clean.getByRole('button', { name: /En curso.*Proyecto y lectura/ });
     await activeBlock.waitFor();
-    assert.equal(await clean.getByRole('region', {name:'Racha de estudio'}).getByRole('listitem').count(), 7);
-    const flame = clean.locator('.west-home-streak-flame rect');
-    assert.ok(await flame.evaluate(el => Number(el.transform.baseVal.getItem(0).matrix.f) > 0 && Number(el.transform.baseVal.getItem(0).matrix.f) < 20));
+    assert.equal(await clean.locator('[data-widget-id="pulso_dia"]').count(), 1);
+    assert.equal(await clean.locator('[data-widget-id="constancia"]').count(), 1);
     if (process.env.WEST_HOME_QA_SCREENSHOT) await clean.screenshot({path:process.env.WEST_HOME_QA_SCREENSHOT,animations:'disabled'});
     for (const width of [1366, 960, 720, 520]) {
       await clean.setViewportSize({width,height:760});
@@ -140,8 +147,6 @@ async function run() {
       for (const [selector, items] of [
         ['.west-home-schedule-slot[data-live="true"]', '.west-home-schedule-meta, strong, small, progress'],
         ['.west-home-pomo', '[role="timer"], .west-home-pomo-actions, progress'],
-        ['.west-home-goal', '.west-home-goal-row, progress'],
-        ['.west-home-streak', 'header, .west-home-streak-week'],
         ['.west-home-weather', 'header, .west-home-weather-current, .west-home-weather-details'],
       ]) {
         const clipped = await clean.locator(selector).evaluate((root, items) => {
@@ -155,6 +160,15 @@ async function run() {
         assert.deepEqual(clipped, [], `${selector} queda recortado a ${width} px`);
       }
     }
+    await clean.setViewportSize({ width: 1366, height: 800 });
+    await clean.getByRole('button', { name: 'Ajustes', exact: true }).click();
+    await clean.getByRole('dialog', { name: 'Ajustes' }).getByRole('button', { name: 'Inicio', exact: true }).click();
+    await clean.getByRole('textbox', { name: 'Buscar ciudad para el clima' }).fill('Arequipa');
+    await clean.getByRole('button', { name: /Arequipa Perú/ }).click();
+    await clean.getByRole('button', { name: 'Cerrar Ajustes' }).click();
+    await weather.getByText('Arequipa', { exact: true }).waitFor();
+    await clean.reload({ waitUntil: 'domcontentloaded' });
+    await weather.getByText('Arequipa', { exact: true }).waitFor();
     assert.deepEqual(errors, []);
     const clockPage = await browser.newPage({ viewport: { width: 1200, height: 800 } });
     await clockPage.route('**/*', route => route.request().url().startsWith(base) ? route.continue() : route.abort());
@@ -167,13 +181,15 @@ async function run() {
       }));
     });
     await clockPage.goto(base);
+    await clockPage.locator('[data-widget-id="pomodoro_rapido"]').waitFor();
+    assert.equal(await clockPage.getByRole('region', { name: 'Horario de hoy' }).count(), 0);
     await clockPage.getByRole('button', { name: 'Iniciar temporizador' }).click();
     await clockPage.getByRole('button', { name: 'Registrar sesión' }).waitFor();
     assert.equal(await clockPage.locator('.west-home-pomo [role="timer"]').innerText(), '00:00');
     await clockPage.getByRole('button', { name: 'Registrar sesión' }).click();
     await clockPage.getByText('Te espera un descanso', { exact: true }).waitFor({ state: 'hidden' });
     await clockPage.locator('[data-apheka-view="estudio"]').waitFor();
-    console.log('PASS Inicio: agua migrada, primer registro, persistencia, horario actual y siguiente, y controles dentro del margen en cuatro anchos.');
+    console.log('PASS Inicio: agua migrada, ubicación persistente desde Ajustes, horario actual y siguiente, y controles dentro del margen en cuatro anchos.');
   } finally { await browser.close(); }
 }
 run().catch(error => { console.error(error); process.exitCode = 1; });

@@ -1,4 +1,4 @@
-import {randomMusicQueue,recordRecentMusicPlay,sequentialUnseenOrder} from '../../lib/musicRadio';
+import {randomMusicQueue,recordRecentMusicPlay,sequentialContextOrder} from '../../lib/musicRadio';
 import SongArtwork from './SongArtwork';
 import {flushSync} from 'react-dom';
 import {dailyMusicOrder} from '../../lib/dailyMusicOrder';
@@ -161,7 +161,7 @@ export default function MusicLibrary({ workspaceId = 'default',favoritesOnly=fal
     catch {
         return {};
     } });
-    const a = useAppSlice(['tracks', 'playTrack', 'currentTrackId', 'isPlayingMusic', 'toggleMusicPlayback', 'toggleTrackFavorite','setQueueSource','setRepeatMode','setShuffleMode','shuffleMode','setMusicQueue','queueSource','musicQueue','trackHistory','playCounts','settings', 'importLocalZeroCopy', 'hydrated','removeDuplicateTracks','cleanupMissingLocalFiles','normalizeMusicFilenames','resetMusicCycle']),
+    const a = useAppSlice(['tracks', 'playTrack', 'currentTrackId', 'isPlayingMusic', 'toggleMusicPlayback', 'toggleTrackFavorite','setQueueSource','repeatMode','setRepeatMode','setShuffleMode','shuffleMode','setMusicQueue','queueSource','musicQueue','trackHistory','playCounts','settings', 'importLocalZeroCopy', 'hydrated','removeDuplicateTracks','cleanupMissingLocalFiles','normalizeMusicFilenames','resetMusicCycle']),
       [query, setQuery] = useState<string>(typeof saved.query === 'string' ? saved.query : ''),
       [filter, setFilter] = useState<string>(['all', 'favorites', 'offline', 'online'].includes(saved.filter) ? saved.filter : 'all'),
       [artist, setArtist] = useState<string>(typeof saved.artist === 'string' ? saved.artist : ''),
@@ -260,7 +260,7 @@ export default function MusicLibrary({ workspaceId = 'default',favoritesOnly=fal
             return;
         }
         recordRecentMusicPlay(target.id);
-        const nextQueue = useShuffle ? randomMusicQueue(ids, [target.id]) : sequentialUnseenOrder(ids, target.id);
+        const nextQueue = useShuffle ? randomMusicQueue(ids, [target.id]) : sequentialContextOrder(ids, target.id, a.repeatMode === 'all');
         flushSync(() => {
             a.setQueueSource(favoritesOnly ? { pool: ids, name: scopeName } : null);
             a.resetMusicCycle([target.id]);
@@ -308,7 +308,7 @@ export default function MusicLibrary({ workspaceId = 'default',favoritesOnly=fal
         <div>
           <button className="btn-secondary" disabled={!a.hydrated} onClick={() => void importFiles(true)}><FolderOpen size={16}/>Carpeta</button>
           <button className="btn-primary" disabled={!a.hydrated} onClick={() => void importFiles()}><Upload size={16}/>Importar</button>
-          <details className="music-library-maintenance"><summary aria-label="Organizar biblioteca" title="Organizar biblioteca"><MoreHorizontal size={17}/></summary><div>{([['normalizeMusicFilenames','Normalizar metadatos y portadas'],['removeDuplicateTracks','Quitar duplicados'],['cleanupMissingLocalFiles','Limpiar referencias ausentes']] as const).map(([method,label])=><button type="button" className="btn-secondary" key={method} disabled={saving} onClick={async()=>{setSaving(true);const tId=method==='normalizeMusicFilenames'?toast.loading('Analizando metadatos y portadas…'):undefined;try{const rawRes=await a[method]();const count=typeof rawRes==='number'?rawRes:(rawRes?.removed??0);if(tId)toast.dismiss(tId);toast.success(count>0?`${count} ${count===1?'canción actualizada':'canciones actualizadas'}`:'Biblioteca ya está al día');}catch{if(tId)toast.dismiss(tId);toast.error('No se pudo completar la operación.');}finally{setSaving(false);}}}>{label}</button>)}</div></details>
+          <details className="music-library-maintenance"><summary aria-label="Organizar biblioteca" title="Organizar biblioteca"><MoreHorizontal size={17}/></summary><div>{([['normalizeMusicFilenames','Normalizar metadatos y portadas'],['removeDuplicateTracks','Quitar duplicados'],['cleanupMissingLocalFiles','Limpiar referencias ausentes']] as const).map(([method,label])=><button type="button" className="btn-secondary" key={method} disabled={saving} onClick={async()=>{setSaving(true);const tId=method==='normalizeMusicFilenames'?toast.loading('Analizando títulos, letras y portadas…'):undefined;try{const rawRes=method==='normalizeMusicFilenames'?await a.normalizeMusicFilenames(false,(done,total)=>{if(tId)toast.loading(`Normalizando biblioteca… ${done} / ${total}`,{id:tId});}):await a[method]();const count=typeof rawRes==='number'?rawRes:(rawRes?.removed??0);if(tId)toast.dismiss(tId);toast.success(count>0?`${count} ${count===1?'canción actualizada':'canciones actualizadas'}`:'Biblioteca ya está al día');}catch{if(tId)toast.dismiss(tId);toast.error('No se pudo completar la operación.');}finally{setSaving(false);}}}>{label}</button>)}</div></details>
         </div>
       </header>
       <div className="music-library-controls music-library-controls-refined">

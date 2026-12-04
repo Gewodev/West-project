@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import './recorder-studio.css';
 import {
@@ -10,14 +10,14 @@ import {
 import {
   deleteVoiceClip, loadVoiceClipAudio, loadVoiceClips, saveVoiceClip, updateVoiceClips, type VoiceClipMeta,
 } from '../../lib/voiceClipStore';
-import { fmtClock, useApp } from '../../store/AppContext';
+import { recorderSessionStore } from '../../lib/recorderSessionStore';
+import { fmtClock, useAppSlice } from '../../store/AppContext';
 import { usePluginsStore } from '../../lib/pluginsStore';
 import VoiceActionAgentModal from './VoiceActionAgentModal';
 import WestSelect from './WestSelect';
 import {
   alignAllSegments,
   analyzeDecodedBuffer,
-  createStudioCaptureChain,
   encodeWav16kMono,
   exportTranscriptSrt,
   findActiveWordAtTime,
@@ -210,7 +210,7 @@ function triggerBlobDownload(blob: Blob, filename: string) {
 }
 
 export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => void }) {
-  const { addNote, settings } = useApp();
+  const { addNote, settings } = useAppSlice(['addNote', 'settings']);
   const { getPluginConfig } = usePluginsStore();
   const cfg = getPluginConfig('plugin_grabadora');
   const maxMinutes = Math.max(1, Math.min(120, Number(cfg.maxMinutes) || 30));
@@ -220,13 +220,18 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [loadedAudio, setLoadedAudio] = useState<{ id: string; dataUrl: string } | null>(null);
 
-  // Capture state
-  const [recording, setRecording] = useState(false);
-  const [recordingPaused, setRecordingPaused] = useState(false);
-  const [elapsedSec, setElapsedSec] = useState(0);
-  const [liveDb, setLiveDb] = useState<number | null>(null);
-  const [liveSpeaking, setLiveSpeaking] = useState(false);
-  const [liveBookmarks, setLiveBookmarks] = useState<AudioBookmark[]>([]);
+  // Persistent background capture state from recorderSessionStore
+  const recSession = useSyncExternalStore(
+    recorderSessionStore.subscribe,
+    recorderSessionStore.snapshot,
+    recorderSessionStore.snapshot
+  );
+  const recording = recSession.recording;
+  const recordingPaused = recSession.paused;
+  const elapsedSec = recSession.elapsedSec;
+  const liveDb = recSession.liveDb;
+  const liveSpeaking = recSession.liveSpeaking;
+  const liveBookmarks = recSession.bookmarks;
   const [audioDevices, setAudioDevices] = useState<MediaDeviceInfo[]>([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState<string>('default');
 
@@ -369,30 +374,19 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
   const [editingBookmarkLabel, setEditingBookmarkLabel] = useState('');
   const [voiceAgentMode, setVoiceAgentMode] = useState<'audio_analysis' | 'quick_order' | null>(null);
 
-  // Refs
-  const mediaRecRef = useRef<MediaRecorder | null>(null);
-  const rawStreamRef = useRef<MediaStream | null>(null);
-  const captureChainRef = useRef<StudioCaptureChain | null>(null);
-  const chunksRef = useRef<Blob[]>([]);
+  // Refs (playback & canvas only; capture lifecycle lives in recorderSessionStore)
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const audioObjectUrlRef = useRef<string | null>(null);
   const waveCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const playbackCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const captureRafRef = useRef<number | null>(null);
   const playbackRafRef = useRef<number | null>(null);
-  const peakHistoryRef = useRef<{ amp: number; speaking: boolean }[]>(
-    Array.from({ length: 112 }, () => ({ amp: 0.03, speaking: false }))
-  );
-  const peakHoldRef = useRef<number[]>(Array.from({ length: 64 }, () => 0));
   const analysisCacheRef = useRef<
     Map<string, { rmsPeaks: number[]; maxPeaks: number[]; speechRegions: SpeechRegion[] }>
   >(new Map());
   const activeSegmentRef = useRef<HTMLDivElement | null>(null);
   const activeWordRef = useRef<HTMLButtonElement | null>(null);
   const scrubbingRef = useRef(false);
-  const recordingPausedRef = useRef(false);
-  const liveBookmarksRef = useRef<AudioBookmark[]>([]);
-  const elapsedSecRef = useRef(0);
 
   const selectedClip = useMemo(
     () => clips.find(c => c.id === selectedId) || clips[0] || null,
@@ -439,16 +433,26 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
   }, [refreshAudioDevices]);
 
   useEffect(() => {
+    recorderSessionStore.setStudioMounted(true);
+    return () => recorderSessionStore.setStudioMounted(false);
+  }, []);
+
+  useEffect(() => {
+    if (!recSession.recentClipVersion) return;
+    let active = true;
+    void loadVoiceClips()
+      .then(saved => {
+        if (!active) return;
+        setClips(saved);
+        if (recSession.recentClipId) setSelectedId(recSession.recentClipId);
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [recSession.recentClipVersion, recSession.recentClipId]);
+
+  useEffect(() => {
     try { localStorage.setItem(VOICE_VIEW_MODE_KEY, viewMode); } catch {}
   }, [viewMode]);
-
-  useEffect(() => {
-    recordingPausedRef.current = recordingPaused;
-  }, [recordingPaused]);
-
-  useEffect(() => {
-    elapsedSecRef.current = elapsedSec;
-  }, [elapsedSec]);
 
   useEffect(() => {
     setLoadedAudio(null);
@@ -778,47 +782,24 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
     ctx.globalAlpha = 1;
   }, [selectedClip?.id, selectedClip?.bookmarks, playbackPeaks, playbackMaxPeaks, speechRegions, currentTime, audioDuration, isPlaying, hoverX]);
 
-  const stopCaptureLoop = () => {
+  const detachCaptureCanvasLoop = useCallback(() => {
     if (captureRafRef.current != null) {
       cancelAnimationFrame(captureRafRef.current);
       captureRafRef.current = null;
     }
-    if (captureChainRef.current) {
-      captureChainRef.current.dispose();
-      captureChainRef.current = null;
-    }
-    if (rawStreamRef.current) {
-      rawStreamRef.current.getTracks().forEach(t => t.stop());
-      rawStreamRef.current = null;
-    }
-    setLiveDb(null);
-    setLiveSpeaking(false);
-  };
+  }, []);
 
   useEffect(() => {
     return () => {
-      stopCaptureLoop();
+      // Never stop active background recording on unmount; only detach local UI animation/playback timers.
+      detachCaptureCanvasLoop();
       if (playbackRafRef.current != null) cancelAnimationFrame(playbackRafRef.current);
       if (audioRef.current) {
         audioRef.current.pause();
         audioRef.current = null;
       }
     };
-  }, []);
-
-  useEffect(() => {
-    if (!recording || recordingPaused) return;
-    const t = window.setInterval(() => {
-      setElapsedSec(s => {
-        if (s + 1 >= maxMinutes * 60) {
-          mediaRecRef.current?.stop();
-          return s + 1;
-        }
-        return s + 1;
-      });
-    }, 1000);
-    return () => window.clearInterval(t);
-  }, [recording, recordingPaused, maxMinutes]);
+  }, [detachCaptureCanvasLoop]);
 
   const persistClips = useCallback((updater: (prev: VoiceClipMeta[]) => VoiceClipMeta[]) => {
     void updateVoiceClips(updater).then(setClips).catch(() => {
@@ -826,11 +807,7 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
     });
   }, []);
 
-  const startCaptureLoop = (chain: StudioCaptureChain, resume = false) => {
-    if (!resume) {
-      peakHistoryRef.current = Array.from({ length: 112 }, () => ({ amp: 0.03, speaking: false }));
-      peakHoldRef.current = Array.from({ length: 64 }, () => 0);
-    }
+  const startCaptureLoop = useCallback((chain: StudioCaptureChain) => {
     if (captureRafRef.current != null) cancelAnimationFrame(captureRafRef.current);
     const canvas = waveCanvasRef.current;
     const ctx = canvas?.getContext('2d');
@@ -844,7 +821,8 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
 
     const render = (now: number) => {
       captureRafRef.current = null;
-      if (recordingPausedRef.current || captureChainRef.current !== chain) return;
+      const snap = recorderSessionStore.snapshot();
+      if (!snap.recording || snap.paused || recorderSessionStore.getCaptureChain() !== chain) return;
       captureRafRef.current = requestAnimationFrame(render);
       if (now < nextPaint) return;
       nextPaint = Math.max(nextPaint + frameInterval, now + frameInterval * 0.9);
@@ -863,22 +841,7 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
 
         const frame = chain.sampleFrame();
         frameTick++;
-
-        if (!recordingPausedRef.current) {
-          if (frameTick % 2 === 0) {
-            peakHistoryRef.current.shift();
-            peakHistoryRef.current.push({ amp: Math.max(0.03, frame.voiceEnergy), speaking: frame.isSpeaking });
-          } else {
-            const last = peakHistoryRef.current[peakHistoryRef.current.length - 1];
-            last.amp = Math.max(last.amp, Math.max(0.03, frame.voiceEnergy));
-            last.speaking = last.speaking || frame.isSpeaking;
-          }
-        }
-
-        if (frameTick % 3 === 0) {
-          setLiveDb(recordingPausedRef.current ? -60 : frame.db);
-          setLiveSpeaking(!recordingPausedRef.current && frame.isSpeaking);
-        }
+        recorderSessionStore.pushCanvasSample(frame, frameTick % 2 === 0, frameTick % 3 === 0);
 
         const midY = rect.height / 2;
         const maxHalf = (rect.height - 12) / 2;
@@ -904,37 +867,34 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
         ctx.stroke();
         ctx.setLineDash([]);
 
-        // Subtle mirrored logarithmic frequency backdrop with smooth peak-hold decay
+        const peakHold = recorderSessionStore.getPeakHold();
         const specLen = frame.spectrum.length;
         const specStep = rect.width / Math.max(1, specLen);
         const specW = Math.max(1, specStep * 0.48);
-        if (peakHoldRef.current.length !== specLen) {
-          peakHoldRef.current = new Array(specLen).fill(0);
-        }
-        for (let i = 0; i < specLen; i++) {
-          const val = recordingPausedRef.current ? 0.02 : frame.spectrum[i];
-          const prevHold = peakHoldRef.current[i] || 0;
-          const hold = val >= prevHold ? val : Math.max(val, prevHold - 0.014);
-          peakHoldRef.current[i] = hold;
+        if (peakHold.length === specLen) {
+          for (let i = 0; i < specLen; i++) {
+            const val = snap.paused ? 0.02 : frame.spectrum[i];
+            const prevHold = peakHold[i] || 0;
+            const hold = val >= prevHold ? val : Math.max(val, prevHold - 0.014);
+            peakHold[i] = hold;
 
-          const sh = Math.max(1, val * maxHalf * 0.72);
-          const x = i * specStep + (specStep - specW) / 2;
-          ctx.fillStyle = frame.isSpeaking ? '#10b981' : accent;
-          ctx.globalAlpha = 0.14;
-          ctx.fillRect(x, midY - sh - 0.5, specW, sh);
-          ctx.globalAlpha = 0.08;
-          ctx.fillRect(x, midY + 0.5, specW, sh);
+            const sh = Math.max(1, val * maxHalf * 0.72);
+            const x = i * specStep + (specStep - specW) / 2;
+            ctx.fillStyle = frame.isSpeaking ? '#10b981' : accent;
+            ctx.globalAlpha = 0.14;
+            ctx.fillRect(x, midY - sh - 0.5, specW, sh);
+            ctx.globalAlpha = 0.08;
+            ctx.fillRect(x, midY + 0.5, specW, sh);
 
-          // Tiny precision peak-hold cap
-          if (hold > 0.08 && !recordingPausedRef.current) {
-            const capY = midY - hold * maxHalf * 0.72 - 2;
-            ctx.globalAlpha = 0.34;
-            ctx.fillRect(x, capY, specW, 1.2);
+            if (hold > 0.08 && !snap.paused) {
+              const capY = midY - hold * maxHalf * 0.72 - 2;
+              ctx.globalAlpha = 0.34;
+              ctx.fillRect(x, capY, specW, 1.2);
+            }
           }
         }
 
-        // Foreground mirrored high-resolution scrolling RMS needles (studio console style)
-        const hist = peakHistoryRef.current;
+        const hist = recorderSessionStore.getPeakHistory();
         const step = rect.width / hist.length;
         const barW = Math.max(1.2, Math.min(2, step * 0.52));
         for (let i = 0; i < hist.length; i++) {
@@ -942,24 +902,21 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
           const ageFade = 0.28 + (i / hist.length) * 0.72;
           const halfH = Math.max(1.5, item.amp * maxHalf * 0.96);
           const x = i * step + (step - barW) / 2;
-          const col = recordingPausedRef.current
+          const col = snap.paused
             ? '#f59e0b'
             : item.speaking
               ? '#ef4444'
               : accent;
           ctx.fillStyle = col;
-          // Crisp upper needle
           ctx.globalAlpha = Math.min(1, ageFade * (item.speaking ? 0.96 : 0.45 + item.amp * 0.45));
           ctx.fillRect(x, midY - halfH - 0.5, barW, halfH);
-          // Mirrored lower reflection
           ctx.globalAlpha = Math.min(0.75, ageFade * (item.speaking ? 0.62 : 0.26 + item.amp * 0.28));
           ctx.fillRect(x, midY + 0.5, barW, halfH * 0.88);
         }
 
-        // Precision live vertical capture needle at right edge
         const headX = rect.width - 2.5;
-        ctx.globalAlpha = recordingPausedRef.current ? 0.55 : 0.92;
-        ctx.strokeStyle = recordingPausedRef.current ? '#f59e0b' : frame.isSpeaking ? '#10b981' : '#ef4444';
+        ctx.globalAlpha = snap.paused ? 0.55 : 0.92;
+        ctx.strokeStyle = snap.paused ? '#f59e0b' : frame.isSpeaking ? '#10b981' : '#ef4444';
         ctx.lineWidth = 1.5;
         ctx.beginPath();
         ctx.moveTo(headX, 3);
@@ -967,262 +924,40 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
         ctx.stroke();
         ctx.globalAlpha = 1;
       }
-
     };
 
     captureRafRef.current = requestAnimationFrame(render);
-  };
+  }, []);
 
-  const addLiveBookmark = useCallback(() => {
-    if (!recording) return;
-    const sec = Math.max(0, elapsedSecRef.current);
-    const nextIdx = liveBookmarksRef.current.length + 1;
-    const bm: AudioBookmark = {
-      id: `bm-${Date.now()}-${nextIdx}`,
-      sec,
-      label: `Marca ${nextIdx}`,
-    };
-    liveBookmarksRef.current = [...liveBookmarksRef.current, bm];
-    setLiveBookmarks(liveBookmarksRef.current);
-    toast.success(`Marca añadida en ${formatClock(sec)}`);
-  }, [recording]);
-
-  const startRecording = async () => {
-    if (recording) return;
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-      toast.error('Tu dispositivo no expone micrófono o grabadora de audio');
+  useEffect(() => {
+    if (!recording || recordingPaused) {
+      detachCaptureCanvasLoop();
       return;
     }
-    try {
-      const audioConstraints: MediaTrackConstraints = {
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
-        ...(selectedDeviceId && selectedDeviceId !== 'default' ? { deviceId: { ideal: selectedDeviceId } } : {}),
-      };
-      const rawStream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
-      rawStreamRef.current = rawStream;
-      void refreshAudioDevices();
+    const chain = recorderSessionStore.getCaptureChain();
+    if (chain) startCaptureLoop(chain);
+    return () => detachCaptureCanvasLoop();
+  }, [recording, recordingPaused, startCaptureLoop, detachCaptureCanvasLoop]);
 
-      const chain = createStudioCaptureChain(rawStream, 64);
-      captureChainRef.current = chain;
-      if (chain && chain.audioCtx.state === 'suspended') {
-        await chain.audioCtx.resume().catch(() => {});
-      }
-      // Record directly from rawStream so WebView2 MediaRecorder never captures a silent AudioContext destination;
-      // the DSP chain runs in parallel for the live waveform, dB meter, and speech-band VAD.
-      const streamToRecord = rawStream;
+  const addLiveBookmark = useCallback(() => {
+    recorderSessionStore.addBookmark();
+  }, []);
 
-      const mimeCandidates = [
-        'audio/webm;codecs=opus',
-        'audio/webm',
-        'audio/ogg;codecs=opus',
-        'audio/mp4',
-      ];
-      const preferredMime = mimeCandidates.find(m => {
-        try { return MediaRecorder.isTypeSupported(m); } catch { return false; }
-      }) || '';
-      const mr = preferredMime
-        ? new MediaRecorder(streamToRecord, { mimeType: preferredMime, audioBitsPerSecond: 128000 })
-        : new MediaRecorder(streamToRecord);
-
-      chunksRef.current = [];
-      liveBookmarksRef.current = [];
-      setLiveBookmarks([]);
-      liveTranscriptSegsRef.current = [];
-      liveTranscriptInterimRef.current = '';
-      liveSegStartRef.current = 0;
-
-      // Zero-install live Spanish speech detection via Web Speech API (if supported by WebView2/Chromium)
-      const stopLiveSpeech = () => {
-        try {
-          if (speechRecRef.current) {
-            speechRecRef.current.onend = null;
-            speechRecRef.current.onresult = null;
-            speechRecRef.current.stop();
-          }
-        } catch { /* ignore */ }
-        speechRecRef.current = null;
-      };
-
-      try {
-        const SpeechRecCtor = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-        if (typeof SpeechRecCtor === 'function') {
-          const rec = new SpeechRecCtor();
-          rec.lang = navigator.language && /^es\b/i.test(navigator.language) ? navigator.language : 'es-ES';
-          rec.continuous = true;
-          rec.interimResults = true;
-          rec.maxAlternatives = 1;
-          rec.onresult = (event: any) => {
-            try {
-              if (recordingPausedRef.current) return;
-              let interim = '';
-              for (let i = event.resultIndex; i < event.results.length; i++) {
-                const r = event.results[i];
-                const txt = String(r?.[0]?.transcript || '').trim();
-                if (!txt) continue;
-                if (r.isFinal) {
-                  const endSec = Math.max(0.2, elapsedSecRef.current || 0);
-                  const startSec = Math.min(liveSegStartRef.current, Math.max(0, endSec - 0.4));
-                  const prevSeg = liveTranscriptSegsRef.current[liveTranscriptSegsRef.current.length - 1];
-                  // Deduplicate repeated finals produced by Chromium/WebView2 auto-restart
-                  if (!prevSeg || prevSeg.text.toLowerCase() !== txt.toLowerCase() || endSec - prevSeg.endSec > 1.2) {
-                    liveTranscriptSegsRef.current.push({
-                      startSec: Number(startSec.toFixed(2)),
-                      endSec: Number(Math.max(startSec + 0.3, endSec).toFixed(2)),
-                      text: txt,
-                    });
-                  }
-                  liveSegStartRef.current = endSec;
-                } else {
-                  if (!liveTranscriptInterimRef.current) {
-                    liveSegStartRef.current = Math.max(0, elapsedSecRef.current || 0);
-                  }
-                  interim += (interim ? ' ' : '') + txt;
-                }
-              }
-              liveTranscriptInterimRef.current = interim;
-            } catch { /* ignore */ }
-          };
-          rec.onerror = (ev: any) => {
-            const code = String(ev?.error || '');
-            if (code === 'not-allowed' || code === 'service-not-allowed') {
-              speechRecRef.current = null;
-            }
-          };
-          rec.onend = () => {
-            if (mediaRecRef.current && (mediaRecRef.current.state === 'recording' || mediaRecRef.current.state === 'paused') && speechRecRef.current === rec) {
-              window.setTimeout(() => {
-                if (mediaRecRef.current && (mediaRecRef.current.state === 'recording' || mediaRecRef.current.state === 'paused') && speechRecRef.current === rec) {
-                  try { rec.start(); } catch { /* ignore */ }
-                }
-              }, 160);
-            }
-          };
-          speechRecRef.current = rec;
-          rec.start();
-        }
-      } catch { /* Web Speech not available */ }
-
-      mr.ondataavailable = ev => {
-        if (ev.data.size > 0) chunksRef.current.push(ev.data);
-      };
-      mr.onstop = () => {
-        stopLiveSpeech();
-        const finalDuration = Math.max(1, elapsedSecRef.current || 1);
-        const capturedWave = peakHistoryRef.current.map(p => Number(p.amp.toFixed(3)));
-        const capturedBookmarks = [...liveBookmarksRef.current];
-        const rawLiveSegs = [...liveTranscriptSegsRef.current];
-        if (liveTranscriptInterimRef.current.trim()) {
-          const s = Math.min(liveSegStartRef.current, Math.max(0, finalDuration - 0.3));
-          rawLiveSegs.push({
-            startSec: Number(s.toFixed(2)),
-            endSec: Number(finalDuration.toFixed(2)),
-            text: liveTranscriptInterimRef.current.trim(),
-          });
-        }
-        const liveParagraphs = rawLiveSegs.length > 0 ? groupTranscriptIntoParagraphs(rawLiveSegs, false) : [];
-        const liveFullText = liveParagraphs.length > 0
-          ? liveParagraphs.map(p => `[${formatClock(p.startSec)}] ${p.text}`).join('\n\n')
-          : undefined;
-        stopCaptureLoop();
-
-        const blob = new Blob(chunksRef.current, { type: mr.mimeType || preferredMime || 'audio/webm' });
-        setRecording(false);
-        setRecordingPaused(false);
-        setElapsedSec(0);
-        if (blob.size === 0) {
-          toast.error('No se capturó audio del micrófono. Revisa el dispositivo seleccionado.');
-          return;
-        }
-        const reader = new FileReader();
-        reader.onerror = () => {
-          toast.error('No se pudo guardar el audio grabado. Intenta nuevamente.');
-        };
-        reader.onload = () => {
-          const dataUrl = String(reader.result || '');
-          if (!dataUrl) {
-            toast.error('El audio grabado quedó vacío.');
-            return;
-          }
-          const clip: VoiceClipMeta = {
-            id: 'voice-' + crypto.randomUUID(),
-            title: `Grabación ${fmtClock(`${String(new Date().getHours()).padStart(2, '0')}:${String(new Date().getMinutes()).padStart(2, '0')}`, settings?.timeFormat)}`,
-            createdAt: new Date().toISOString(),
-            durationSec: finalDuration,
-            waveformPeaks: capturedWave,
-            bookmarks: capturedBookmarks,
-            ...(liveParagraphs.length > 0
-              ? {
-                  transcriptSegments: liveParagraphs,
-                  transcriptText: liveFullText,
-                  transcriptUpdatedAt: new Date().toISOString(),
-                  transcriptLanguage: 'es',
-                  transcriptEngine: 'live-instant',
-                }
-              : {}),
-          };
-          void saveVoiceClip(clip, dataUrl).then(saved => {
-            setClips(saved);
-            setSelectedId(clip.id);
-            toast.success(liveParagraphs.length > 0 ? 'Grabación y transcripción directa guardadas' : 'Grabación guardada en Grabadora');
-          }).catch(() => toast.error('No se pudo guardar la grabación. Comprueba el espacio disponible.'));
-        };
-        reader.readAsDataURL(blob);
-      };
-
-      mediaRecRef.current = mr;
-      mr.start(250);
-      setRecording(true);
-      setRecordingPaused(false);
-      setElapsedSec(0);
-      if (chain) startCaptureLoop(chain);
-    } catch {
-      stopCaptureLoop();
-      toast.error('Permiso de micrófono denegado o no disponible');
-    }
+  const startRecording = async () => {
+    await recorderSessionStore.startRecording({
+      deviceId: selectedDeviceId,
+      maxMinutes,
+      timeFormat: settings?.timeFormat === '12h' ? '12h' : '24h',
+      onDevicesChanged: () => void refreshAudioDevices(),
+    });
   };
 
   const togglePauseRecording = () => {
-    const mr = mediaRecRef.current;
-    if (!mr || !recording) return;
-    try {
-      if (mr.state === 'recording') {
-        mr.pause();
-        recordingPausedRef.current = true;
-        if (captureRafRef.current != null) {
-          cancelAnimationFrame(captureRafRef.current);
-          captureRafRef.current = null;
-        }
-        void captureChainRef.current?.audioCtx.suspend().catch(() => {});
-        setLiveDb(-60);
-        setLiveSpeaking(false);
-        setRecordingPaused(true);
-      } else if (mr.state === 'paused') {
-        mr.resume();
-        recordingPausedRef.current = false;
-        setRecordingPaused(false);
-        const chain = captureChainRef.current;
-        if (chain) {
-          void chain.audioCtx.resume().catch(() => {});
-          startCaptureLoop(chain, true);
-        }
-      }
-    } catch {}
+    recorderSessionStore.togglePause();
   };
 
   const stopRecording = () => {
-    try {
-      if (speechRecRef.current) {
-        speechRecRef.current.onend = null;
-        try { speechRecRef.current.stop(); } catch {}
-      }
-      const mr = mediaRecRef.current;
-      if (mr && mr.state !== 'inactive') {
-        try { if (mr.state === 'recording') mr.requestData(); } catch {}
-        mr.stop();
-      }
-    } catch {}
+    recorderSessionStore.stopAndSave();
   };
 
   const dataUrlToBlobUrl = (dataUrl: string): string | null => {

@@ -13,13 +13,13 @@ import { calculateStreak, getGoalForDay } from '../../lib/studyStreak';
 import React, { useState, useEffect, useMemo, useCallback, useRef, lazy, Suspense } from 'react';
 import {
   Music, FileText, Target, Star, X, Timer, CheckSquare,
-  Sun, Cloud, CloudRain, CloudSnow, CloudLightning,
-  Wind, MapPin, CalendarClock, Play, Pause, SkipBack, SkipForward,
+  Sun, Moon, Cloud, CloudSun, CloudMoon, CloudRain, CloudSnow, CloudLightning,
+  Wind, CalendarClock, Play, Pause, SkipBack, SkipForward,
   ArrowUpRight, Check, Droplets, Plus, Clock, TrendingUp,
   Grid2X2, RotateCcw, BookOpen, CheckCircle2, Zap, Send,
-  SlidersHorizontal, Calendar, Activity, Dumbbell, Sparkles, Mic, Hourglass,
+  SlidersHorizontal, Calendar, Activity, Dumbbell, Sparkles, Mic, Hourglass, MapPin,
 } from 'lucide-react';
-import { format, subDays, subWeeks, addDays, addWeeks, startOfWeek, parseISO } from 'date-fns';
+import { format, subDays, subWeeks, addDays, addWeeks, startOfWeek, parseISO, differenceInCalendarDays } from 'date-fns';
 import { loadPlanner, peekPlanner, PLANNER_CHANGED } from '../../lib/plannerStore';
 import { readFeatured, hydrateFeatured, setFeaturedEvent, FEATURED_CHANGED } from '../../lib/featuredEvent';
 import { nextOccurrence } from '../../lib/eventOccurrence';
@@ -103,7 +103,9 @@ interface WeatherData {
   apparent: number | null;
   humidity: number | null;
   code: number;
+  isDay: number;
   wind: number | null;
+  precipProb: number | null;
   hourly: WeatherHourStep[];
   daily: WeatherDayStep[];
   offline: boolean;
@@ -213,15 +215,24 @@ function formatDueBadge(dueDate?: string): { text: string; tone: 'overdue' | 'to
   }
 }
 
-function weatherCondition(code: number): { label: string; Icon: React.ComponentType<any>; color: string; bg: string } {
-  if (code === 0) return { label: 'Despejado', Icon: Sun, color: 'var(--ink)', bg: 'var(--surface-2)' };
-  if (code >= 1 && code <= 2) return { label: 'Parcialmente nublado', Icon: Cloud, color: 'var(--ink-2)', bg: 'var(--surface-2)' };
-  if (code === 3) return { label: 'Nublado', Icon: Cloud, color: 'var(--ink-2)', bg: 'var(--surface-2)' };
-  if (code === 45 || code === 48) return { label: 'Neblina', Icon: Wind, color: 'var(--ink-2)', bg: 'var(--surface-2)' };
-  if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) return { label: 'Lluvia', Icon: CloudRain, color: 'var(--accent)', bg: 'color-mix(in srgb, var(--accent) 12%, var(--surface-1))' };
-  if ((code >= 71 && code <= 77) || code === 85 || code === 86) return { label: 'Nieve', Icon: CloudSnow, color: 'var(--accent)', bg: 'color-mix(in srgb, var(--accent) 12%, var(--surface-1))' };
-  if (code >= 95) return { label: 'Tormenta', Icon: CloudLightning, color: 'var(--accent)', bg: 'color-mix(in srgb, var(--accent) 12%, var(--surface-1))' };
-  return { label: 'Nublado', Icon: Cloud, color: 'var(--ink-2)', bg: 'var(--surface-2)' };
+function weatherCondition(code: number, isDay = 1): { label: string; Icon: React.ComponentType<any>; color: string; bg: string; tone: 'sunny' | 'partly' | 'night' | 'cloudy' | 'rain' | 'snow' | 'storm' | 'fog' } {
+  const night = isDay === 0;
+  if (code === 0) {
+    return night
+      ? { label: 'Noche despejada', Icon: Moon, color: '#818cf8', bg: 'color-mix(in srgb, #818cf8 12%, var(--surface-1))', tone: 'night' }
+      : { label: 'Despejado', Icon: Sun, color: '#f59e0b', bg: 'var(--surface-2)', tone: 'sunny' };
+  }
+  if (code >= 1 && code <= 2) {
+    return night
+      ? { label: 'Parcialmente nublado', Icon: CloudMoon, color: '#a5b4fc', bg: 'var(--surface-2)', tone: 'night' }
+      : { label: 'Parcialmente nublado', Icon: CloudSun, color: '#fbbf24', bg: 'var(--surface-2)', tone: 'partly' };
+  }
+  if (code === 3) return { label: 'Nublado', Icon: Cloud, color: 'var(--ink-2)', bg: 'var(--surface-2)', tone: 'cloudy' };
+  if (code === 45 || code === 48) return { label: 'Neblina', Icon: Wind, color: 'var(--ink-2)', bg: 'var(--surface-2)', tone: 'fog' };
+  if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) return { label: code >= 61 ? 'Lluvia' : 'Llovizna', Icon: CloudRain, color: '#38bdf8', bg: 'color-mix(in srgb, #38bdf8 12%, var(--surface-1))', tone: 'rain' };
+  if ((code >= 71 && code <= 77) || code === 85 || code === 86) return { label: 'Nieve', Icon: CloudSnow, color: '#bae6fd', bg: 'color-mix(in srgb, #bae6fd 12%, var(--surface-1))', tone: 'snow' };
+  if (code >= 95) return { label: 'Tormenta', Icon: CloudLightning, color: '#a78bfa', bg: 'color-mix(in srgb, #a78bfa 12%, var(--surface-1))', tone: 'storm' };
+  return { label: 'Nublado', Icon: Cloud, color: 'var(--ink-2)', bg: 'var(--surface-2)', tone: 'cloudy' };
 }
 
 function formatCityTime(date: Date, timeZone?: string, timeFormat: '12h' | '24h' = '24h'): string {
@@ -303,8 +314,8 @@ const PomodoroQuickWidget = React.memo(function PomodoroQuickWidget({
 }: {
   setNavigateTo: (view: 'estudio') => void;
 }) {
-  const { isTimerActive, sessionTime, sessionType, isRest, pomodoroSessions, showRestPrompt, toggleTimer, resetTimer, updateSettings } = useAppSlice([
-    'isTimerActive', 'sessionTime', 'sessionType', 'isRest', 'pomodoroSessions', 'showRestPrompt', 'toggleTimer', 'resetTimer', 'updateSettings',
+  const { isTimerActive, sessionTime, sessionType, isRest, pomodoroSessions, showRestPrompt, toggleTimer, resetTimer } = useAppSlice([
+    'isTimerActive', 'sessionTime', 'sessionType', 'isRest', 'pomodoroSessions', 'showRestPrompt', 'toggleTimer', 'resetTimer',
   ]);
   const pomodoroSeconds = useAppSelector(state => state.settings.pomodoroTime || 1500);
   const shortBreak = useAppSelector(state => state.settings.shortBreakTime || 300);
@@ -341,7 +352,6 @@ const PomodoroQuickWidget = React.memo(function PomodoroQuickWidget({
             <button type="button" className="west-home-pomo-toggle unstyled-btn" aria-label={timerLabel} title={timerLabel}
               onClick={completed ? () => setNavigateTo('estudio') : toggleTimer}>
               {completed ? <Check size={13} aria-hidden="true" /> : isTimerActive ? <Pause size={13} aria-hidden="true" /> : <Play size={13} aria-hidden="true" />}
-              <span>{completed ? 'Registrar' : isTimerActive ? 'Pausar' : 'Iniciar'}</span>
             </button>
             <button type="button" className="west-home-pomo-reset unstyled-btn" aria-label="Reiniciar contador"
               title="Reiniciar contador" onClick={resetTimer} disabled={isTimerActive || (sessionTime === 0 && !isRest)}>
@@ -350,16 +360,6 @@ const PomodoroQuickWidget = React.memo(function PomodoroQuickWidget({
           </div>
       </div>
       {countdown && <progress className="west-home-progress" aria-label="Progreso del temporizador" value={progress} max={1} />}
-      {!isTimerActive && !isRest && sessionType === 'pomodoro' && sessionTime === 0 &&
-        <div className="west-home-pomo-presets" aria-label="Duración de Pomodoro">
-          {[25, 45, 60].map(minutes => (
-            <button key={minutes} type="button" className="unstyled-btn" aria-pressed={pomodoroSeconds === minutes * 60}
-              aria-label={`Ajustar Pomodoro a ${minutes} minutos`} onClick={() => updateSettings({ pomodoroTime: minutes * 60 })}>
-              {minutes} min
-            </button>
-          ))}
-        </div>
-      }
     </div>
   );
 });
@@ -389,6 +389,15 @@ function cleanDisplayTitle(raw: unknown, fallback = 'Sin título'): string {
   return s || fallback;
 }
 
+function stripNotePreview(raw?: string): string {
+  if (!raw) return '';
+  return raw
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 const RecentMusicCard = React.memo(function RecentMusicCard({
   recentTracks,
   allTracks,
@@ -404,19 +413,51 @@ const RecentMusicCard = React.memo(function RecentMusicCard({
   styleMode?: MusicWidgetStyle;
   setNavigateTo?: (v: any) => void;
 }) {
-  const { currentTrackId, isPlayingMusic, playTrack, toggleMusicPlayback } = useAppSlice([
+  const {
+    tracks: sliceTracks,
+    currentTrackId,
+    isPlayingMusic,
+    playTrack,
+    toggleMusicPlayback,
+    musicQueue,
+    trackHistory: sliceHistory,
+  } = useAppSlice([
+    'tracks',
     'currentTrackId',
     'isPlayingMusic',
     'playTrack',
     'toggleMusicPlayback',
+    'musicQueue',
+    'trackHistory',
   ]);
 
-  const effectivePool = allTracks;
+  const effectivePool = useMemo(() => {
+    if (!sliceTracks || sliceTracks.length === 0) return allTracks;
+    const seen = new Set<string>();
+    const merged: any[] = [];
+    for (const t of sliceTracks) {
+      if (t?.id && !seen.has(t.id)) {
+        seen.add(t.id);
+        merged.push(t);
+      }
+    }
+    for (const t of allTracks) {
+      if (t?.id && !seen.has(t.id)) {
+        seen.add(t.id);
+        merged.push(t);
+      }
+    }
+    return merged;
+  }, [sliceTracks, allTracks]);
+
+  const tracksById = useMemo(
+    () => new Map(effectivePool.map(t => [t.id, t])),
+    [effectivePool],
+  );
 
   const displayTracks = useMemo(() => {
     const out: any[] = [];
     const seen = new Set<string>();
-    const byId = new Map(effectivePool.map(t => [t.id, t]));
     const pushTrack = (t: any) => {
       if (!t || !t.id || seen.has(t.id)) return;
       seen.add(t.id);
@@ -426,10 +467,24 @@ const RecentMusicCard = React.memo(function RecentMusicCard({
       currentTrackId ||
       (() => { try { return localStorage.getItem('owa_current_track_id') || ''; } catch { return ''; } })();
     if (activeId) {
-      const cur = byId.get(activeId);
+      const cur = tracksById.get(activeId);
       if (cur) pushTrack(cur);
     }
+    if (Array.isArray(sliceHistory)) {
+      for (const id of sliceHistory) {
+        if (out.length >= 6) break;
+        const hTrack = tracksById.get(id);
+        if (hTrack) pushTrack(hTrack);
+      }
+    }
     for (const t of recentTracks) pushTrack(t);
+    if (Array.isArray(musicQueue)) {
+      for (const id of musicQueue) {
+        if (out.length >= 6) break;
+        const qTrack = tracksById.get(id);
+        if (qTrack) pushTrack(qTrack);
+      }
+    }
     const listened = effectivePool
       .filter(t => (t.listenedTime || 0) > 0)
       .sort((a, b) => (b.listenedTime || 0) - (a.listenedTime || 0));
@@ -447,7 +502,7 @@ const RecentMusicCard = React.memo(function RecentMusicCard({
       pushTrack(t);
     }
     return out;
-  }, [currentTrackId, effectivePool, recentTracks]);
+  }, [currentTrackId, effectivePool, musicQueue, recentTracks, sliceHistory, tracksById]);
 
   const featured = displayTracks[0] || null;
   const isPlayingFeatured = Boolean(featured && currentTrackId === featured.id && isPlayingMusic);
@@ -467,7 +522,7 @@ const RecentMusicCard = React.memo(function RecentMusicCard({
 
   // ── Style 1: Carrusel (when card is tall enough for artwork tiles) ──
   if (styleMode === 'carrusel' && h >= 3) {
-    const colCount = w <= 3 ? 2 : w <= 5 ? 3 : 4;
+    const colCount = w <= 2 ? 1 : w <= 3 ? 2 : w <= 5 ? 3 : 4;
     const cards = displayTracks.slice(0, colCount);
     const isShortCards = h <= 3;
 
@@ -570,6 +625,7 @@ const RecentMusicCard = React.memo(function RecentMusicCard({
                         <img
                           src={thumb}
                           alt=""
+                          referrerPolicy="no-referrer"
                           style={{ width: '100%', height: '100%', objectFit: 'cover', objectPosition: 'center', display: 'block' }}
                           onError={e => { (e.target as HTMLImageElement).style.display = 'none'; }}
                         />
@@ -644,149 +700,92 @@ const RecentMusicCard = React.memo(function RecentMusicCard({
     );
   }
 
-  if (styleMode === 'compacto' || (styleMode === 'carrusel' && h <= 2)) {
-    const canBrowse = w >= 5 && displayTracks.length > 1;
-    const move = (direction: number) => {
-      const index = displayTracks.findIndex(track => track.id === featured?.id);
-      const neighbor = displayTracks[(index + direction + displayTracks.length) % displayTracks.length];
-      if (neighbor) playTrack?.(neighbor.id);
-    };
-    return (
-      <section className="west-home-music" data-playing={isPlayingFeatured} data-featured={!!featured} aria-label="Música">
-        {coverSrc && <span className="west-home-music-wash" aria-hidden="true" style={{ backgroundImage: `url(${JSON.stringify(coverSrc)})` }} />}
-        <button type="button" className="west-home-music-library unstyled-btn" aria-label="Abrir música" onClick={() => setNavigateTo?.('musica')}>
-          <span className="west-home-music-art" aria-hidden="true">
-            {featured ? <SongArtwork key={featured.id} track={featured} size="fill" /> : <Music size={19} />}
-          </span>
+  // ── Style 2: Portada completa elegante con barra inferior al pasar el cursor ──
+  const canBrowse = w >= 2 && displayTracks.length > 1;
+  const move = (direction: number) => {
+    if (displayTracks.length === 0) return;
+    if (direction > 0 && Array.isArray(musicQueue) && musicQueue.length > 0) {
+      const qIdx = featured ? musicQueue.indexOf(featured.id) : -1;
+      const nextQueueId = qIdx >= 0 ? musicQueue[qIdx + 1] : musicQueue.find(id => id !== featured?.id);
+      if (nextQueueId && tracksById.has(nextQueueId)) {
+        playTrack?.(nextQueueId);
+        return;
+      }
+    }
+    if (direction < 0 && Array.isArray(sliceHistory) && sliceHistory.length > 0) {
+      const hIdx = featured ? sliceHistory.indexOf(featured.id) : -1;
+      const prevHistId = hIdx >= 0 ? sliceHistory[hIdx + 1] : sliceHistory.find(id => id !== featured?.id);
+      if (prevHistId && tracksById.has(prevHistId)) {
+        playTrack?.(prevHistId);
+        return;
+      }
+    }
+    const index = displayTracks.findIndex(track => track.id === featured?.id);
+    const neighbor = displayTracks[(index + direction + displayTracks.length) % displayTracks.length];
+    if (neighbor) playTrack?.(neighbor.id);
+  };
+  return (
+    <section
+      className="west-home-music west-home-music-cover"
+      data-playing={isPlayingFeatured}
+      data-featured={!!featured}
+      data-empty={!featured}
+      aria-label="Música"
+    >
+      <span className="west-home-music-art" aria-hidden="true">
+        {featured ? <SongArtwork track={featured} size="fill" eager /> : <Music size={28} strokeWidth={1.5} />}
+      </span>
+      <span className="west-home-music-vignette" aria-hidden="true" />
+      <div className="west-home-music-scrim">
+        <button
+          type="button"
+          className="west-home-music-library unstyled-btn"
+          aria-label="Abrir música"
+          onClick={() => setNavigateTo?.('musica')}
+        >
           <span className="west-home-music-label">
             <strong title={featured?.title}>{featured?.title || 'Explorar biblioteca'}</strong>
-            <small>{featured?.artist || (featured ? 'Artista desconocido' : 'Música')}</small>
+            <small className="west-home-music-subline">
+              <span className="west-home-music-artist">{featured?.artist || (featured ? 'Artista desconocido' : 'Tu música')}</span>
+            </small>
           </span>
           {!featured && <ArrowUpRight size={15} aria-hidden="true" />}
         </button>
         {featured && (
           <div className="west-home-music-controls">
-            {canBrowse && <button type="button" className="unstyled-btn" aria-label="Canción anterior" onClick={() => move(-1)}><SkipBack size={14} /></button>}
-            <button type="button" className="unstyled-btn" data-playing={isPlayingFeatured} aria-label={isPlayingFeatured ? `Pausar ${featured.title}` : `Reproducir ${featured.title}`} onClick={() => handleToggleTrack(featured)}>
-              {isPlayingFeatured ? <Pause size={15} /> : <Play size={15} />}
-            </button>
-            {canBrowse && <button type="button" className="unstyled-btn" aria-label="Siguiente canción" onClick={() => move(1)}><SkipForward size={14} /></button>}
-          </div>
-        )}
-      </section>
-    );
-  }
-  // ── Style 2: Reproductor ──
-  const isCompact = w <= 3 || h <= 2;
-  const showThumb = !!coverSrc && w >= 4 && h >= 3;
-
-  return (
-    <div className="west-frame-music-card" style={{ padding: isCompact ? '12px 14px' : '16px 18px', justifyContent: h >= 4 ? 'space-between' : 'center' }}>
-      {coverSrc ? (
-        <img
-          src={coverSrc}
-          alt=""
-          aria-hidden="true"
-          className="west-frame-music-backdrop"
-          onError={e => { (e.target as HTMLImageElement).style.display = 'none'; }}
-        />
-      ) : null}
-
-      <div className="west-frame-music-content" style={{ gap: isCompact ? 10 : 12 }}>
-        {showThumb && (
-          <div
-            onClick={() => setNavigateTo?.('musica')}
-            style={{
-              width: 46,
-              height: 46,
-              borderRadius: 9,
-              overflow: 'hidden',
-              border: '1px solid var(--line-strong)',
-              flexShrink: 0,
-              cursor: 'pointer',
-              background: 'var(--surface-1)',
-            }}
-          >
-            <img src={coverSrc} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
-          </div>
-        )}
-
-        <div className="west-frame-music-copy">
-          <span className="west-frame-music-kicker" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-            {isPlayingFeatured && (
-              <span style={{ width: 5, height: 5, borderRadius: '50%', background: 'var(--accent)', display: 'inline-block' }} />
+            {canBrowse && (
+              <button
+                type="button"
+                className="unstyled-btn west-home-music-step"
+                aria-label="Canción anterior"
+                onClick={() => move(-1)}
+              >
+                <SkipBack size={13} />
+              </button>
             )}
-            {isPlayingFeatured ? 'Sonando ahora' : featured ? 'Música reciente' : 'Tu música'}
-          </span>
-          {featured ? (
-            <>
-              <button
-                type="button"
-                className="unstyled-btn west-frame-music-title"
-                style={{ fontSize: isCompact ? 14 : 15.5 }}
-                onClick={() => setNavigateTo?.('musica')}
-                title={featured.title}
-              >
-                {featured.title}
-              </button>
-              <span className="west-frame-music-sub">
-                {featured.artist || `${allTracks.length} pistas`}
-              </span>
-            </>
-          ) : (
-            <>
-              <button
-                type="button"
-                className="unstyled-btn west-frame-music-title"
-                style={{ fontSize: isCompact ? 14 : 15.5 }}
-                onClick={() => setNavigateTo?.('musica')}
-              >
-                Concentración
-              </button>
-              <span className="west-frame-music-sub">Sin reproducciones recientes</span>
-            </>
-          )}
-        </div>
-
-        <button
-          type="button"
-          className="unstyled-btn west-frame-music-play"
-          style={{ width: isCompact ? 32 : 36, height: isCompact ? 32 : 36 }}
-          aria-label={
-            featured
-              ? isPlayingFeatured
-                ? `Pausar ${featured.title}`
-                : `Reproducir ${featured.title}`
-              : 'Abrir música'
-          }
-          title={featured ? (isPlayingFeatured ? 'Pausar' : 'Reproducir') : 'Abrir música'}
-          onClick={() => handleToggleTrack(featured)}
-        >
-          {featured ? (
-            isPlayingFeatured ? <Pause size={isCompact ? 13.5 : 15} /> : <Play size={isCompact ? 13.5 : 15} fill="currentColor" style={{ marginLeft: 1 }} />
-          ) : (
-            <Music size={isCompact ? 13.5 : 15} />
-          )}
-        </button>
-      </div>
-
-      {((w >= 5 && h >= 3) || h >= 4) && displayTracks.length > 1 && (
-        <div className="west-frame-music-extra">
-          {displayTracks.slice(1, w >= 8 ? 4 : w >= 5 ? 3 : 2).map(track => (
             <button
-              key={track.id}
               type="button"
-              className="unstyled-btn west-frame-music-pill"
-              onClick={() => playTrack?.(track.id)}
-              title={`Reproducir ${track.title}`}
+              className="unstyled-btn west-home-music-playbtn"
+              data-playing={isPlayingFeatured}
+              aria-label={isPlayingFeatured ? `Pausar ${featured.title}` : `Reproducir ${featured.title}`}
+              onClick={() => handleToggleTrack(featured)}
             >
-              <Play size={10} fill="currentColor" />
-              <span>{track.title}</span>
+              {isPlayingFeatured ? <Pause size={15} /> : <Play size={15} fill="currentColor" style={{ marginLeft: 1 }} />}
             </button>
-          ))}
-        </div>
-      )}
-    </div>
+            {canBrowse && (
+              <button
+                type="button"
+                className="unstyled-btn west-home-music-step"
+                aria-label="Siguiente canción"
+                onClick={() => move(1)}
+              >
+                <SkipForward size={13} />
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    </section>
   );
 });
 
@@ -846,7 +845,8 @@ export default function Inicio() {
   const [todayPlannerEvents, setTodayPlannerEvents] = useState<GoalEvent[]>([]);
   const [bento, setBento] = useState<HomeBentoConfig>(loadHomeBento);
   const showWeather = bento.widgets.some(widget => widget.enabled && widget.id === 'clima_hora');
-  const weatherRefresh = Math.floor(ct.getTime() / (15 * 60 * 1000));
+  const weatherRefresh = Math.floor(ct.getTime() / (10 * 60 * 1000));
+  const [weatherOnlineTick, setWeatherOnlineTick] = useState(0);
 
   const [autoCity, setAutoCity] = useState<WeatherCityPreset>(() => {
     try {
@@ -872,15 +872,54 @@ export default function Inicio() {
     const timer = window.setTimeout(() => ctrl.abort(), 9000);
 
     const resolveFromNetwork = async (): Promise<WeatherCityPreset | null> => {
-      const providers: Array<() => Promise<WeatherCityPreset | null>> = [
+      const geoAllowed = async (): Promise<WeatherCityPreset | null> => {
+        try {
+          const perms = await navigator.permissions?.query({ name: 'geolocation' as PermissionName });
+          if (perms?.state !== 'granted' || !navigator.geolocation) return null;
+          const pos = await new Promise<GeolocationPosition>((res, rej) =>
+            navigator.geolocation.getCurrentPosition(res, rej, { timeout: 4000, maximumAge: 600_000 })
+          );
+          const lat = pos.coords.latitude;
+          const lon = pos.coords.longitude;
+          if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+          let city = resolveTimezoneFallbackCity().name;
+          let country = '';
+          try {
+            const rev = await fetch(
+              `https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lon}&format=jsonv2&zoom=10`,
+              { signal: ctrl.signal }
+            );
+            if (rev.ok) {
+              const rj = await rev.json();
+              city = String(rj?.address?.city || rj?.address?.town || rj?.address?.state || city).trim();
+              country = String(rj?.address?.country_code || '').toUpperCase();
+            }
+          } catch { /* keep timezone city name */ }
+          return {
+            id: `auto_${Math.round(lat * 100)}_${Math.round(lon * 100)}`,
+            name: city,
+            country,
+            lat,
+            lon,
+            timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || '',
+          };
+        } catch {
+          return null;
+        }
+      };
+
+      const grantedGeo = await geoAllowed();
+      if (grantedGeo) return grantedGeo;
+
+      const providers: Array<() => Promise<WeatherCityPreset>> = [
         async () => {
           const r = await fetch('https://ipwho.is/', { signal: ctrl.signal });
-          if (!r.ok) return null;
+          if (!r.ok) throw new Error('ipwho failed');
           const j = await r.json();
-          if (j?.success === false) return null;
+          if (j?.success === false) throw new Error('ipwho invalid');
           const lat = Number(j?.latitude);
           const lon = Number(j?.longitude);
-          if (!Number.isFinite(lat) || !Number.isFinite(lon) || (lat === 0 && lon === 0)) return null;
+          if (!Number.isFinite(lat) || !Number.isFinite(lon) || (lat === 0 && lon === 0)) throw new Error('coords');
           return {
             id: `auto_${Math.round(lat * 100)}_${Math.round(lon * 100)}`,
             name: String(j?.city || j?.region || '').trim() || resolveTimezoneFallbackCity().name,
@@ -891,28 +930,12 @@ export default function Inicio() {
           };
         },
         async () => {
-          const r = await fetch('https://ipapi.co/json/', { signal: ctrl.signal });
-          if (!r.ok) return null;
-          const j = await r.json();
-          const lat = Number(j?.latitude);
-          const lon = Number(j?.longitude);
-          if (!Number.isFinite(lat) || !Number.isFinite(lon) || (lat === 0 && lon === 0)) return null;
-          return {
-            id: `auto_${Math.round(lat * 100)}_${Math.round(lon * 100)}`,
-            name: String(j?.city || j?.region || '').trim() || resolveTimezoneFallbackCity().name,
-            country: String(j?.country_code || '').trim(),
-            lat,
-            lon,
-            timezone: String(j?.timezone || '').trim() || Intl.DateTimeFormat().resolvedOptions().timeZone || '',
-          };
-        },
-        async () => {
           const r = await fetch('https://get.geojs.io/v1/ip/geo.json', { signal: ctrl.signal });
-          if (!r.ok) return null;
+          if (!r.ok) throw new Error('geojs failed');
           const j = await r.json();
           const lat = Number(j?.latitude);
           const lon = Number(j?.longitude);
-          if (!Number.isFinite(lat) || !Number.isFinite(lon) || (lat === 0 && lon === 0)) return null;
+          if (!Number.isFinite(lat) || !Number.isFinite(lon) || (lat === 0 && lon === 0)) throw new Error('coords');
           return {
             id: `auto_${Math.round(lat * 100)}_${Math.round(lon * 100)}`,
             name: String(j?.city || '').trim() || resolveTimezoneFallbackCity().name,
@@ -922,18 +945,45 @@ export default function Inicio() {
             timezone: String(j?.timezone || '').trim() || Intl.DateTimeFormat().resolvedOptions().timeZone || '',
           };
         },
+        async () => {
+          const r = await fetch('https://ipapi.co/json/', { signal: ctrl.signal });
+          if (!r.ok) throw new Error('ipapi failed');
+          const j = await r.json();
+          const lat = Number(j?.latitude);
+          const lon = Number(j?.longitude);
+          if (!Number.isFinite(lat) || !Number.isFinite(lon) || (lat === 0 && lon === 0)) throw new Error('coords');
+          return {
+            id: `auto_${Math.round(lat * 100)}_${Math.round(lon * 100)}`,
+            name: String(j?.city || j?.region || '').trim() || resolveTimezoneFallbackCity().name,
+            country: String(j?.country_code || '').trim(),
+            lat,
+            lon,
+            timezone: String(j?.timezone || '').trim() || Intl.DateTimeFormat().resolvedOptions().timeZone || '',
+          };
+        },
       ];
 
-      for (const attempt of providers) {
-        if (!alive) return null;
-        try {
-          const result = await attempt();
-          if (result) return result;
-        } catch {
-          // Try next geolocation provider
+      return await new Promise<WeatherCityPreset | null>(resolve => {
+        let pending = providers.length;
+        let settled = false;
+        for (const attempt of providers) {
+          void attempt()
+            .then(res => {
+              if (!settled && res) {
+                settled = true;
+                resolve(res);
+              }
+            })
+            .catch(() => {})
+            .finally(() => {
+              pending -= 1;
+              if (!settled && pending <= 0) {
+                settled = true;
+                resolve(null);
+              }
+            });
         }
-      }
-      return null;
+      });
     };
 
     void resolveFromNetwork()
@@ -977,11 +1027,19 @@ export default function Inicio() {
     apparent: null,
     humidity: null,
     code: 1,
+    isDay: 1,
     wind: null,
+    precipProb: null,
     hourly: [],
     daily: [],
     offline: false,
   });
+
+  useEffect(() => {
+    const onOnline = () => setWeatherOnlineTick(v => v + 1);
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -1020,20 +1078,20 @@ export default function Inicio() {
   const lastWeatherKey = useRef('');
   useEffect(() => {
     if (!showWeather) return;
-    const cacheKey = `west_weather_v4_${weatherUnit}_${activeCity.id}_${activeCity.lat.toFixed(2)}_${activeCity.lon.toFixed(2)}`;
+    const cacheKey = `west_weather_v5_${weatherUnit}_${activeCity.id}_${activeCity.lat.toFixed(2)}_${activeCity.lon.toFixed(2)}`;
     const changedCity = lastWeatherKey.current !== cacheKey;
     lastWeatherKey.current = cacheKey;
     try {
       const cached = JSON.parse(sessionStorage.getItem(cacheKey) || 'null');
-      if (cached && Date.now() - cached.ts < 15 * 60 * 1000) {
+      if (cached && Date.now() - cached.ts < 10 * 60 * 1000) {
         setWeather(cached.data);
         return;
       }
     } catch { /* ignore */ }
-    if (changedCity) setWeather({ temp:null, apparent:null, humidity:null, code:0, wind:null, hourly:[], daily:[], offline:false });
+    if (changedCity) setWeather({ temp:null, apparent:null, humidity:null, code:0, isDay:1, wind:null, precipProb:null, hourly:[], daily:[], offline:false });
 
     const unitParam = weatherUnit === 'F' ? '&temperature_unit=fahrenheit' : '';
-    const url = `https://api.open-meteo.com/v1/forecast?latitude=${activeCity.lat}&longitude=${activeCity.lon}&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m&hourly=temperature_2m,weather_code,precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min&forecast_days=6&timezone=auto${unitParam}`;
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${activeCity.lat}&longitude=${activeCity.lon}&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,is_day&hourly=temperature_2m,weather_code,precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=6&timezone=auto${unitParam}`;
     const request = new AbortController();
     const timeout = setTimeout(() => request.abort(), 10000);
     let active = true;
@@ -1083,12 +1141,17 @@ export default function Inicio() {
           });
         }
 
+        const rawDayFlag = json.current.is_day;
         const data: WeatherData = {
           temp: Math.round(Number(json.current.temperature_2m)),
           apparent: Math.round(Number(json.current.apparent_temperature)),
           humidity: json.current.relative_humidity_2m !== undefined ? Math.round(Number(json.current.relative_humidity_2m)) : null,
           code: Number(json.current.weather_code ?? 1),
+          isDay: rawDayFlag !== undefined ? Number(rawDayFlag) : 1,
           wind: Math.round(Number(json.current.wind_speed_10m ?? 0)),
+          precipProb: json.daily?.precipitation_probability_max?.[0] !== undefined
+            ? Math.round(Number(json.daily.precipitation_probability_max[0]))
+            : null,
           hourly: hourlySteps,
           daily: dailySteps,
           offline: false,
@@ -1108,7 +1171,7 @@ export default function Inicio() {
       clearTimeout(timeout);
       request.abort();
     };
-  }, [activeCity.id, activeCity.lat, activeCity.lon, weatherUnit, showWeather, weatherRefresh]);
+  }, [activeCity.id, activeCity.lat, activeCity.lon, weatherUnit, showWeather, weatherRefresh, weatherOnlineTick]);
 
   useEffect(() => {
     let alive = true;
@@ -1180,7 +1243,7 @@ export default function Inicio() {
         settings?.dailyGoalHistory,
         settings?.initialDailyGoal
       ),
-    [weeklyStudyTime, settings?.dailyGoal, settings?.dailyGoalHistory, settings?.initialDailyGoal, format(ct, 'yyyy-MM-dd')]
+    [weeklyStudyTime, settings?.dailyGoal, settings?.dailyGoalHistory, settings?.initialDailyGoal, todayKey]
   );
 
   useEffect(() => {
@@ -1512,9 +1575,18 @@ export default function Inicio() {
       const nextW = mode === 'resize-y'
         ? orig.w
         : Math.max(limits.minW, Math.min(maxAvailableW, orig.w + dCols));
-      const nextH = mode === 'resize-x'
+      let nextH = mode === 'resize-x'
         ? orig.h
         : Math.max(limits.minH, Math.min(limits.maxH, orig.h + dRows));
+      if (
+        mode === 'resize' &&
+        activeId === 'musica_reciente' &&
+        bentoRef.current.musicWidgetStyle !== 'carrusel'
+      ) {
+        const pxW = nextW * colStep - gridGap;
+        const sqH = Math.round((pxW + gridGap) / rowStep);
+        nextH = Math.max(limits.minH, Math.min(limits.maxH, sqH));
+      }
       return {
         x: orig.x,
         y: orig.y,
@@ -1523,19 +1595,23 @@ export default function Inicio() {
       };
     };
 
-    const onMove = (ev: PointerEvent) => {
+    let dragRaf = 0;
+    let lastClientX = 0;
+    let lastClientY = 0;
+    const applyMoveFrame = () => {
+      dragRaf = 0;
       // Gentle auto-scroll when dragging near viewport top/bottom edges
       const scroller = gridRef.current?.closest('.page-container') as HTMLElement | null;
       if (scroller) {
         const sRect = scroller.getBoundingClientRect();
-        if (ev.clientY > sRect.bottom - 48) {
+        if (lastClientY > sRect.bottom - 48) {
           scroller.scrollTop += 14;
-        } else if (ev.clientY < sRect.top + 48) {
+        } else if (lastClientY < sRect.top + 48) {
           scroller.scrollTop -= 14;
         }
       }
 
-      const nextTarget = computeTarget(ev.clientX, ev.clientY);
+      const nextTarget = computeTarget(lastClientX, lastClientY);
       const prev = latestTargetRef.current;
       if (
         prev &&
@@ -1550,7 +1626,19 @@ export default function Inicio() {
       setDragState(cur => (cur ? { ...cur, target: nextTarget } : null));
     };
 
+    const onMove = (ev: PointerEvent) => {
+      lastClientX = ev.clientX;
+      lastClientY = ev.clientY;
+      if (dragRaf) return;
+      dragRaf = requestAnimationFrame(applyMoveFrame);
+    };
+
     const onUp = () => {
+      if (dragRaf) {
+        cancelAnimationFrame(dragRaf);
+        dragRaf = 0;
+        latestTargetRef.current = computeTarget(lastClientX, lastClientY);
+      }
       const finalTarget = latestTargetRef.current || dragState.target;
       latestTargetRef.current = null;
       setDragState(null);
@@ -1569,6 +1657,10 @@ export default function Inicio() {
       });
     };
     const onCancel = () => {
+      if (dragRaf) {
+        cancelAnimationFrame(dragRaf);
+        dragRaf = 0;
+      }
       latestTargetRef.current = null;
       setDragState(null);
     };
@@ -1578,6 +1670,7 @@ export default function Inicio() {
     window.addEventListener('pointercancel', onCancel);
     window.addEventListener('blur', onCancel);
     return () => {
+      if (dragRaf) cancelAnimationFrame(dragRaf);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onCancel);
@@ -1598,10 +1691,23 @@ export default function Inicio() {
     () => sortWidgetsByGrid(effectiveWidgets.filter(w => w.enabled)),
     [effectiveWidgets]
   );
-  const renderedWidgets = useMemo(
-    () => (activeCols === GRID_COLS ? enabledWidgets : projectLayoutToColumns(enabledWidgets, activeCols)),
-    [enabledWidgets, activeCols]
-  );
+  const showSchedule = scheduleData.slots.length > 0 || savedScheduleImagesCount > 0 ||
+    scheduleStore.profiles.some(profile => profile.blocks.length > 0);
+  const renderedWidgets = useMemo(() => {
+    let widgets = enabledWidgets;
+    if (!editMode && !showSchedule && widgets.some(widget => widget.id === 'horario_tiempo_real')) {
+      widgets = widgets.filter(widget => widget.id !== 'horario_tiempo_real');
+      if (bento.layoutMode === 'balanced') {
+        widgets = widgets.map(widget => {
+          if (widget.id === 'pulso_dia') return { ...widget, x: 0, w: 6 };
+          if (widget.id === 'clima_hora') return { ...widget, x: 6, y: 0 };
+          if (widget.id === 'pomodoro_rapido') return { ...widget, x: 8, y: 0, w: 4 };
+          return { ...widget, y: Math.max(0, widget.y - 2) };
+        });
+      }
+    }
+    return activeCols === GRID_COLS ? widgets : projectLayoutToColumns(widgets, activeCols);
+  }, [enabledWidgets, activeCols, bento.layoutMode, editMode, showSchedule]);
   const disabledWidgets = useMemo(
     () => bento.widgets.filter(w => !w.enabled),
     [bento.widgets]
@@ -1799,7 +1905,12 @@ export default function Inicio() {
         <section className="west-home-schedule" aria-label="Horario de hoy">
           <header className="west-home-schedule-head">
             <div>
-              <h2><CalendarClock size={15} aria-hidden="true" />Horario de hoy</h2>
+              <h2>
+                <span className="west-home-schedule-icon" aria-hidden="true">
+                  <CalendarClock size={14} />
+                </span>
+                <span>Horario de hoy</span>
+              </h2>
               {widgetPx >= 380 && <time dateTime={todayKey}>{format(ct, 'EEE d MMM', { locale: es })}</time>}
             </div>
             <div className="west-home-schedule-actions">
@@ -1830,15 +1941,31 @@ export default function Inicio() {
                 const relative = remaining >= 60 ? `${Math.floor(remaining / 60)} h${remaining % 60 ? ` ${remaining % 60} min` : ''}` : `${remaining} min`;
                 return (
                   <button type="button" key={slot.id} className="west-home-schedule-slot unstyled-btn" data-live={live}
+                    data-next={slot === nextSlot || undefined}
                     style={{ '--slot-color': slot.color } as React.CSSProperties} title={slot.title}
                     onClick={() => slot.courseId && navigateToCourse ? navigateToCourse(slot.courseId) : openSchedule()}>
                     <span className="west-home-schedule-meta">
-                      {fmtClock(slot.start, timeFormat)} – {fmtClock(slot.end, timeFormat)}
-                      {status && <span>{status}</span>}
+                      <span>{fmtClock(slot.start, timeFormat)} – {fmtClock(slot.end, timeFormat)}</span>
+                      {status && (
+                        <span
+                          className="west-home-schedule-badge"
+                          data-kind={live ? 'live' : slot === nextSlot ? 'next' : 'done'}
+                        >
+                          {status}
+                        </span>
+                      )}
                     </span>
                     <strong>{slot.title}</strong>
-                    {remaining > 0 && (live || slot === nextSlot) ? <small>{live ? 'Quedan ' : 'En '}{relative}</small> : h > 2 && <small>{slot.sub}</small>}
-                    {live && duration > 0 && <progress className="west-home-progress" aria-label="Progreso del bloque en curso" value={elapsed} max={duration}/>}
+                    {live && duration > 0 ? (
+                      <span className="west-home-schedule-foot">
+                        {remaining > 0 && <small>Quedan {relative}</small>}
+                        <progress className="west-home-progress" aria-label="Progreso del bloque en curso" value={elapsed} max={duration} />
+                      </span>
+                    ) : remaining > 0 && slot === nextSlot ? (
+                      <small>En {relative}</small>
+                    ) : (
+                      h > 2 && <small>{slot.sub}</small>
+                    )}
                     {slot.coverImage && widgetPx >= 430 && <span className="west-home-schedule-cover" style={{
                       backgroundImage: `url(${JSON.stringify(slot.coverImage)})`,
                     }} aria-hidden="true" />}
@@ -1860,45 +1987,65 @@ export default function Inicio() {
     }
 
     if (id === 'clima_hora') {
-      const condition = weatherCondition(weather.code);
+      const condition = weatherCondition(weather.code, weather.isDay);
       const WeatherIcon = condition.Icon;
       const range = weather.daily[0];
       const cityTime = formatCityTime(ct, activeCity.timezone, timeFormat);
       const deviceTime = fmtClock(format(ct, 'HH:mm'), timeFormat);
-      const options = [
-        ...(bento.customWeatherCity ? [{ value: 'custom', label: bento.customWeatherCity.name }] : []),
-        ...WEATHER_CITIES.map(city => ({ value: city.id, label: city.id === 'auto' ? autoCity.name : city.name })),
-      ];
+      const showSecondaryDetails = h >= 2 && (range || weather.apparent !== null || weather.humidity !== null || weather.wind !== null);
       return (
-        <section className="west-home-weather" aria-label="Clima local">
+        <section className="west-home-weather" data-tone={condition.tone} aria-label="Clima local">
           <header className="west-home-weather-place">
-            <MapPin size={13} aria-hidden="true"/>
-            <WestSelect compact ariaLabel="Ciudad del clima" value={selectedCityId} options={options}
-              style={{ minWidth: 0, maxWidth: '100%', height: 24, minHeight: 24, paddingInline: 4, background: 'transparent', borderColor: 'transparent' }}
-              onChange={value => {
-                if (value !== 'custom') commitBento({ ...bento, weatherCityId: value, customWeatherCity: null });
-              }} />
+            <MapPin size={11} aria-hidden="true" />
+            <span title={activeCity.name}>{activeCity.name}</span>
             {cityTime !== deviceTime && <time aria-label={`Hora en ${activeCity.name}`}>{cityTime}</time>}
           </header>
           <div className="west-home-weather-current">
-            <div className="west-home-weather-value" title={weather.temp === null ? undefined : condition.label}>
-              <WeatherIcon size={16} aria-hidden="true" />
+            <span className="west-home-weather-badge" aria-hidden="true">
+              <WeatherIcon className="west-home-weather-icon" size={20} />
+            </span>
+            <div className="west-home-weather-value" title={weather.temp === null ? undefined : `${condition.label}${weather.apparent !== null ? ` · Sensación ${weather.apparent}°` : ''}`}>
               <strong>{weather.temp === null ? '—' : `${weather.temp}°${weatherUnit}`}</strong>
-            </div>
-            <div className="west-home-weather-label">
               <span>{weather.temp === null ? (weather.offline ? 'Sin conexión' : 'Cargando clima') : condition.label}</span>
-              {range && <small>Máx. {range.max}° · Mín. {range.min}°</small>}
             </div>
           </div>
-          {h >= 2 && (weather.wind !== null || weather.humidity !== null) && (
+          {showSecondaryDetails && (
             <div className="west-home-weather-details">
-              {weather.humidity !== null && <span title="Humedad"><Droplets size={11} aria-hidden="true" />{weather.humidity}%</span>}
-              {weather.wind !== null && <span title="Viento"><Wind size={11} aria-hidden="true" />{weather.wind} km/h</span>}
+              {range ? (
+                <span>Máx. <b>{range.max}°</b> · Mín. <b>{range.min}°</b></span>
+              ) : weather.apparent !== null ? (
+                <span>Sens. <b>{weather.apparent}°</b></span>
+              ) : null}
+              {weather.humidity !== null && (
+                <span className="west-home-weather-extra" title="Humedad">
+                  <Droplets size={10} aria-hidden="true" />{weather.humidity}%
+                </span>
+              )}
+              {weather.wind !== null && (
+                <span className="west-home-weather-extra" title="Viento">
+                  <Wind size={10} aria-hidden="true" />{weather.wind} km/h
+                </span>
+              )}
+              {weather.precipProb !== null && weather.precipProb > 0 && (
+                <span className="west-home-weather-extra" title="Probabilidad de lluvia">
+                  <CloudRain size={10} aria-hidden="true" />{weather.precipProb}%
+                </span>
+              )}
             </div>
           )}
           {h >= 3 && weather.daily.length > 1 && (
             <div className="west-home-weather-forecast" aria-label="Pronóstico">
-              {weather.daily.slice(1,widgetPx < 330 ? 3 : 5).map(day => <span key={day.label}>{day.label} <strong>{day.max}°</strong><small>{day.min}°</small></span>)}
+              {weather.daily.slice(1, widgetPx < 330 ? 3 : 5).map(day => {
+                const DayIcon = weatherCondition(day.code, 1).Icon;
+                return (
+                  <span key={day.label}>
+                    <small>{day.label}</small>
+                    <DayIcon size={12} aria-hidden="true" />
+                    <strong>{day.max}°</strong>
+                    <small>{day.min}°</small>
+                  </span>
+                );
+              })}
             </div>
           )}
         </section>
@@ -2265,6 +2412,7 @@ export default function Inicio() {
       const slicedRows = heatmapData.map(row => row.slice(colStart));
       const dayLetters = ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
       const weekTotalMin = Math.round(weeklyRhythm.totalSec / 60);
+      const todayStudyMin = Math.round(dailyStudyTime / 60);
       const rangeOptions: { value: HeatmapMonths; label: string }[] = [
         { value: 2, label: '2m' },
         { value: 4, label: '4m' },
@@ -2386,7 +2534,7 @@ export default function Inicio() {
                 fontFamily: 'var(--font-mono)',
               }}
             >
-              <span>Semana: {weekTotalMin} min · {weeklyRhythm.activeDays}/7 d</span>
+              <span>Hoy: <strong style={{ color: 'var(--ink)', fontWeight: 620 }}>{todayStudyMin} min</strong> · Semana: {weekTotalMin} min · {weeklyRhythm.activeDays}/7 d</span>
               <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                 <span>Menos</span>
                 {[0, 1, 2, 3, 4].map(lvl => (
@@ -2433,13 +2581,15 @@ export default function Inicio() {
 
     if (id === 'destacado_eventos') {
       const isShortDest = h <= 2;
+      const tomorrowKey = format(addDays(ct, 1), 'yyyy-MM-dd');
+      const eventsVisibleCount = h <= 2 ? 2 : h === 3 ? 2 : h === 4 ? 3 : 4;
       if (goalEvent) {
         return (
-          <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', height: '100%', gap: isShortDest ? 4 : 6 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, paddingBottom: isShortDest ? 4 : 8, borderBottom: '1px solid var(--line-soft)' }}>
+          <div className="west-home-event-featured" data-short={isShortDest}>
+            <div className="west-home-event-featured-head">
               <Star size={14} fill={goalEvent.color} style={{ color: goalEvent.color, flexShrink: 0 }} />
               <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                <div style={{ fontSize: 13, fontWeight: 620, color: 'var(--ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                   {goalEvent.title}
                 </div>
               </div>
@@ -2456,7 +2606,7 @@ export default function Inicio() {
             </div>
             <FeaturedCountdown event={goalEvent} />
             {!isShortDest && (
-              <div style={{ fontSize: 11, color: 'var(--ink-3)', textAlign: 'center', fontFamily: 'var(--font-mono)' }}>
+              <div className="west-home-event-featured-date">
                 {(() => {
                   try {
                     const d = new Date(goalEvent.date + 'T' + (goalEvent.allDay ? '23:59:59' : goalEvent.startTime || '23:59'));
@@ -2471,81 +2621,80 @@ export default function Inicio() {
         );
       }
 
+      const visibleEvents = upcomingEvents.slice(0, eventsVisibleCount);
       return (
-        <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', height: '100%', gap: isShortDest ? 6 : 10 }}>
+        <section className="west-home-events" aria-label="Próximos eventos">
           <div className="west-frame-card-head">
-            <span className="west-bento-label" style={{ letterSpacing: '0.07em' }}>
+            <span className="west-bento-label" style={{ letterSpacing: '0.07em', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+              <Calendar size={11.5} style={{ color: 'var(--accent)' }} />
               PRÓXIMOS EVENTOS
             </span>
             <button type="button" className="unstyled-btn west-bento-link" onClick={() => setNavigateTo?.('planificacion')}>
-              Ver todo <ArrowUpRight size={10.5} />
+              {upcomingEvents.length > visibleEvents.length ? `Ver todo (${upcomingEvents.length})` : 'Ver todo'} <ArrowUpRight size={10.5} />
             </button>
           </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 5, flex: 1, minHeight: 0, overflow: 'hidden', justifyContent: upcomingEvents.length === 0 ? 'center' : 'flex-start' }}>
-            {upcomingEvents.slice(0, isShortDest ? 2 : maxListItems).map(ev => {
+          <div className="west-home-events-list" data-empty={visibleEvents.length === 0}>
+            {visibleEvents.map(ev => {
               let monthAbbr = '';
               let dayNum = '';
-              let dateText = ev.date;
+              let dayLabel = ev.date;
+              let relLabel = '';
+              let relUrgent: 'today' | 'soon' | undefined;
               try {
                 const parsed = parseISO(ev.date);
                 monthAbbr = format(parsed, 'MMM', { locale: es }).replace('.', '').toUpperCase();
                 dayNum = format(parsed, 'd');
-                dateText = format(parsed, 'd MMM', { locale: es });
+                dayLabel = ev.date === todayKey ? 'Hoy' : ev.date === tomorrowKey ? 'Mañana' : format(parsed, 'd MMM', { locale: es });
+                const diffDays = differenceInCalendarDays(parsed, parseISO(todayKey));
+                if (diffDays <= 0) {
+                  relLabel = 'Hoy';
+                  relUrgent = 'today';
+                } else if (diffDays === 1) {
+                  relLabel = 'Mañana';
+                  relUrgent = 'soon';
+                } else if (diffDays < 30) {
+                  relLabel = `En ${diffDays} d`;
+                } else if (diffDays < 365) {
+                  relLabel = `En ${Math.round(diffDays / 30)} m`;
+                } else {
+                  relLabel = `En ${Math.max(1, Math.round(diffDays / 365))} a`;
+                }
               } catch { /* fallback */ }
+              const whenLabel = ev.startTime && !ev.allDay ? `${dayLabel} · ${fmtClock(ev.startTime, timeFormat)}` : `${dayLabel} · Todo el día`;
               return (
                 <button
                   key={ev.id}
                   type="button"
-                  className="west-bento-list-row"
-                  style={{ padding: '6px 9px', gap: 10, borderRadius: 8 }}
+                  className="west-home-event-row"
+                  style={{ '--event-color': ev.color || 'var(--accent)' } as React.CSSProperties}
                   onClick={() => {
                     setFocusedEventId(ev.id);
                     setNavigateTo('planificacion');
                   }}
                 >
-                  <span
-                    style={{
-                      width: 30,
-                      height: 30,
-                      borderRadius: 7,
-                      background: 'var(--surface-2)',
-                      border: '1px solid var(--line-soft)',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      flexShrink: 0,
-                      lineHeight: 1.05,
-                    }}
-                  >
-                    <span style={{ fontSize: 7.5, fontWeight: 650, color: 'var(--ink-3)', letterSpacing: '0.04em' }}>
-                      {monthAbbr || 'EV'}
-                    </span>
-                    <strong style={{ fontSize: 11.5, fontWeight: 680, color: 'var(--ink)' }}>
-                      {dayNum || '•'}
-                    </strong>
+                  <span className="west-home-event-date">
+                    <small>{monthAbbr || 'EV'}</small>
+                    <strong>{dayNum || '•'}</strong>
                   </span>
-                  <div style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0, flex: 1 }}>
-                      <span style={{ width: 5, height: 5, borderRadius: '50%', background: ev.color || 'var(--accent)', flexShrink: 0 }} />
-                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 12.5, fontWeight: 560, color: 'var(--ink)' }}>
-                        {ev.title}
-                      </span>
+                  <span className="west-home-event-copy">
+                    <strong>{ev.title}</strong>
+                    <span>{whenLabel}</span>
+                  </span>
+                  {relLabel && (
+                    <span className="west-home-event-countdown" data-urgent={relUrgent}>
+                      {relLabel}
                     </span>
-                    <span style={{ fontSize: 10.5, fontFamily: 'var(--font-mono)', color: 'var(--ink-3)', flexShrink: 0 }}>
-                      {ev.startTime && !ev.allDay ? fmtClock(ev.startTime, timeFormat) : dateText}
-                    </span>
-                  </div>
+                  )}
                 </button>
               );
             })}
-            {upcomingEvents.length === 0 && (
+            {visibleEvents.length === 0 && (
               <div className="west-frame-empty-box" style={{ flex: 1, minHeight: 42, padding: '6px 10px' }}>
                 <span>Sin eventos próximos</span>
               </div>
             )}
           </div>
-        </div>
+        </section>
       );
     }
 
@@ -2744,42 +2893,24 @@ export default function Inicio() {
         { label: 'Hábitos', value: activeHabits.length ? `${Math.round((habitsDone / activeHabits.length) * 100)}%` : '—', sub: `${habitsDone}/${activeHabits.length}`, color: '#F59E0B', nav: 'planificacion' },
       ];
       return (
-        <div style={{ display: 'flex', flexDirection: 'column', height: '100%', gap: 8, minHeight: 0 }}>
+        <div className="west-home-pulse">
           <div className="west-frame-card-head">
             <span className="west-bento-label" style={{ letterSpacing: '0.07em', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
               <Activity size={11} style={{ color: 'var(--accent)' }} /> PULSO DEL DÍA
             </span>
           </div>
-          <div style={{ flex: 1, minHeight: 0, display: 'grid', gridTemplateColumns: widgetPx < 360 ? 'repeat(2, minmax(0, 1fr))' : 'repeat(4, minmax(0, 1fr))', gap: 7 }}>
+          <div className="west-home-pulse-grid" data-narrow={widgetPx < 360 || undefined}>
             {metrics.map(m => (
               <button
                 key={m.label}
                 type="button"
-                className="unstyled-btn"
+                className="unstyled-btn west-home-pulse-tile"
+                style={{ '--pulse-color': m.color } as React.CSSProperties}
                 onClick={() => setNavigateTo?.(m.nav as any)}
-                style={{
-                  padding: '8px 10px',
-                  borderRadius: 10,
-                  border: '1px solid var(--line-soft)',
-                  background: 'var(--surface-1)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  justifyContent: 'center',
-                  gap: 2,
-                  textAlign: 'left',
-                  cursor: 'pointer',
-                  minWidth: 0,
-                }}
               >
-                <span style={{ fontSize: 10, fontWeight: 600, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                  {m.label}
-                </span>
-                <strong style={{ fontSize: 19, fontWeight: 700, color: m.color, fontFamily: 'var(--font-mono)', lineHeight: 1.1 }}>
-                  {m.value}
-                </strong>
-                <span style={{ fontSize: 10.5, color: 'var(--ink-3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {m.sub}
-                </span>
+                <span>{m.label}</span>
+                <strong>{m.value}</strong>
+                <small>{m.sub}</small>
               </button>
             ))}
           </div>
@@ -3084,13 +3215,17 @@ export default function Inicio() {
       );
     }
 
-    // ─── 14. NOTAS RECIENTES (Minimalista, sin cortes verticales de texto) ───
+    // ─── 14. NOTAS RECIENTES (Máximo 4 tarjetas equilibradas sin recortes verticales) ───
     const isShortNotes = h <= 2;
-    const notesVisibleCount = Math.max(1, Math.min(7, h <= 2 ? 2 : h === 3 ? 3 : h + 1));
+    const notesTwoCols = w >= 5 && h >= 3 && recentNotes.length >= 2;
+    const notesVisibleCount = h <= 2 ? 2 : h === 3 ? (notesTwoCols ? 4 : 2) : 4;
+    const visibleNotes = recentNotes.slice(0, notesVisibleCount);
+    const hasLeadNote = notesTwoCols && visibleNotes.length === 3;
     return (
-      <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0, gap: isShortNotes ? 6 : 9, overflow: 'hidden' }}>
+      <section className="west-home-notes" aria-label="Notas recientes">
         <div className="west-frame-card-head" style={{ flexShrink: 0 }}>
-          <span className="west-bento-label" style={{ letterSpacing: '0.07em' }}>
+          <span className="west-bento-label" style={{ letterSpacing: '0.07em', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+            <FileText size={11.5} style={{ color: 'var(--accent)' }} />
             NOTAS
           </span>
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
@@ -3123,44 +3258,54 @@ export default function Inicio() {
             </button>
           </div>
         </div>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: isShortNotes ? 4 : 5, flex: 1, minHeight: 0, overflow: 'hidden', justifyContent: recentNotes.length === 0 ? 'center' : 'flex-start' }}>
-          {recentNotes.slice(0, notesVisibleCount).map(n => (
-            <button
-              key={n.id}
-              type="button"
-              className="west-bento-list-row"
-              style={{
-                padding: isShortNotes ? '5px 9px' : '7px 10px',
-                gap: 9,
-                borderRadius: 8,
-                flexShrink: 0,
-                lineHeight: 1.25,
-              }}
-              onClick={() => {
-                try {
-                  localStorage.setItem('owa_focused_note_id', n.id);
-                  sessionStorage.setItem('apheka_open_note', n.id);
-                } catch { /* ignore */ }
-                setNavigateTo?.('notas');
-                window.dispatchEvent(new Event('apheka:open-note'));
-              }}
-            >
-              <FileText size={13} strokeWidth={1.7} style={{ color: 'var(--ink-3)', flexShrink: 0 }} />
-              <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 12.5, fontWeight: 550, color: 'var(--ink)', textAlign: 'left' }}>
-                {n.title || n.content.replace(/<[^>]*>/g, ' ').trim().slice(0, 40) || 'Sin título'}
-              </span>
-              <span style={{ fontSize: 10.5, fontFamily: 'var(--font-mono)', color: 'var(--ink-3)', flexShrink: 0 }}>
-                {timeAgo(n.updatedAt)}
-              </span>
-            </button>
-          ))}
-          {recentNotes.length === 0 && (
-            <div className="west-frame-empty-box" style={{ flex: 1, minHeight: 42, padding: '6px 10px' }}>
+        <div className="west-home-notes-grid" data-cols={notesTwoCols ? '2' : '1'} data-empty={visibleNotes.length === 0}>
+          {visibleNotes.map((n, idx) => {
+            const plain = stripNotePreview(n.content);
+            const title = (n.title || '').trim() || plain.slice(0, 44) || 'Sin título';
+            const excerpt = !isShortNotes && plain && plain !== title ? plain.slice(0, 120) : '';
+            const tone = n.courseColor || 'var(--accent)';
+            const isLead = hasLeadNote && idx === 0;
+            return (
+              <button
+                key={n.id}
+                type="button"
+                className="west-home-note-card"
+                data-lead={isLead || undefined}
+                style={{ '--note-color': tone } as React.CSSProperties}
+                onClick={() => {
+                  try {
+                    localStorage.setItem('owa_focused_note_id', n.id);
+                    sessionStorage.setItem('apheka_open_note', n.id);
+                  } catch { /* ignore */ }
+                  setNavigateTo?.('notas');
+                  window.dispatchEvent(new Event('apheka:open-note'));
+                }}
+              >
+                <span className="west-home-note-head">
+                  <span className="west-home-note-title">
+                    <i className="west-home-note-dot" aria-hidden="true" />
+                    <strong>{title}</strong>
+                  </span>
+                  <time>{timeAgo(n.updatedAt)}</time>
+                </span>
+                {!isShortNotes && (excerpt || n.course) && (
+                  <p className="west-home-note-excerpt">
+                    {excerpt || n.course}
+                  </p>
+                )}
+                {h >= 4 && n.course && excerpt && (
+                  <span className="west-home-note-course">{n.course}</span>
+                )}
+              </button>
+            );
+          })}
+          {visibleNotes.length === 0 && (
+            <div className="west-frame-empty-box" style={{ gridColumn: '1 / -1', flex: 1, minHeight: 42, padding: '6px 10px' }}>
               <span>Sin notas guardadas</span>
             </div>
           )}
         </div>
-      </div>
+      </section>
     );
   };
 
@@ -3401,12 +3546,15 @@ export default function Inicio() {
                     ? 'is-schedule-strip'
                     : '';
 
+          const isFullMusicCover = widget.id === 'musica_reciente' && (bento.musicWidgetStyle !== 'carrusel' || widget.h <= 2);
+
           return (
             <article
               key={widget.id}
               data-widget-id={widget.id}
               data-widget-w={widget.w}
               data-widget-h={widget.h}
+              data-music-cover={isFullMusicCover || undefined}
               onPointerDown={editMode ? e => { if (dockPanel) setDockPanel(null); startWidgetDrag(e, canonical, 'move'); } : undefined}
               className={`bento-card west-bento-card ${cardVariant} ${editMode ? 'is-editable' : ''} ${isBeingDragged ? 'is-active-drag' : ''}`}
               style={{

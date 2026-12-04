@@ -73,8 +73,12 @@
   border-radius: 10px !important;
   box-shadow: none !important;
 }
-.west-bento-grid .west-bento-card[data-widget-h="1"] { padding: 6px 9px !important; }
-.west-bento-grid .west-bento-card[data-widget-h="2"] { padding: 9px 11px !important; }
+.west-bento-grid .west-bento-card[data-widget-id]:not(.is-editable):not(.is-active-drag) {
+  contain: layout style paint;
+}
+.west-bento-grid .west-bento-card[data-widget-h="1"]:not([data-music-cover="true"]) { padding: 6px 9px !important; }
+.west-bento-grid .west-bento-card[data-widget-h="2"]:not([data-music-cover="true"]) { padding: 9px 11px !important; }
+.west-bento-grid .west-bento-card[data-music-cover="true"] { padding: 0 !important; }
 .west-bento-grid .west-bento-card .west-frame-card-head { flex-shrink: 0; }
 .west-bento-grid .west-bento-card[data-widget-id="accesos_rapidos"] .west-quick-launch-tile {
   min-width: 0;
@@ -88,7 +92,7 @@
 .west-bento-grid .west-racha-wave-front,
 .west-bento-grid .west-racha-wave-back { animation: none; }
 
-.west-bento-card:is([data-widget-id="pomodoro_rapido"], [data-widget-id="agua_ejercicio"], [data-widget-id="horario_tiempo_real"], [data-widget-id="clima_hora"], [data-widget-id="meta_diaria"], [data-widget-id="racha"]) {
+.west-bento-card:is([data-widget-id="pomodoro_rapido"], [data-widget-id="agua_ejercicio"], [data-widget-id="horario_tiempo_real"], [data-widget-id="clima_hora"], [data-widget-id="meta_diaria"], [data-widget-id="racha"], [data-widget-id="destacado_eventos"], [data-widget-id="notas_recientes"]) {
   container-type: inline-size;
 }
 .west-home-pomo, .west-home-metrics {
@@ -108,13 +112,13 @@
 .west-home-pomo-head svg { flex: none; }
 .west-home-pomo-head > span svg { color: var(--accent); }
 .west-home-pomo-main { flex: 1; justify-content: space-between; gap: 8px; min-width: 0; padding-inline: 2px; }
-.west-home-pomo-reading { display:grid; gap:1px; min-width:0; }
+.west-home-pomo-reading { display:grid; gap:2px; min-width:0; }
 .west-home-pomo-reading small { display:flex; align-items:center; gap:5px; font-size:10px; color:var(--ink-2); }
 .west-home-pomo-reading small::before { content:''; width:5px; height:5px; border-radius:50%; background:var(--line-strong); }
 .west-home-pomo[data-running="true"] .west-home-pomo-reading small::before,
 .west-home-pomo[data-complete="true"] .west-home-pomo-reading small::before { background:var(--accent); }
 .west-home-pomo-clock {
-  font: 600 clamp(25px, 10cqi, 37px)/1.1 var(--font-primary);
+  font: 530 clamp(25px, 10cqi, 37px)/1.1 var(--font-primary);
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.04em;
   color: var(--ink);
@@ -135,7 +139,7 @@
 .west-home-progress::-webkit-progress-bar { background: var(--line-strong); }
 .west-home-progress::-webkit-progress-value { background: var(--progress-tone, var(--accent)); border-radius: 4px; }
 .west-home-pomo-actions { gap: 5px; }
-.west-home-pomo-actions button, .west-home-pomo-presets button, .west-home-metric > button {
+.west-home-pomo-actions button, .west-home-metric > button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -151,20 +155,20 @@
   font-weight: 600;
 }
 .west-home-pomo-actions .west-home-pomo-toggle {
-  background: var(--accent);
-  color: var(--accent-text, #fff);
-  border-color: var(--accent);
+  width: 33px;
+  height: 33px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--ink);
+  color: var(--frame);
+  border-color: transparent;
 }
 .west-home-pomo-actions .west-home-pomo-reset { width: 27px; padding: 0; }
 .west-home-pomo-actions button:disabled { opacity: .45; }
-.west-home-pomo-actions button:hover:not(:disabled), .west-home-pomo-presets button:hover, .west-home-metric > button:hover { filter: brightness(1.12); }
+.west-home-pomo-actions button:hover:not(:disabled), .west-home-metric > button:hover { filter: brightness(1.12); }
 .west-home-pomo button:focus-visible, .west-home-metric > button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.west-home-pomo-presets { display: flex; gap: 5px; min-height: 23px; justify-content: center; }
-.west-home-pomo-presets button { min-height: 23px; padding-inline: 6px; }
-.west-home-pomo-presets button[aria-pressed="true"] { border-color: var(--accent); }
-[data-widget-h="2"] .west-home-pomo-presets { display: none; }
 
-.west-home-metrics-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); flex: 1; gap: 8px; }
+.west-home-metrics-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); flex: 1; min-height: 0; gap: 8px; }
 .west-home-metric {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -172,6 +176,9 @@
   align-items: center;
   gap: 6px;
   padding: 7px;
+  min-height: 0;
+  box-sizing: border-box;
+  overflow: hidden;
   border: 1px solid var(--line-soft);
   border-radius: 7px;
   background: var(--surface-1);
@@ -201,78 +208,277 @@
   .west-home-metric-copy { display: grid; gap: 0; }
 }
 
-.west-home-schedule { display: flex; flex-direction: column; gap: 8px; height: 100%; min-width: 0; }
+.west-home-schedule { display: flex; flex-direction: column; gap: 9px; height: 100%; min-width: 0; min-height: 0; overflow: hidden; }
 .west-home-schedule-head, .west-home-schedule-head > div, .west-home-schedule-head h2 {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   min-width: 0;
 }
-.west-home-schedule-head { justify-content: space-between; }
-.west-home-schedule-head h2 { margin: 0; font-size: 14px; color: var(--ink); white-space: nowrap; }
-.west-home-schedule-head h2 svg { color: var(--accent); flex: none; }
-.west-home-schedule-head time { color: var(--ink-2); font-size: 11px; white-space: nowrap; text-transform: capitalize; }
+.west-home-schedule-head { justify-content: space-between; flex-shrink: 0; }
+.west-home-schedule-head h2 { margin: 0; font-size: 13.5px; font-weight: 660; letter-spacing: -0.015em; color: var(--ink); white-space: nowrap; }
+.west-home-schedule-icon {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--accent) 13%, var(--surface-2));
+  border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--line-soft));
+  color: var(--accent);
+  flex: none;
+}
+.west-home-schedule-head time {
+  color: var(--ink-2);
+  font-size: 10.5px;
+  font-weight: 560;
+  white-space: nowrap;
+  text-transform: capitalize;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--line-soft);
+}
 .west-home-schedule-head time span { font-variant-numeric:tabular-nums; text-transform:none; }
 .west-home-schedule-actions > button { flex-shrink: 0; }
 .west-home-schedule-actions .west-select-trigger { flex-shrink: 1; }
-.west-home-schedule-slots { display: grid; gap: 8px; flex: 1; min-height: 0; }
+.west-home-schedule-slots { display: grid; gap: 9px; flex: 1; min-height: 0; grid-auto-rows: minmax(0, 1fr); }
 .west-home-schedule-slot, .west-home-schedule-empty {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-content: center;
   align-items: baseline;
-  gap: 3px;
+  gap: 4px;
   position: relative;
   text-align: start;
   min-width: 0;
   min-height: 0;
-  padding: 6px 10px;
+  height: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+  padding: 9px 13px 9px 15px;
   border: 1px solid var(--line-soft);
-  border-radius: 7px;
+  border-radius: 11px;
   background: var(--surface-1);
   color: var(--ink);
+  contain: layout style;
+  transition: border-color 120ms ease-out, background-color 120ms ease-out;
 }
-.west-home-schedule-slot[data-live="true"] { background: color-mix(in srgb, var(--slot-color) 5%, var(--surface-1)); }
-.west-home-schedule-slot progress { grid-column:1 / -1; --progress-tone:var(--slot-color); }
-.west-home-schedule-slot:hover { border-color: var(--line-strong); }
+.west-home-schedule-slot::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 9px;
+  bottom: 9px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--slot-color, var(--accent));
+}
+.west-home-schedule-slot[data-live="true"] {
+  background: linear-gradient(125deg, color-mix(in srgb, var(--slot-color, var(--accent)) 11%, var(--surface-1)), var(--surface-1) 72%);
+  border-color: color-mix(in srgb, var(--slot-color, var(--accent)) 30%, var(--line-soft));
+}
+.west-home-schedule-slot[data-next="true"] {
+  background: linear-gradient(125deg, color-mix(in srgb, var(--slot-color, var(--accent)) 5%, var(--surface-1)), var(--surface-1) 72%);
+}
+.west-home-schedule-foot {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 4px;
+  margin-top: 1px;
+}
+.west-home-schedule-foot progress {
+  --progress-tone: var(--slot-color);
+}
+.west-home-schedule-slot progress { grid-column:1 / -1; margin-top: 2px; --progress-tone:var(--slot-color); }
+.west-home-schedule-slot:hover { border-color: var(--line-strong); background: var(--surface-2); }
 .west-home-schedule-slot:focus-visible, .west-home-schedule-actions > button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.west-home-schedule :is(.west-home-schedule-slot, .west-home-schedule-empty):has(.west-home-schedule-cover) { padding-inline-end: 52px; }
-.west-home-schedule-slot strong { font-size: 13px; line-height:1.25; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.west-home-schedule-meta { grid-column:1 / -1; display:flex; align-items:baseline; gap:7px; font-size:11px; line-height:1.2; color:var(--ink-2); white-space:nowrap; font-variant-numeric:tabular-nums; }
-.west-home-schedule-meta > span { overflow: hidden; text-overflow: ellipsis; }
-.west-home-schedule-slot[data-live="true"] .west-home-schedule-meta > span { font-weight: 650; color: var(--ink); }
-.west-home-schedule small { font-size: 11px; line-height:1.2; color:var(--ink-2); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.west-home-schedule-cover { position: absolute; inset-inline-end: 8px; top: 50%; translate: 0 -50%; width: 36px; aspect-ratio: 1; border-radius: 4px; background-size: cover; background-position: center; }
-.west-home-schedule-empty { flex: 1; }
+.west-home-schedule :is(.west-home-schedule-slot, .west-home-schedule-empty):has(.west-home-schedule-cover) { padding-inline-end: 54px; }
+.west-home-schedule-slot strong { font-size: 13.5px; line-height:1.25; font-weight: 660; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.west-home-schedule-meta { grid-column:1 / -1; display:flex; align-items:center; justify-content:space-between; gap:6px; font-size:11px; line-height:1.2; color:var(--ink-2); white-space:nowrap; font-variant-numeric:tabular-nums; }
+.west-home-schedule-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 640;
+  letter-spacing: 0.01em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ink-2);
+  background: var(--surface-2);
+  border: 1px solid var(--line-soft);
+}
+.west-home-schedule-badge[data-kind="live"] {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--slot-color, var(--accent)) 18%, transparent);
+  border-color: color-mix(in srgb, var(--slot-color, var(--accent)) 38%, transparent);
+}
+.west-home-schedule-badge[data-kind="live"]::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--slot-color, var(--accent));
+}
+.west-home-schedule-badge[data-kind="next"] {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 7%, var(--surface-2));
+}
+.west-home-schedule small { font-size: 10.5px; line-height:1.2; color:var(--ink-2); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.west-home-schedule-cover { position: absolute; inset-inline-end: 9px; top: 50%; translate: 0 -50%; width: 36px; aspect-ratio: 1; border-radius: 7px; background-size: cover; background-position: center; }
+.west-home-schedule-empty { flex: 1; padding-left: 13px; }
 .west-home-schedule-empty > :is(strong,small) { grid-column:1 / -1; }
 .west-home-schedule-empty strong { font-size: 13px; }
 @container (width < 330px) {
-  .west-home-schedule-actions > button span, .west-home-schedule-head h2 > svg { display: none; }
+  .west-home-schedule-actions > button span, .west-home-schedule-head h2 > .west-home-schedule-icon { display: none; }
   .west-home-schedule-head h2 { font-size: 12px; }
 }
 
-.west-home-weather { display:grid; align-content:center; gap:4px 8px; height:100%; min-width:0; color:var(--ink); }
-.west-home-weather-place,.west-home-weather-current,.west-home-weather-value,.west-home-weather-details,.west-home-weather-forecast,.west-home-goal-row { display:flex; align-items:center; min-width:0; gap:7px; }
-.west-home-weather-place > svg { flex:none; color:var(--ink-2); }
-.west-home-weather-place > time { margin-inline-start:auto; }
+.west-home-weather {
+  --weather-tone: var(--ink-2);
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  align-content: space-between;
+  gap: 6px;
+  height: 100%;
+  min-width: 0;
+  color: var(--ink);
+}
+.west-home-weather::before {
+  content: '';
+  position: absolute;
+  inset: -10px -12px;
+  z-index: -1;
+  pointer-events: none;
+  background: radial-gradient(110px circle at 92% 14%, color-mix(in srgb, var(--weather-tone) 15%, transparent), transparent 72%);
+  opacity: .9;
+}
+.west-home-weather[data-tone="sunny"] { --weather-tone: #f59e0b; }
+.west-home-weather[data-tone="partly"] { --weather-tone: #fbbf24; }
+.west-home-weather[data-tone="night"] { --weather-tone: #818cf8; }
+.west-home-weather[data-tone="cloudy"] { --weather-tone: #94a3b8; }
+.west-home-weather[data-tone="rain"] { --weather-tone: #38bdf8; }
+.west-home-weather[data-tone="snow"] { --weather-tone: #bae6fd; }
+.west-home-weather[data-tone="storm"] { --weather-tone: #a78bfa; }
+.west-home-weather[data-tone="fog"] { --weather-tone: #cbd5e1; }
+.west-home-weather-place,.west-home-weather-current,.west-home-weather-details,.west-home-weather-forecast,.west-home-goal-row { display:flex; align-items:center; min-width:0; gap:6px; }
+.west-home-weather-place > svg { color: var(--weather-tone); flex: none; opacity: .85; }
+.west-home-weather-place > span { font-size:11px; font-weight:550; color:var(--ink-2); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
+.west-home-weather-place > time { margin-inline-start:auto; padding:1px 5px; border-radius:4px; background:var(--surface-2); border:1px solid var(--line-soft); }
 .west-home-weather-place > time,.west-home-weather-details,.west-home-weather-forecast { font-size:10px; color:var(--ink-2); font-variant-numeric:tabular-nums; white-space:nowrap; }
-.west-home-weather-current { gap:clamp(7px,4cqi,16px); }
-.west-home-weather-value { flex:none; gap:5px; }
-.west-home-weather-value svg { color:var(--ink-2); flex:none; }
-.west-home-weather-details { padding-top:4px; border-top:1px solid var(--line-soft); }
-.west-home-weather-value strong { font-size:clamp(19px,9cqi,28px); line-height:1; white-space:nowrap; font-variant-numeric:tabular-nums; }
-.west-home-weather-label { display:grid; gap:3px; min-width:0; font-size:11px; color:var(--ink); line-height:1.2; }
-.west-home-weather-label small { color:var(--ink-2); font-size:10px; white-space:nowrap; }
-.west-home-weather-details { gap:12px; }
-.west-home-weather-details > span { display:inline-flex; align-items:center; gap:4px; }
+.west-home-weather-current { gap:9px; }
+.west-home-weather-badge {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--weather-tone);
+  background: color-mix(in srgb, var(--weather-tone) 13%, var(--surface-2));
+  border: 1px solid color-mix(in srgb, var(--weather-tone) 24%, var(--line-soft));
+}
+.west-home-weather-value { display:grid; min-width:0; gap:2px; }
+.west-home-weather-value > span { font-size:10.5px; color:var(--ink-2); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.west-home-weather-icon { color:var(--weather-tone); flex:none; }
+.west-home-weather-value strong { font-size:clamp(20px,10cqi,29px); font-weight:680; letter-spacing:-0.03em; line-height:1; white-space:nowrap; font-variant-numeric:tabular-nums; }
+.west-home-weather-details {
+  gap: 8px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line-soft);
+  justify-content: space-between;
+  overflow: hidden;
+}
+.west-home-weather-details > span { display: inline-flex; align-items: center; gap: 3px; min-width: 0; }
+.west-home-weather-details b { color: var(--ink); font-weight: 600; }
+.west-home-weather-extra { display: none !important; color: var(--ink-2); }
+@container (width >= 265px) {
+  .west-home-weather-extra { display: inline-flex !important; }
+}
 .west-home-weather-forecast { align-items:stretch; gap:4px; }
-.west-home-weather-forecast > span { display:grid; justify-items:center; flex:1; min-width:0; border-top:1px solid var(--line-soft); padding-top:3px; }
-.west-home-weather-forecast strong { color:var(--ink); }
+.west-home-weather-forecast > span { display:grid; justify-items:center; gap:2px; flex:1; min-width:0; border-top:1px solid var(--line-soft); padding-top:4px; }
+.west-home-weather-forecast strong { color:var(--ink); font-weight:620; }
 [data-widget-h="1"] .west-home-weather { grid-template-columns: minmax(0,1fr) auto; align-items:center; }
-[data-widget-h="1"] :is(.west-home-weather-label,.west-home-weather-place > time,.west-home-weather-place > svg) { display:none; }
-[data-widget-h="1"] .west-home-weather-place > button { flex:1 1 auto; }
-[data-widget-h="1"] .west-home-weather-value strong { font-size:19px; }
-[data-widget-h="1"] .west-home-weather-value svg { width:15px; height:15px; }
+[data-widget-h="1"] .west-home-weather-badge { width:26px; height:26px; border-radius:7px; }
+[data-widget-h="1"] :is(.west-home-weather-value > span,.west-home-weather-place > time) { display:none; }
+[data-widget-h="1"] .west-home-weather-value strong { font-size:18px; }
+[data-widget-h="1"] .west-home-weather-icon { width:15px; height:15px; }
+.west-home-pulse {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+.west-home-pulse-grid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-auto-rows: minmax(0, 1fr);
+  gap: 7px;
+}
+.west-home-pulse-grid[data-narrow="true"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.west-home-pulse-tile {
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+  padding: 6px 9px;
+  border-radius: 10px;
+  border: 1px solid var(--line-soft);
+  background: var(--surface-1);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease, transform 140ms ease;
+}
+[data-widget-h="2"] .west-home-pulse-tile {
+  padding: 5px 8px;
+  gap: 1px;
+}
+.west-home-pulse-tile > span {
+  font-size: 9.5px;
+  font-weight: 600;
+  color: var(--ink-3);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  line-height: 1.1;
+}
+.west-home-pulse-tile > strong {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--pulse-color, var(--accent));
+  font-family: var(--font-mono);
+  line-height: 1.08;
+}
+[data-widget-h="2"] .west-home-pulse-tile > strong {
+  font-size: 16px;
+}
+.west-home-pulse-tile > small {
+  font-size: 10px;
+  color: var(--ink-3);
+  line-height: 1.15;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.west-home-pulse-tile:hover {
+  border-color: var(--line-strong) !important;
+  background: var(--surface-2) !important;
+}
 .west-home-goal { display:grid; align-content:center; gap:5px; width:100%; height:100%; text-align:start; min-width:0; --goal-color:var(--accent); --progress-tone:var(--goal-color); color:var(--ink); }
 .west-home-goal[data-met="true"] { --goal-color:#18875f; }
 .west-home-goal-copy { display:grid; gap:1px; flex:1; min-width:0; }
@@ -297,21 +503,170 @@
 .west-home-streak-week > span[data-level="1"] { background:color-mix(in srgb,var(--accent) 35%,var(--line-strong)); }
 .west-home-streak-week > span[data-level="2"], .west-home-streak-week > span[data-level="3"] { background:color-mix(in srgb,var(--accent) 65%,var(--line-strong)); }
 .west-home-streak-week > span[data-level="4"] { background:var(--accent); }
-.west-home-music { position:relative; isolation:isolate; display:flex; align-items:center; gap:9px; min-width:0; height:100%; padding:8px 10px; color:var(--ink); container-type:inline-size; }
-.west-home-music-wash { position:absolute; inset:0 0 0 35%; z-index:-1; pointer-events:none; border-radius:7px; background-size:cover; background-position:center; opacity:.18; mask-image:linear-gradient(90deg,transparent,#000 85%); }
-.west-home-music-library { display:flex; align-items:center; gap:9px; flex:1; min-width:0; text-align:start; }
-.west-home-music-art { display:grid; place-items:center; flex:none; width:44px; aspect-ratio:1; border-radius:7px; background:var(--surface-2); overflow:hidden; color:var(--ink-2); }
-.west-home-music[data-featured="true"] .west-home-music-art { width:clamp(38px,26cqi,66px); }
-[data-widget-h="3"] .west-home-music[data-featured="true"] .west-home-music-art,
-[data-widget-h="4"] .west-home-music[data-featured="true"] .west-home-music-art { width:clamp(46px,32cqi,94px); }
+.west-bento-card[data-music-cover="true"] .west-bento-inner {
+  padding: 0;
+  overflow: hidden;
+  border-radius: inherit;
+}
+.west-home-music {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  width: 100%;
+  height: 100%;
+  padding: 8px 10px;
+  color: var(--ink);
+  container-type: inline-size;
+}
+.west-home-music-cover {
+  padding: 0;
+  display: block;
+  overflow: hidden;
+  border-radius: inherit;
+  background: var(--surface-2);
+}
+.west-home-music-cover .west-home-music-art {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto;
+  border-radius: inherit;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 18%, var(--surface-2)), var(--surface-1));
+  color: var(--ink-2);
+}
+.west-home-music-cover .west-home-music-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+  display: block;
+  transition: transform 360ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.west-home-music-cover:is(:hover, :focus-within) .west-home-music-art img {
+  transform: scale(1.035);
+}
+.west-home-music-vignette {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  border-radius: inherit;
+  background:
+    radial-gradient(ellipse at 50% 34%, rgba(6, 8, 12, 0.06) 24%, rgba(6, 8, 12, 0.56) 100%),
+    linear-gradient(180deg, rgba(6, 8, 12, 0.05) 0%, rgba(6, 8, 12, 0.30) 46%, rgba(6, 8, 12, 0.90) 100%);
+  opacity: 0;
+  transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.west-home-music-scrim {
+  position: absolute;
+  inset: auto 0 0 0;
+  z-index: 2;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 18px 13px 12px;
+  background: linear-gradient(180deg, rgba(6, 8, 12, 0) 0%, rgba(6, 8, 12, 0.72) 55%, rgba(6, 8, 12, 0.92) 100%);
+  color: #f8fafc;
+}
+.west-home-music-cover .west-home-music-library {
+  flex: 1;
+  min-width: 0;
+  height: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: start;
+  color: #f8fafc;
+  padding: 0;
+}
 .west-home-music-label { display:grid; gap:2px; flex:1; min-width:0; }
 .west-home-music-label > * { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.west-home-music-label strong { font-size:14px; line-height:1.3; }
-.west-home-music-label small { font-size:10px; color:var(--ink-2); }
-.west-home-music-library > svg { flex:none; color:var(--ink-2); }
-.west-home-music-controls { display:flex; flex:none; gap:3px; }
-.west-home-music-controls button { display:grid; place-items:center; width:28px; height:28px; border:1px solid var(--line); border-radius:6px; background:var(--surface-1); }
-.west-home-music-controls button:hover, .west-home-music-controls button[data-playing="true"] { color:var(--accent); border-color:var(--line-strong); }
+.west-home-music-label strong {
+  font-size: 13.5px;
+  font-weight: 620;
+  line-height: 1.28;
+  letter-spacing: -0.015em;
+  color: #ffffff;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.55);
+}
+.west-home-music-label small {
+  font-size: 10.5px;
+  color: rgba(248, 250, 252, 0.82);
+}
+.west-home-music-subline { display:inline-flex; align-items:center; gap:6px; min-width:0; }
+.west-home-music-artist { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
+.west-home-music-controls {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .west-home-music-cover[data-empty="false"]:is(:hover, :focus-within) .west-home-music-vignette {
+    opacity: 1;
+  }
+  .west-home-music-cover[data-empty="true"] .west-home-music-vignette {
+    opacity: 0.72;
+  }
+  .west-home-music-cover[data-empty="false"] .west-home-music-scrim {
+    opacity: 0;
+    transform: translateY(10px);
+    transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1), transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .west-home-music-cover[data-empty="false"]:is(:hover, :focus-within) .west-home-music-scrim {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  .west-home-music-controls { opacity:0; pointer-events:none; transition:opacity 180ms ease; }
+  .west-home-music:is(:hover,:focus-within) .west-home-music-controls { opacity:1; pointer-events:auto; }
+}
+@media (hover: none), (pointer: coarse) {
+  .west-home-music-cover .west-home-music-vignette { opacity: 0.92; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .west-home-music-controls,
+  .west-home-music-scrim,
+  .west-home-music-vignette,
+  .west-home-music-cover .west-home-music-art img { transition:none; }
+}
+.west-home-music-controls button {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  border-radius: 999px;
+  background: rgba(14, 16, 22, 0.82);
+  color: #ffffff;
+  transition: transform 140ms ease, background 140ms ease, border-color 140ms ease;
+}
+.west-home-music-controls .west-home-music-playbtn {
+  width: 34px;
+  height: 34px;
+  background: rgba(255, 255, 255, 0.92);
+  color: #0b0d12;
+  border-color: transparent;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+}
+.west-home-music-controls .west-home-music-playbtn:hover {
+  transform: scale(1.06);
+  background: #ffffff;
+}
+.west-home-music-controls .west-home-music-playbtn[data-playing="true"] {
+  background: var(--accent);
+  color: #ffffff;
+}
+.west-home-music-controls button:hover:not(.west-home-music-playbtn) {
+  background: rgba(255, 255, 255, 0.22);
+  border-color: rgba(255, 255, 255, 0.42);
+}
 .west-home-music button:focus-visible { outline:1px solid var(--accent); outline-offset:3px; }
 @container (width < 205px) {
   .west-home-pomo-clock { font-size:26px; }
@@ -333,24 +688,48 @@
   .west-home-pomo-reading small { display:none; }
   .west-home-pomo-actions button { min-height:24px; }
 }
+@container (width < 235px) {
+  .west-home-music-cover .west-home-music-scrim {
+    padding: 14px 10px 9px;
+    gap: 6px;
+  }
+  .west-home-music-cover .west-home-music-label strong { font-size: 12px; }
+  .west-home-music-cover .west-home-music-label small { font-size: 9.5px; }
+  .west-home-music-controls { gap: 4px; }
+  .west-home-music-controls button { width: 24px; height: 24px; }
+  .west-home-music-controls .west-home-music-playbtn { width: 29px; height: 29px; }
+}
+@container (width < 175px) {
+  .west-home-music-cover .west-home-music-scrim {
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-end;
+    padding: 10px 9px 8px;
+    gap: 6px;
+  }
+  .west-home-music-cover .west-home-music-controls {
+    justify-content: flex-end;
+  }
+}
 @container (width < 170px) {
-  .west-home-music[data-featured="true"] .west-home-music-art { width:34px; }
+  .west-home-music:not(.west-home-music-cover)[data-featured="true"] .west-home-music-art { width:34px; }
   .west-home-music-library { gap:6px; }
-  .west-home-music-controls button { width:25px; height:25px; }
+  .west-home-music-controls button { width:24px; height:24px; }
 }
 @container (width < 200px) {
-  .west-home-weather-label small { display:none; }
-  .west-home-weather-value svg { width:17px; height:17px; }
-  .west-home-weather-details { justify-content:flex-start; gap:8px; }
+  .west-home-weather-badge { width:30px; height:30px; border-radius:8px; }
+  .west-home-weather-icon { width:16px; height:16px; }
+  .west-home-weather-details { justify-content:flex-start; gap:6px; font-size:9.5px; }
   .west-home-schedule-head time { display:none; }
 }
 @container (width < 135px) {
   .west-home-weather-place > svg { display:none; }
   .west-home-weather-place > time { font-size:9px; }
-  .west-home-weather-current { flex-wrap:wrap; gap:2px 6px; }
-  .west-home-weather-label { font-size:10px; }
-  .west-home-weather-details { font-size:9px; gap:5px; }
-  [data-widget-h="1"] .west-home-weather-value svg { display:none; }
+  .west-home-weather-badge { width:24px; height:24px; border-radius:6px; }
+  .west-home-weather-icon { width:14px; height:14px; }
+  .west-home-weather-current { flex-wrap:nowrap; gap:5px; }
+  .west-home-weather-details { font-size:9px; gap:4px; }
+  [data-widget-h="1"] .west-home-weather-badge { display:none; }
 }
 .west-home-deadlines { display:grid; align-content:start; gap:5px; min-width:0; }
 .west-home-deadlines header, .west-home-deadline { display:flex; align-items:center; justify-content:space-between; gap:8px; min-width:0; }
@@ -363,3 +742,276 @@
 .west-home-deadline strong { font-size:12px; }
 .west-home-deadline small,.west-home-deadline time { font-size:10px; color:var(--ink-2); }
 .west-home-deadline time { flex:none; white-space:nowrap; }
+
+.west-home-events,
+.west-home-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.west-home-event-featured {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  height: 100%;
+  min-height: 0;
+  gap: 6px;
+  overflow: hidden;
+}
+.west-home-event-featured[data-short="true"] { gap: 4px; }
+.west-home-event-featured-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 7px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.west-home-event-featured[data-short="true"] .west-home-event-featured-head {
+  padding-bottom: 4px;
+}
+.west-home-event-featured-date {
+  font-size: 11px;
+  color: var(--ink-3);
+  text-align: center;
+  font-family: var(--font-mono);
+}
+
+.west-home-events-list {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-auto-rows: minmax(0, 1fr);
+  gap: 8px;
+  overflow: hidden;
+}
+.west-home-events-list[data-empty="true"] {
+  display: flex;
+  align-items: center;
+}
+.west-home-event-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+  padding: 8px 12px;
+  border-radius: 11px;
+  border: 1px solid var(--line-soft);
+  background: var(--surface-1);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  contain: layout style;
+  transition: border-color 120ms ease-out, background-color 120ms ease-out;
+}
+.west-home-event-row:hover {
+  border-color: color-mix(in srgb, var(--event-color, var(--accent)) 45%, var(--line-strong));
+  background: var(--surface-2);
+}
+.west-home-event-date {
+  width: 38px;
+  height: 38px;
+  border-radius: 9px;
+  background: var(--canvas);
+  border: 1px solid color-mix(in srgb, var(--event-color, var(--accent)) 32%, var(--line-soft));
+  display: grid;
+  grid-template-rows: 13px 1fr;
+  align-items: center;
+  justify-items: center;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+.west-home-event-date small {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  font-size: 7.5px;
+  font-weight: 700;
+  color: var(--ink);
+  letter-spacing: 0.05em;
+  background: color-mix(in srgb, var(--event-color, var(--accent)) 22%, var(--surface-2));
+}
+.west-home-event-date strong {
+  font-size: 13px;
+  font-weight: 720;
+  line-height: 1;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+[data-widget-h="2"] .west-home-event-row {
+  padding: 5px 10px;
+  gap: 10px;
+}
+[data-widget-h="2"] .west-home-event-date {
+  width: 30px;
+  height: 30px;
+  grid-template-rows: 10px 1fr;
+}
+[data-widget-h="2"] .west-home-event-date small {
+  font-size: 6.5px;
+}
+[data-widget-h="2"] .west-home-event-date strong {
+  font-size: 11px;
+}
+.west-home-event-copy {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.west-home-event-copy strong {
+  font-size: 12.5px;
+  font-weight: 620;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.west-home-event-copy span {
+  font: 500 10.5px/1.25 var(--font-mono);
+  color: var(--ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.west-home-event-countdown {
+  flex: none;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font: 600 10px/1.1 var(--font-mono);
+  color: var(--ink-2);
+  background: var(--surface-2);
+  border: 1px solid var(--line-soft);
+  white-space: nowrap;
+}
+.west-home-event-countdown[data-urgent="today"],
+.west-home-event-countdown[data-urgent="soon"] {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--event-color, var(--accent)) 18%, var(--surface-2));
+  border-color: color-mix(in srgb, var(--event-color, var(--accent)) 42%, transparent);
+}
+@container (width < 250px) {
+  .west-home-event-countdown {
+    display: none;
+  }
+}
+
+.west-home-notes-grid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1fr;
+  grid-auto-rows: minmax(0, 1fr);
+  gap: 8px;
+  overflow: hidden;
+}
+.west-home-notes-grid[data-cols="2"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.west-home-notes-grid[data-empty="true"] {
+  display: flex;
+  align-items: center;
+}
+.west-home-note-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 5px;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+  padding: 10px 13px;
+  border-radius: 11px;
+  border: 1px solid var(--line-soft);
+  background: var(--surface-1);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  contain: layout style;
+  transition: border-color 120ms ease-out, background-color 120ms ease-out;
+}
+[data-widget-h="2"] .west-home-note-card {
+  padding: 6px 10px;
+  justify-content: center;
+}
+.west-home-note-card[data-lead="true"] {
+  grid-column: 1 / -1;
+}
+.west-home-note-card:hover {
+  border-color: color-mix(in srgb, var(--note-color, var(--accent)) 45%, var(--line-strong));
+  background: var(--surface-2);
+}
+.west-home-note-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.west-home-note-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1;
+}
+.west-home-note-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--note-color, var(--accent));
+  flex: none;
+}
+.west-home-note-title strong {
+  font-size: 12.5px;
+  font-weight: 620;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.west-home-note-head time {
+  font: 500 10px/1 var(--font-mono);
+  color: var(--ink-3);
+  flex: none;
+}
+.west-home-note-excerpt {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--ink-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-widget-h="4"] .west-home-note-excerpt,
+[data-widget-h="5"] .west-home-note-excerpt,
+[data-widget-h="6"] .west-home-note-excerpt,
+[data-widget-h="7"] .west-home-note-excerpt {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  white-space: normal;
+}
+.west-home-note-course {
+  align-self: flex-start;
+  font-size: 9.5px;
+  font-weight: 600;
+  color: color-mix(in srgb, var(--note-color, var(--accent)) 85%, var(--ink));
+  letter-spacing: 0.01em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}

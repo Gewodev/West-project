@@ -7,7 +7,7 @@ import { readTextFile, writeTextFile } from '@tauri-apps/plugin-fs';
 import { appDataDir, join } from '@tauri-apps/api/path';
 import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import { isTauri } from './tauri';
-import { getAllTracksMetadata, saveTrackMetadata } from './musicDb';
+import { getAllTracksMetadata, saveTrackMetadata, unmarkDeletedTrackIds } from './musicDb';
 import { safeSet } from './safeStorage';
 import type { Track } from '../store/AppContext';
 
@@ -205,6 +205,9 @@ export async function applyBackup(backup: OwaBackupFile): Promise<{ ok: boolean;
   let musicAdded = 0;
   if (Array.isArray(backup.musicTracks) && backup.musicTracks.length > 0) {
     try {
+      unmarkDeletedTrackIds(
+        backup.musicTracks.map(t => (t && typeof t === 'object' ? t.id : '')).filter(Boolean) as string[]
+      );
       const current = await getAllTracksMetadata().catch(() => [] as Track[]);
       const currentById = new Map((current || []).filter(t => t && t.id).map(t => [t.id, t]));
       for (const t of backup.musicTracks) {

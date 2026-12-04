@@ -48,7 +48,7 @@ export type UpdaterState = {
   errorCode?: string;
 };
 
-export const updaterSupported = (): boolean => isTauri();
+export const updaterSupported = (): boolean => isTauri() && import.meta.env.VITE_WEST_OWNER_BUILD !== '1';
 
 export function fmtBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 MB';

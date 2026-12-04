@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useSyncExternalStore } from 'react';
+import { useWestOwnerAccess } from './westAccount';
 
 export type PluginCategory = 'canvas' | 'organization' | 'connections' | 'math' | 'reading' | 'focus' | 'core';
 
@@ -61,10 +62,12 @@ export interface WorkspacePluginDef {
     | 'CircleDot'
     | 'Captions'
     | 'Globe'
-    | 'BookOpen';
+    | 'BookOpen'
+    | 'BarChart3';
   isCore?: boolean;
   featured?: boolean;
   comingSoon?: boolean;
+  ownerOnly?: boolean;
   features?: string[];
   defaultInstalled: boolean;
   author: string;
@@ -281,6 +284,30 @@ export const WORKSPACE_PLUGINS_CATALOG: WorkspacePluginDef[] = [
     settingsSchema: [
       { key: 'maxMinutes', label: 'Límite de duración por grabación (min)', type: 'number', min: 1, max: 120, step: 1 },
       { key: 'enableShortcut', label: 'Activar atajo rápido Ctrl+Shift+F', type: 'boolean' },
+    ],
+  },
+  {
+    id: 'plugin_west_owner',
+    viewId: 'plugins:plugin_west_owner',
+    title: 'Centro West',
+    subtitle: 'Dashboard de analítica compartida, usuarios y bandeja de sugerencias y errores',
+    description: 'Panel ejecutivo con métricas de uso diario de los últimos 30 días, gráficas interactivas y bandeja de reportes de errores, sugerencias y propuestas.',
+    category: 'connections',
+    categoryLabel: 'Administración',
+    badge: 'Privado',
+    accentColor: '#10b981',
+    iconName: 'BarChart3',
+    isCore: false,
+    featured: true,
+    ownerOnly: true,
+    defaultInstalled: false,
+    author: 'West',
+    version: '1.0.0',
+    permissions: ['network:sync'],
+    features: [
+      'Bandeja filtrable por errores, sugerencias, propuestas y apartado',
+      'Correo remitente, copia rápida y respuesta directa en un clic',
+      'Gráfica y tabla de estudio, música y descargas compartidas (30 días)',
     ],
   },
   {
@@ -851,6 +878,7 @@ export const pluginsStore = {
 
 export function usePluginsStore() {
   const snap = useSyncExternalStore(pluginsStore.subscribe, pluginsStore.getSnapshot, pluginsStore.getSnapshot);
+  const isOwner = useWestOwnerAccess();
 
   const installedSet = useMemo(() => new Set(snap.installedIds), [snap.installedIds]);
   const isInstalled = useCallback((id: string) => installedSet.has(id), [installedSet]);
@@ -859,8 +887,8 @@ export function usePluginsStore() {
     () =>
       snap.sidebarOrder
         .map(id => CATALOG_BY_ID.get(id))
-        .filter((p): p is WorkspacePluginDef => Boolean(p)),
-    [snap.sidebarOrder]
+        .filter((p): p is WorkspacePluginDef => Boolean(p) && (!p!.ownerOnly || isOwner)),
+    [snap.sidebarOrder, isOwner]
   );
 
   const sidebarBlocks = useMemo(

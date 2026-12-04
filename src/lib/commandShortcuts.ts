@@ -122,9 +122,16 @@ export function parseShortcutString(raw: string): ParsedShortcut | null {
     else if (low === 'shift' || low === 'mayús' || low === 'mayus') shift = true;
     else if (low === 'alt') alt = true;
     else if (low === 'meta' || low === 'cmd' || low === 'win') meta = true;
+    else if (key) return null;
     else key = tok;
   }
   if (!key) return null;
+  const named = ['Space', 'Up', 'Down', 'Left', 'Right', 'Tab', 'Home', 'End', 'PageUp', 'PageDown', 'Insert'];
+  if (/^[a-z0-9]$|^f(?:[1-9]|1[0-2])$/i.test(key)) key = key.toUpperCase();
+  else if (!'`-=[];,./'.includes(key) || key.length !== 1) {
+    key = named.find(name => name.toLowerCase() === key.toLowerCase()) || '';
+    if (!key) return null;
+  }
   return { ctrl, shift, alt, meta, key };
 }
 

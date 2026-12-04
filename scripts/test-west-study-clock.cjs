@@ -12,7 +12,8 @@ async function run() {
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.addInitScript(() => {
-      localStorage.setItem('apheka_route_v2', JSON.stringify({view:'estudio',courseId:null}));
+      const mode = new URL(location.href).searchParams.get('studyQA');
+      localStorage.setItem('apheka_route_v2', JSON.stringify({view:mode === 'planner' ? 'planificacion' : 'estudio',courseId:null}));
       localStorage.setItem('owa_studio_data', JSON.stringify({
         _savedAt: Date.now(), settings:{notifications:false,timeFormat:'12h',pomodoroTime:1500},
         studySessions:Array.from({length:17}, (_,i) => ({
@@ -41,6 +42,12 @@ async function run() {
     const settings = page.getByRole('dialog',{name:'Duración del pomodoro'});
     await settings.getByRole('tab',{name:/Termina a/}).click();
     const trigger = settings.getByRole('button',{name:'Hora en que termina el pomodoro'});
+    assert.equal(await trigger.evaluate(button => {
+      const label = button.querySelector('span').getBoundingClientRect();
+      const icon = button.querySelector('svg').getBoundingClientRect();
+      return getComputedStyle(button).display.includes('flex') && icon.left >= label.right &&
+        Math.abs((label.top + label.bottom) - (icon.top + icon.bottom)) <= 2;
+    }),true,'La hora y el icono deben compartir una fila centrada.');
     await trigger.click();
     const picker = page.getByRole('dialog',{name:'Hora en que termina el pomodoro'});
     const hours = picker.getByRole('group',{name:'Horas'});
@@ -67,7 +74,7 @@ async function run() {
     assert.match(await trigger.textContent(),/4:48pm/);
     assert.equal(await trigger.evaluate(el => document.activeElement === el),true);
     await settings.getByRole('button',{name:'Cerrar duración'}).click();
-    await page.locator('aside').first().getByRole('button',{name:'Planificador',exact:true}).click();
+    await page.goto(`${base}/?studyQA=planner`);
     await page.getByRole('button',{name:'Nuevo Evento',exact:true}).click();
     const eventTrigger = page.getByRole('button',{name:'Hora de inicio del evento'});
     await eventTrigger.click();
@@ -76,6 +83,15 @@ async function run() {
     await eventTime.fill('6:29 AM');
     await eventTime.press('Enter');
     assert.match(await eventTrigger.textContent(),/6:29am/);
+    const emptyPage = await browser.newPage({viewport:{width:1100,height:720}});
+    emptyPage.on('pageerror', error => errors.push(error.message));
+    await emptyPage.route('**/*', route => route.request().url().startsWith(base) ? route.continue() : route.abort());
+    await emptyPage.addInitScript(() => localStorage.setItem('apheka_route_v2', JSON.stringify({view:'estudio',courseId:null})));
+    await emptyPage.goto(base);
+    const empty = emptyPage.getByRole('region',{name:'Actividad de hoy'});
+    await empty.locator('[data-study-activity-empty]').waitFor();
+    assert.equal(await empty.locator('[data-study-activity-row]').count(),0);
+    assert.ok((await empty.boundingBox()).height < 180,'La tarjeta vacía debe conservar una altura compacta.');
     assert.deepEqual(errors,[]);
     console.log('PASS tres bloques de hoy, quince recientes y selector compartido en el ajuste de Pomodoro.');
   } finally {

@@ -1601,9 +1601,8 @@ export default function Estudio() {
             </div>
           </div>
 
-          {/* DETAILED ACTIVITY HISTORY CARD (Max 6) — Professional List */}
           <div role="region" aria-label="Actividad de hoy" data-estudio-activity className="bento-card" style={{ flex: '0 0 auto', padding: '16px 18px', display: 'flex', flexDirection: 'column', width: '100%', boxSizing: 'border-box' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                 <div style={{ width: 28, height: 28, borderRadius: 8, background: 'var(--bg-deep)', display: 'flex', alignItems: 'center', justifyContent: 'center', border: '1px solid var(--border-soft)' }}>
                   <Timer size={13} style={{ color: 'var(--text-secondary)' }} />
@@ -1623,7 +1622,7 @@ export default function Estudio() {
               )}
             </div>
             
-            {activityFeed.length > 0 && (
+            {todayActivity.length > 0 && (
               <div className="hidden lg:flex" style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '0 8px 8px', fontSize: 8, fontWeight: 500, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em', borderBottom: '1px solid var(--border-subtle)', marginBottom: 4 }}>
                 <span style={{ width: 26, flexShrink: 0 }} />
                 <span style={{ width: 58, flexShrink: 0 }}>Tiempo</span>
@@ -1710,12 +1709,10 @@ export default function Estudio() {
                   })}
                 </div>
               ) : (
-                <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 14, padding: '40px 0' }}>
-                  <div style={{ width: 44, height: 44, borderRadius: 14, background: 'var(--bg-deep)', border: '1px dashed var(--border-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                    <TomatoIcon size={18} style={{ color: 'var(--text-muted)', opacity: 0.4 }} />
-                  </div>
-                  <div style={{ textAlign: 'center' }}>
-                    <span style={{ fontSize: 13, fontWeight: 500, color: 'var(--text-tertiary)', display: 'block', marginBottom: 4 }}>Sin actividad hoy</span>
+                <div className="study-activity-empty" data-study-activity-empty>
+                  <TomatoIcon size={18} aria-hidden="true" />
+                  <div>
+                    <strong>Sin actividad hoy</strong>
                     <span style={{ fontSize: 11, color: 'var(--text-muted)', lineHeight: 1.5 }}>Inicia un bloque de estudio para ver tu progreso aquí.</span>
                   </div>
                 </div>
