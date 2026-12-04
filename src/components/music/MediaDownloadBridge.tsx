@@ -5,6 +5,7 @@ import { onDownloadProgress, onDownloadComplete, onDownloadFile, startDownload, 
 import { youtubeLink } from '../../lib/mediaSource';
 import { extractYouTubeId } from '../../lib/ytEngine';
 import { findPublicYouTubeCopy } from '../../lib/youtubePlayback';
+import { extractArtistAndTitleFromYouTube } from '../../lib/trackMetadataEnrich';
 import toast from 'react-hot-toast';
 
 const unavailableSource = /(?:video (?:is )?(?:unavailable|private|removed)|private video|this video has been removed)/i;
@@ -38,14 +39,18 @@ export default function MediaDownloadBridge() {
         const job = state.downloadQueue.find(item => item.id === data.downloadId && item.status === 'downloading');
         if (data.type !== 'completed' || !job) return;
         state.recordDownloadFile(job.id, data.file);
+        window.dispatchEvent(new CustomEvent('west:download-recorded', { detail: 1 }));
         if (job.format === 'mp4') return;
         const existing = state.tracks.find(track => track.url === job.url || track.localAudioPath === data.file);
         if (existing) void state.updateTrack(existing.id, { localAudioPath: data.file, librarySaved: true }, true);
-        else state.addTrack({
-          title: job.title, artist: job.artist, duration: job.duration || 0,
-          source: youtubeLink(job.url) ? 'youtube' : 'local', url: youtubeLink(job.url) ? job.url : data.file,
-          localAudioPath: data.file, coverUrl: job.thumbnail, isFavorite: false, listenedTime: 0,
-        });
+        else {
+          const parsed = extractArtistAndTitleFromYouTube(job.title, job.artist);
+          state.addTrack({
+            title: parsed.title, artist: parsed.artist, duration: job.duration || 0,
+            source: youtubeLink(job.url) ? 'youtube' : 'local', url: youtubeLink(job.url) ? job.url : data.file,
+            localAudioPath: data.file, coverUrl: job.thumbnail, isFavorite: false, listenedTime: 0,
+          });
+        }
       }),
       onDownloadComplete(data => {
         const state = snapshot();

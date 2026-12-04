@@ -61,6 +61,17 @@ export default function UpdateNotice() {
     if (state.status !== 'ready') setRestarting(false);
   }, [state.status]);
 
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    if (isVisible) {
+      document.body.dataset.westUpdateNotice = '1';
+      return () => {
+        delete document.body.dataset.westUpdateNotice;
+      };
+    }
+    delete document.body.dataset.westUpdateNotice;
+  }, [isVisible]);
+
   if (!isVisible) return null;
 
   const percent = Math.round((state.progress ?? 0) * 100);

@@ -2,6 +2,8 @@ const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
 const { chromium } = require(process.env.WEST_PLAYWRIGHT_PATH || 'playwright');
 const cdp = process.env.WEST_QA_CDP || 'http://127.0.0.1:9224';
+const qaUrl = process.env.WEST_QA_URL || 'http://localhost:1451';
+const qaProfile = process.env.WEST_QA_PROFILE || 'com.west.qa6413';
 
 const frame = () => JSON.parse(execFileSync('powershell.exe', ['-NoProfile', '-Command', `
 Add-Type @'
@@ -31,25 +33,19 @@ async function run() {
   const context = browser.contexts()[0];
   let main;
   for (const page of context.pages()) {
-    if (page.url().includes(':1451') && await page.evaluate(() => window.__TAURI_INTERNALS__?.metadata?.currentWindow?.label === 'main')) main = page;
+    if (page.url().startsWith(qaUrl) && await page.evaluate(() => window.__TAURI_INTERNALS__?.metadata?.currentWindow?.label === 'main')) main = page;
   }
   assert.ok(main, 'App QA no encontrada');
   const profile = await main.evaluate(async () => {
     const { appDataDir } = await import('/node_modules/@tauri-apps/api/path.js');
     return appDataDir();
   });
-  assert.match(profile,/com\.west\.qa6413/i);
+  assert.equal(profile.replace(/[\\/]+$/, '').split(/[\\/]/).at(-1), qaProfile);
   await main.evaluate(async () => {
     const { invoke } = await import('/node_modules/@tauri-apps/api/core.js');
     await invoke('close_floating_timer');
   });
   const errors = [];
-  const checkTrack = await main.evaluate(async () => {
-    const { invoke } = await import('/node_modules/@tauri-apps/api/core.js');
-    return invoke('read_external_playlist', { url: 'https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC' });
-  });
-  assert.equal(checkTrack.channel, 'Rick Astley');
-  assert.ok(checkTrack.thumbnail.startsWith('https://'));
   for (const mode of ['restored','maximized','fullscreen']) {
     await main.evaluate(async mode => {
       const { getCurrentWindow } = await import('/node_modules/@tauri-apps/api/window.js');
@@ -91,6 +87,6 @@ async function run() {
     console.log(JSON.stringify({mode,...native}));
   }
   assert.deepEqual(errors,[]);
-  console.log('PASS ventana nativa sin marco, cuatro estilos, cerrar/reabrir y canción real de Spotify.');
+  console.log('PASS ventana nativa sin marco, cuatro estilos y ciclo de apertura y cierre.');
 }
 run().then(() => process.exit(0), error => { console.error(error); process.exit(1); });

@@ -1,4 +1,6 @@
 import { apiFetch } from './index';
+import { googleSyncLedger } from './syncLedger';
+import { taskFingerprint } from './syncDedupe';
 
 interface TaskList {
   id: string;
@@ -17,10 +19,12 @@ interface TaskItem {
 
 interface TaskListsResponse {
   items: TaskList[];
+  nextPageToken?: string;
 }
 
 interface TasksResponse {
   items: TaskItem[];
+  nextPageToken?: string;
 }
 
 export interface AppTaskLike {
@@ -44,8 +48,16 @@ export interface TasksSyncResult {
 }
 
 export async function listTaskLists(): Promise<TaskList[]> {
-  const res = await apiFetch<TaskListsResponse>('/tasks/v1/users/@me/lists');
-  return res.items || [];
+  const all: TaskList[] = [];
+  let token = '';
+  for (let page = 0; page < 10; page++) {
+    const params = new URLSearchParams({ maxResults: '100', ...(token && { pageToken: token }) });
+    const res = await apiFetch<TaskListsResponse>(`/tasks/v1/users/@me/lists?${params}`);
+    all.push(...(res.items || []));
+    token = res.nextPageToken || '';
+    if (!token) break;
+  }
+  return all;
 }
 
 export async function createDefaultList(): Promise<string> {
@@ -60,10 +72,16 @@ export async function createDefaultList(): Promise<string> {
 }
 
 export async function listTasks(taskListId: string): Promise<TaskItem[]> {
-  const res = await apiFetch<TasksResponse>(
-    `/tasks/v1/lists/${taskListId}/tasks?showCompleted=true&maxResults=100`,
-  );
-  return res.items || [];
+  const all: TaskItem[] = [];
+  let token = '';
+  for (let page = 0; page < 20; page++) {
+    const params = new URLSearchParams({ maxResults: '100', showCompleted: 'true', showHidden: 'true', ...(token && { pageToken: token }) });
+    const res = await apiFetch<TasksResponse>(`/tasks/v1/lists/${encodeURIComponent(taskListId)}/tasks?${params}`);
+    all.push(...(res.items || []));
+    token = res.nextPageToken || '';
+    if (!token) break;
+  }
+  return all;
 }
 
 export async function createTask(
@@ -71,10 +89,11 @@ export async function createTask(
   title: string,
   notes?: string,
   due?: string,
+  status: TaskItem['status'] = 'needsAction',
 ): Promise<TaskItem> {
   return apiFetch<TaskItem>(`/tasks/v1/lists/${taskListId}/tasks`, {
     method: 'POST',
-    body: JSON.stringify({ title, notes, due, status: 'needsAction' }),
+    body: JSON.stringify({ title, notes, due, status }),
   });
 }
 
@@ -92,7 +111,7 @@ export async function updateTaskStatus(
 export async function updateTaskItem(
   taskListId: string,
   taskId: string,
-  fields: { title?: string; notes?: string; due?: string; status?: 'needsAction' | 'completed' },
+  fields: { title?: string; notes?: string; due?: string | null; status?: 'needsAction' | 'completed' },
 ): Promise<TaskItem> {
   return apiFetch<TaskItem>(`/tasks/v1/lists/${taskListId}/tasks/${taskId}`, {
     method: 'PATCH',
@@ -110,7 +129,7 @@ export async function deleteTask(taskListId: string, taskId: string): Promise<vo
 function toGoogleDue(dueDate?: string): string | undefined {
   if (!dueDate) return undefined;
   try {
-    const d = dueDate.includes('T') ? new Date(dueDate) : new Date(`${dueDate}T00:00:00`);
+    const d = dueDate.includes('T') ? new Date(dueDate) : new Date(`${dueDate}T00:00:00Z`);
     return Number.isNaN(d.getTime()) ? undefined : d.toISOString();
   } catch { return undefined; }
 }
@@ -154,7 +173,7 @@ export async function syncTasksTwoWay(appTasks: AppTaskLike[]): Promise<TasksSyn
     listId = await createDefaultList();
   } catch (e) {
     console.error('Tasks sync: no se pudo acceder a la lista', e);
-    return result;
+    return { ...result, errors: 1 };
   }
 
   let googleTasks: TaskItem[] = [];
@@ -162,66 +181,89 @@ export async function syncTasksTwoWay(appTasks: AppTaskLike[]): Promise<TasksSyn
     googleTasks = await listTasks(listId);
   } catch (e) {
     console.error('Tasks sync: no se pudieron listar tareas', e);
-    return result;
+    return { ...result, errors: 1 };
   }
 
-  const googleById = new Map(googleTasks.map(t => [t.id, t]));
-  const appById = new Map(appTasks.map(a => [a.id, a]));
-  const matchedGoogleIds = new Set<string>();
+  const googleById = new Map(googleTasks.map(task => [task.id, task]));
+  const googleByFp = new Map<string, TaskItem[]>();
+  const ledger = googleSyncLedger('tasks');
+  const matched = new Set<string>();
+  const fields = (task: Pick<AppTaskLike,'title'|'notes'|'dueDate'|'status'>) =>
+    [task.title, task.notes || '', task.dueDate || '', toGoogleStatus(task.status)];
+  const fromGoogle = (task: TaskItem) => ({
+    title: task.title, notes: task.notes || '', dueDate: fromGoogleDue(task.due),
+    status: fromGoogleStatus(task.status), googleTaskId: task.id,
+  });
 
-  // 1) App → Google
-  for (const a of appTasks) {
-    // Sin googleTaskId: se intenta emparejar con tareas ya enviadas en un sync de una sola vía (mismo título).
-    const existing = a.googleTaskId
-      ? googleById.get(a.googleTaskId)
-      : googleTasks.find(g => !matchedGoogleIds.has(g.id) && (g.title || '').trim().toLowerCase() === a.title.trim().toLowerCase());
-    const due = toGoogleDue(a.dueDate);
+  for (const task of googleTasks) {
+    if (!task.title?.trim()) continue;
+    const fp = taskFingerprint(fromGoogle(task));
+    const bucket = googleByFp.get(fp);
+    if (bucket) bucket.push(task);
+    else googleByFp.set(fp, [task]);
+  }
+
+  const markSameFingerprintMatched = (task: Pick<AppTaskLike, 'title' | 'dueDate'>) => {
+    const bucket = googleByFp.get(taskFingerprint(task));
+    if (bucket) for (const dup of bucket) matched.add(dup.id);
+  };
+
+  const seenFingerprints = new Set<string>(appTasks.map(task => taskFingerprint(task)));
+
+  for (const local of appTasks) {
+    const localFp = taskFingerprint(local);
+    const remote =
+      (local.googleTaskId && googleById.get(local.googleTaskId)) ||
+      googleByFp.get(localFp)?.find(task => !matched.has(task.id));
     try {
-      if (existing) {
-        matchedGoogleIds.add(existing.id);
-        if (taskDirty(a, existing)) {
-          await updateTaskItem(listId, existing.id, {
-            title: a.title,
-            notes: a.notes,
-            due,
-            status: toGoogleStatus(a.status),
-          });
-          result.pushed++;
-        }
-        if (!a.googleTaskId) result.newMappings.push({ appTaskId: a.id, googleTaskId: existing.id });
-      } else {
-        const created = await createTask(listId, a.title, a.notes, due);
-        result.newMappings.push({ appTaskId: a.id, googleTaskId: created.id });
+      if (!remote) {
+        if (local.googleTaskId) continue;
+        const created = await createTask(listId, local.title, local.notes, toGoogleDue(local.dueDate), toGoogleStatus(local.status));
+        result.newMappings.push({ appTaskId: local.id, googleTaskId: created.id });
+        matched.add(created.id);
+        markSameFingerprintMatched(local);
+        ledger.remember(created.id, fields(local), fields(fromGoogle(created)));
         result.pushed++;
+        continue;
+      }
+      matched.add(remote.id);
+      markSameFingerprintMatched(local);
+      if (local.googleTaskId !== remote.id) {
+        result.newMappings.push({ appTaskId: local.id, googleTaskId: remote.id });
+      }
+      const next = fromGoogle(remote);
+      markSameFingerprintMatched(next);
+      if (!taskDirty(local, remote)) {
+        ledger.remember(remote.id, fields(local), fields(next));
+      } else if (ledger.push(remote.id, fields(local), fields(next))) {
+        const saved = await updateTaskItem(listId, remote.id, {
+          title: local.title, notes: local.notes || '', due: toGoogleDue(local.dueDate) ?? null, status: toGoogleStatus(local.status),
+        });
+        ledger.remember(remote.id, fields(local), fields(fromGoogle(saved)));
+        result.pushed++;
+      } else {
+        result.updates.push({ id: local.id, changes: next });
+        ledger.remember(remote.id, fields(next), fields(next));
+        result.updated++;
       }
     } catch { result.errors++; }
   }
 
-  // 2) Google → App
-  for (const g of googleTasks) {
-    if (matchedGoogleIds.has(g.id)) continue;
-    const appMatch = appTasks.find(a => a.googleTaskId === g.id);
-    if (appMatch) {
-      // La app ya la conoce: la app es fuente de verdad en la lista OWA.
+  for (const remote of googleTasks) {
+    if (matched.has(remote.id) || !remote.title?.trim()) continue;
+    const task = fromGoogle(remote);
+    const fp = taskFingerprint(task);
+    if (seenFingerprints.has(fp)) {
+      matched.add(remote.id);
       continue;
     }
-    const title = (g.title || '').trim();
-    if (!title) {
-      // Tarea vacía o huérfana → limpiar
-      try { await deleteTask(listId, g.id); result.deleted++; } catch { result.errors++; }
-      continue;
-    }
-    // Tarea sin mapping en la app: se importa como nueva (evita pérdida de datos).
-    const st = fromGoogleStatus(g.status);
-    result.imported.push({
-      title,
-      notes: g.notes || '',
-      dueDate: fromGoogleDue(g.due),
-      status: st,
-      googleTaskId: g.id,
-    });
+    seenFingerprints.add(fp);
+    matched.add(remote.id);
+    result.imported.push(task);
+    ledger.remember(remote.id, fields(task), fields(task));
     result.created++;
   }
+  ledger.save();
 
   return result;
 }

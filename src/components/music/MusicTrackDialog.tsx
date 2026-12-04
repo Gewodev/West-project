@@ -13,8 +13,8 @@ export default function MusicTrackDialog({ trackId, onClose }: { trackId: string
     'tracks',
     'updateTrack',
     'deleteTrack',
-    'setMusicQueue',
-    'musicQueue',
+    'addToUpNext',
+    // single up-next handled via addToUpNext
     'setCoverModalTrackId',
   ]);
   const track = a.tracks.find(t => t.id === trackId);
@@ -179,8 +179,8 @@ export default function MusicTrackDialog({ trackId, onClose }: { trackId: string
               <button
                 type="button"
                 onClick={() => {
-                  a.setMusicQueue([...a.musicQueue.filter(id => id !== trackId), trackId]);
-                  toast.success('Añadida a la cola');
+                  a.addToUpNext(trackId);
+                  toast.success('Añadida a Siguiente en cola');
                   onClose();
                 }}
               >
@@ -202,18 +202,28 @@ export default function MusicTrackDialog({ trackId, onClose }: { trackId: string
               <div className="music-inline-confirm">
                 <span>¿Eliminar esta canción de la biblioteca?</span>
                 <div>
-                  <button type="button" className="btn-secondary" onClick={() => setRemove(false)}>
+                  <button type="button" className="btn-secondary" disabled={busy || detecting} onClick={() => setRemove(false)}>
                     Cancelar
                   </button>
                   <button
                     type="button"
                     className="btn-secondary"
-                    onClick={() => {
-                      a.deleteTrack(trackId);
-                      onClose();
+                    disabled={busy || detecting}
+                    onClick={async () => {
+                      if (busy || detecting) return;
+                      setBusy(true);
+                      try {
+                        const deleted = await a.deleteTrack(trackId);
+                        if (deleted) toast.success('Canción eliminada');
+                        onClose();
+                      } catch {
+                        toast.error('No se pudo eliminar la canción.');
+                      } finally {
+                        setBusy(false);
+                      }
                     }}
                   >
-                    Eliminar canción
+                    {busy ? 'Eliminando…' : 'Eliminar canción'}
                   </button>
                 </div>
               </div>
@@ -306,4 +316,3 @@ export default function MusicTrackDialog({ trackId, onClose }: { trackId: string
     document.body
   );
 }
-

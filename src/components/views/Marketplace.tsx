@@ -5,7 +5,7 @@ import {
   Home, Clock, ListTodo, NotebookPen, Layers, Calendar, CalendarClock, Music, Bot,
   GitFork, PenTool, Presentation, Calculator, Sigma, ArrowLeftRight, Quote, Zap,
   FileEdit, Headphones, GraduationCap, ExternalLink, Copy, Play, Pause,
-  Plug, Activity, Trash2, SlidersHorizontal, X, ShieldCheck,
+  Plug, Activity, BarChart3, Trash2, SlidersHorizontal, X, ShieldCheck,
   AudioLines, Mic, CircleDot, Captions, Globe, BookOpen, AlertTriangle, Undo2
 } from 'lucide-react';
 import {
@@ -15,10 +15,13 @@ import {
   type WorkspacePluginDef,
 } from '../../lib/pluginsStore';
 import { useAppSlice } from '../../store/AppContext';
+import { useWestOwnerAccess } from '../../lib/westAccount';
 import type { WorkspaceView } from '../../lib/desktopWorkspace';
 import ErrorBoundary from '../ErrorBoundary';
 import WestSelect from '../ui/WestSelect';
 import toast from 'react-hot-toast';
+
+const WestOwnerPlugin = lazy(() => import('../ui/WestOwnerPanel'));
 
 const FrameSmartSchedulePlugin = lazy(() =>
   import('../ui/FrameEcosystemPlugins').then(m => ({ default: m.FrameSmartSchedulePlugin }))
@@ -74,6 +77,7 @@ const ICON_MAP: Record<WorkspacePluginDef['iconName'], React.ComponentType<any>>
   Captions,
   Globe,
   BookOpen,
+  BarChart3,
 };
 
 function formatRemainingGrace(expiresAt: number, now: number): string {
@@ -106,6 +110,7 @@ export default function Marketplace({ onNavigateView }: MarketplaceProps) {
     setPluginConfig,
     resetPluginConfig,
   } = usePluginsStore();
+  const isOwner = useWestOwnerAccess();
   const { addNote } = useAppSlice(['addNote']);
 
   // Zero React #185: use module-level pluginsStore methods so this effect mounts once
@@ -742,7 +747,7 @@ export default function Marketplace({ onNavigateView }: MarketplaceProps) {
   };
 
   // Render active sub-tool as a clean, first-class workspace view (no "Plugin Activo" / "Volver a Plugins" chrome)
-  if (activeSubToolId && isInstalled(activeSubToolId)) {
+  if (activeSubToolId && isInstalled(activeSubToolId) && (activeSubToolId !== 'plugin_west_owner' || isOwner)) {
     const activeDef = catalog.find(p => p.id === activeSubToolId);
     const hasSettings = Boolean(activeDef?.settingsSchema && activeDef.settingsSchema.length > 0);
 
@@ -756,6 +761,21 @@ export default function Marketplace({ onNavigateView }: MarketplaceProps) {
               />
             </Suspense>
           </ErrorBoundary>
+          {renderConfigModal()}
+        </div>
+      );
+    }
+
+    if (activeSubToolId === 'plugin_west_owner') {
+      return (
+        <div className="west-owner-page-shell" style={{ height: '100%', overflowY: 'auto', background: 'var(--canvas)', color: 'var(--ink)', padding: '28px 32px 56px', boxSizing: 'border-box' }}>
+          <div style={{ maxWidth: 1240, width: '100%', margin: '0 auto' }}>
+            <ErrorBoundary inline resetKey={activeSubToolId} title="Centro West">
+              <Suspense fallback={<div style={{ padding: 28, fontSize: 12.5, color: 'var(--ink-3)' }}>Cargando Centro West…</div>}>
+                <WestOwnerPlugin mode="plugin" />
+              </Suspense>
+            </ErrorBoundary>
+          </div>
           {renderConfigModal()}
         </div>
       );

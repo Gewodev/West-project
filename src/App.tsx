@@ -7,8 +7,11 @@ import {useCharvisEnabled, setCharvisEnabled} from './lib/charvisAvailability';
 import {ViewActivity} from './lib/viewActivity';
 import {nextMusicSelection} from './lib/musicRadio';
 import {useYouTubeRecovery} from './hooks/useYouTubeRecovery';
+import {musicConnection} from './lib/musicNetwork';
 import {primeStudyAlarm} from './lib/studyAlarm';
 import MediaDownloadBridge from './components/music/MediaDownloadBridge';
+import WestUsageBridge from './components/ui/WestUsageBridge';
+import ClassroomCoursePicker from './components/ui/ClassroomCoursePicker';
 import CatalogDownloadBridge from './components/music/CatalogDownloadBridge';
 import {useWallpaperPalette} from './hooks/useWallpaperPalette';
 import {useAppSlice,useAppSnapshot,globalAudio} from './store/AppContext';
@@ -19,12 +22,14 @@ import AnimatedWallpaper from './components/AnimatedWallpaper';
 import EditorBlockMenu from './components/ui/EditorBlockMenu';
 import ReleaseNotice from './components/ui/ReleaseNotice';
 import UpdateNotice from './components/ui/UpdateNotice';
+import RecorderFloatingDock from './components/ui/RecorderFloatingDock';
 import UpdateDialog from './components/ui/UpdateDialog';
 import UpdateNotificationInjector from './components/ui/UpdateNotificationInjector';
 import McpBridge from './components/McpBridge';
 import { useFullscreenLifecycle } from './hooks/useWindowFullscreen';
 import WestWordmark from './components/ui/WestWordmark';
 import { pluginsStore, usePluginsStore } from './lib/pluginsStore';
+import { checkWestOwnerAccess } from './lib/westAccount';
 import WindowTitleBar from './components/ui/WindowTitleBar';
 import NativeAppMenu from './components/ui/NativeAppMenu';
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, lazy, Suspense } from 'react';
@@ -138,6 +143,29 @@ export function AppContent() {
   useEffect(()=>{window.addEventListener('pointerdown',primeStudyAlarm,{once:true});return()=>window.removeEventListener('pointerdown',primeStudyAlarm);},[]);
   const dock=useAutoDock(),[launcherOpen,setLauncherOpen]=useState(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
+  useEffect(() => {
+    const openMusicSettings = () => {
+      try { localStorage.setItem('owa_settings_category_v1', 'musica'); } catch { /* optional preference */ }
+      setSettingsModalOpen(true);
+      window.dispatchEvent(new Event('apheka:open-music-network-settings'));
+    };
+    window.addEventListener('apheka:music-connection', openMusicSettings);
+    return () => window.removeEventListener('apheka:music-connection', openMusicSettings);
+  }, []);
+  useEffect(() => {
+    const openOwnerPlugin = () => {
+      void checkWestOwnerAccess().then(allowed => {
+        if (!allowed) return;
+        setSettingsModalOpen(false);
+        pluginsStore.installPlugin('plugin_west_owner');
+        pluginsStore.setActiveSubTool('plugin_west_owner');
+        setActiveView('plugins');
+        window.dispatchEvent(new CustomEvent('west:open-plugin-tool', { detail: { id: 'plugin_west_owner' } }));
+      });
+    };
+    window.addEventListener('west:open-owner-plugin', openOwnerPlugin);
+    return () => window.removeEventListener('west:open-owner-plugin', openOwnerPlugin);
+  }, [setActiveView]);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const pluginsState = usePluginsStore();
   const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
@@ -229,28 +257,93 @@ export function AppContent() {
     onUrl:setYoutubeVideoUrl,
     onDirectStream:async (streamUrl, track)=>{
       const seconds = generalYtControl.getTime?.();
+      const pendingSeek = generalYtControl.pendingSeek;
+      const matchingSeek = pendingSeek && (pendingSeek.url === track.url || pendingSeek.url === youtubeSourceRef.current)
+        ? pendingSeek
+        : undefined;
       try { ytPlayerRef.current?.pauseVideo?.(); } catch { /* noop */ }
       try { globalAudio.removeAttribute('crossorigin'); } catch { /* noop */ }
       globalAudio.crossOrigin = null;
+      globalAudio.preload = 'auto';
       generalYtControl.directAudioTrackId = track.id;
       generalYtControl.directAudioPending = streamUrl;
       globalAudio.src = streamUrl;
       globalAudio.volume = Math.max(0, Math.min(1, musicVolumeRef.current));
-      globalAudio.load();
+      const needsSeek = Boolean((Number.isFinite(seconds) && seconds! > 0) || matchingSeek);
+      const onDurationMeta = () => {
+        if (readState().currentTrackId === track.id && Number.isFinite(globalAudio.duration) && globalAudio.duration > 0) {
+          setMusicDuration(globalAudio.duration);
+        }
+      };
+      globalAudio.addEventListener('loadedmetadata', onDurationMeta, { once: true });
       try {
-        if (Number.isFinite(seconds) && seconds! > 0) globalAudio.currentTime = seconds!;
-        if (isPlayingMusicRef.current) await globalAudio.play();
+        if (!needsSeek && isPlayingMusicRef.current) {
+          // Start playback immediately on the first decoded audio frame instead of waiting for full canplay buffering.
+          await new Promise<void>((resolve, reject) => {
+            let settled = false;
+            const cleanup = () => {
+              window.clearTimeout(timer);
+              globalAudio.removeEventListener('error', onErr);
+            };
+            const finish = (err?: unknown) => {
+              if (settled) return;
+              settled = true;
+              cleanup();
+              if (err) reject(err); else resolve();
+            };
+            const onErr = () => finish(new Error('Direct stream error'));
+            const timer = window.setTimeout(() => finish(new Error('Direct stream timeout')), 8500);
+            globalAudio.addEventListener('error', onErr, { once: true });
+            globalAudio.play().then(() => finish(), err => finish(err));
+          });
+        } else {
+          await new Promise<void>((resolve, reject) => {
+            let settled = false;
+            const finish = (err?: unknown) => {
+              if (settled) return;
+              settled = true;
+              window.clearTimeout(timer);
+              globalAudio.removeEventListener('loadedmetadata', onReady);
+              globalAudio.removeEventListener('loadeddata', onReady);
+              globalAudio.removeEventListener('canplay', onReady);
+              globalAudio.removeEventListener('error', onErr);
+              if (err) reject(err); else resolve();
+            };
+            const onReady = () => {
+              onDurationMeta();
+              finish();
+            };
+            const onErr = () => finish(new Error('Direct stream error'));
+            const timer = window.setTimeout(() => finish(new Error('Direct stream timeout')), 8500);
+            globalAudio.addEventListener('loadedmetadata', onReady, { once: true });
+            globalAudio.addEventListener('loadeddata', onReady, { once: true });
+            globalAudio.addEventListener('canplay', onReady, { once: true });
+            globalAudio.addEventListener('error', onErr, { once: true });
+            if (globalAudio.readyState >= 1) onReady();
+          });
+          if (readState().currentTrackId !== track.id || globalAudio.getAttribute('src') !== streamUrl) return false;
+          if (Number.isFinite(seconds) && seconds! > 0 && Number.isFinite(globalAudio.duration) && seconds! < globalAudio.duration - 1) {
+            globalAudio.currentTime = seconds!;
+          } else if (matchingSeek && Number.isFinite(globalAudio.duration) && globalAudio.duration > 0) {
+            globalAudio.currentTime = Math.max(0, Math.min(globalAudio.duration - 0.5, matchingSeek.ratio * globalAudio.duration));
+            if (generalYtControl.pendingSeek === matchingSeek) generalYtControl.pendingSeek = undefined;
+          }
+          if (isPlayingMusicRef.current) await globalAudio.play();
+        }
         if (readState().currentTrackId !== track.id || globalAudio.getAttribute('src') !== streamUrl) return false;
+        if (Number.isFinite(globalAudio.duration) && globalAudio.duration > 0) setMusicDuration(globalAudio.duration);
         setYoutubeVideoUrl(null);
         return true;
       } catch {
         if (globalAudio.getAttribute('src') === streamUrl) {
           generalYtControl.directAudioTrackId = undefined;
+          globalAudio.pause();
           globalAudio.removeAttribute('src');
           globalAudio.load();
         }
         return false;
       } finally {
+        globalAudio.removeEventListener('loadedmetadata', onDurationMeta);
         if (generalYtControl.directAudioPending === streamUrl) generalYtControl.directAudioPending = undefined;
       }
     },
@@ -260,17 +353,56 @@ export function AppContent() {
     // tampoco la hay, se continua con la siguiente cancion sin molestar.
     onFallback:()=>{
       const s=readState();
+      if (s.currentTrackId !== generalYtControl.automaticTrackId) return false;
       const result=nextMusicSelection({tracks:s.tracks,currentId:s.currentTrackId,queue:s.musicQueue,sourcePool:s.queueSource?.pool,shuffle:s.shuffleMode,repeat:s.repeatMode,history:s.trackHistory,counts:s.playCounts,offline:s.settings.musicOffline,cyclePlayed:s.musicCyclePlayed});
       if(!result.id||result.id===s.currentTrackId)return false;
       if(result.cycleReset)s.resetMusicCycle([result.id]);
       setMusicQueue(result.queue);
-      playTrack(result.id,true);
+      playTrack(result.id,true,undefined,true);
       return true;
     },
   });
   const musicVolumeRef=useRef(musicVolume);musicVolumeRef.current=musicVolume;
   const isPlayingMusicRef = useRef(isPlayingMusic);
   isPlayingMusicRef.current = isPlayingMusic;
+
+  // Pre-warm pooled YouTube InnerTube session once on opening Music or starting playback.
+  const warmedYtStreamRef = useRef(false);
+  useEffect(() => {
+    if (!isTauri() || settings.musicOffline || warmedYtStreamRef.current) return;
+    if (activeView !== 'musica' && !youtubeVideoUrl) return;
+    warmedYtStreamRef.current = true;
+    const net = musicConnection.getTransportOptions();
+    void invoke('warm_youtube_stream', {
+      proxyMode: net.mode,
+      proxyUrl: net.mode === 'custom' && net.proxyUrl ? net.proxyUrl : null,
+    }).catch(() => {});
+  }, [activeView, youtubeVideoUrl, settings.musicOffline]);
+
+  // Silently resolve the next queued YouTube track so Next/auto-advance plays immediately.
+  useEffect(() => {
+    if (!isTauri() || !isPlayingMusic || !currentTrackId || settings.musicOffline) return;
+    const timer = window.setTimeout(() => {
+      const s = readState();
+      if (s.currentTrackId !== currentTrackId || s.settings.musicOffline) return;
+      const candidateId = s.musicQueue.find(tid => tid !== currentTrackId && s.tracks.some(t => t.id === tid));
+      const nextTrack = candidateId ? s.tracks.find(t => t.id === candidateId) : undefined;
+      if (!nextTrack || nextTrack.localAudioPath || nextTrack.filePath || nextTrack.source === 'local') return;
+      const nextUrl =
+        nextTrack.url ||
+        (nextTrack.catalogId?.startsWith('ytm:') ? `https://www.youtube.com/watch?v=${nextTrack.catalogId.slice(4)}` : '');
+      const nextYtId = extractYouTubeId(nextUrl);
+      if (!nextYtId || extractPlaylistId(nextUrl)) return;
+      const net = musicConnection.getTransportOptions();
+      void invoke('stream_youtube_audio', {
+        url: `https://www.youtube.com/watch?v=${nextYtId}`,
+        proxyMode: net.mode,
+        proxyUrl: net.mode === 'custom' && net.proxyUrl ? net.proxyUrl : null,
+        forceRefresh: false,
+      }).catch(() => {});
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [isPlayingMusic, currentTrackId, settings.musicOffline, readState]);
 
   // The provider loads only when used, never while opening unrelated study views.
   const ytFallbackSrc = useMemo(() => {
@@ -299,13 +431,13 @@ export function AppContent() {
         return;
       }
       const again = nextMusicSelection({tracks:s.tracks,currentId:s.currentTrackId,queue:s.musicQueue,sourcePool:s.queueSource?.pool,shuffle:s.shuffleMode,repeat:s.repeatMode,history:s.trackHistory,counts:s.playCounts,offline:s.settings.musicOffline,cyclePlayed:s.musicCyclePlayed});
-      if (again.id) { setMusicQueue(again.queue); playTrack(again.id,true); setIsPlayingMusic(true); return; }
+      if (again.id) { setMusicQueue(again.queue); playTrack(again.id,true,undefined,true); setIsPlayingMusic(true); return; }
     }
     const selected=nextMusicSelection({tracks:s.tracks,currentId:s.currentTrackId,queue:s.musicQueue,sourcePool:s.queueSource?.pool,shuffle:s.shuffleMode,repeat:s.repeatMode,history:s.trackHistory,counts:s.playCounts,offline:s.settings.musicOffline,cyclePlayed:s.musicCyclePlayed});
     if(selected.cycleReset)s.resetMusicCycle(selected.id?[selected.id]:[]);
     setMusicQueue(selected.queue);
     if(selected.id===s.currentTrackId&&selected.id&&youtubeVideoUrl){generalYtControl.seekTo?.(0);generalYtControl.playVideo?.();setIsPlayingMusic(true);return;}
-    if(selected.id)playTrack(selected.id,true);else setIsPlayingMusic(false);
+    if(selected.id)playTrack(selected.id,true,undefined,true);else setIsPlayingMusic(false);
   },[readState,youtubeVideoUrl,setMusicQueue,playTrack,setIsPlayingMusic]);
   const handleYtEndedRef = useRef(handleYtEnded);
   handleYtEndedRef.current = handleYtEnded;
@@ -325,6 +457,12 @@ export function AppContent() {
     setYtMode('api');
     setMusicProgressRaw(generalYtControl.pendingSeek?.url===url?generalYtControl.pendingSeek.ratio:0);
     setMusicDuration(0);
+    const initialYtId = extractYouTubeId(url);
+    const initialYtList = extractPlaylistId(url);
+    if (isTauri() && initialYtId && !initialYtList) {
+      if (isPlayingMusicRef.current) ytRecovery.startDirect(url);
+      return;
+    }
     let cancelled = false;
     ensureYouTubeApi().then((ok) => {
       if (cancelled) return;
@@ -403,6 +541,9 @@ export function AppContent() {
             onError:(e:any)=>{if(!cancelled)ytRecovery.onError(e);},
             onStateChange: (e: any) => {
               if (cancelled) return;
+              const actual = e.target.getVideoData?.()?.video_id;
+              const expected = extractYouTubeId(youtubeSourceRef.current || '');
+              if (expected && actual !== expected) return;
               generalYtControl.restorePosition?.();
               if (e.data === 1) {
                 const d = ytPlayerRef.current?.getDuration?.() || 0;
@@ -414,8 +555,7 @@ export function AppContent() {
               if ((e.data === 1 || e.data === 3) && !isPlayingMusicRef.current) {
                 try { e.target.pauseVideo?.(); } catch { /* noop */ }
               }
-              if (e.data === 0) {
-                const actual=e.target.getVideoData?.()?.video_id,expected=extractYouTubeId(youtubeSourceRef.current||'');if(actual&&expected&&actual!==expected)return;
+              if (e.data === 0 && isPlayingMusicRef.current) {
                 // ENDED → cola / "después de la actual" / loop — misma lógica del general
                 handleYtEndedRef.current();
               }
@@ -445,7 +585,36 @@ export function AppContent() {
       generalYtControl.seekTo = undefined;generalYtControl.getTime=undefined;generalYtControl.getDuration=undefined;generalYtControl.playVideo=undefined;generalYtControl.pauseVideo=undefined;
     };
   }, [!!youtubeVideoUrl, ytRecovery.generation, setMusicDuration, setMusicProgressRaw]);
-  useEffect(()=>{if(!youtubeVideoUrl)return;pendingLoadRef.current=youtubeVideoUrl;setMusicProgressRaw(generalYtControl.pendingSeek?.url===youtubeVideoUrl?generalYtControl.pendingSeek.ratio:0);setMusicDuration(0);const player=ytPlayerRef.current;if(!player||!ytReadyRef.current)return;const id=extractYouTubeId(youtubeVideoUrl),list=extractPlaylistId(youtubeVideoUrl);try{if(list)player.loadPlaylist({list,listType:'playlist'});else if(id)player.loadVideoById(id);pendingLoadRef.current=null;generalYtControl.restorePosition?.();if(!isPlayingMusicRef.current)player.pauseVideo();}catch{setIsPlayingMusic(false);addNotification('No se pudo cambiar de canción. Vuelve a intentarlo.','error');}},[youtubeVideoUrl,setMusicDuration,setMusicProgressRaw]);
+  useEffect(()=>{if(!youtubeVideoUrl)return;const id=extractYouTubeId(youtubeVideoUrl),list=extractPlaylistId(youtubeVideoUrl);if(isTauri()&&id&&!list){if(isPlayingMusicRef.current)ytRecovery.startDirect(youtubeVideoUrl);try{ytPlayerRef.current?.pauseVideo?.();}catch{}pendingLoadRef.current=null;return;}pendingLoadRef.current=youtubeVideoUrl;setMusicProgressRaw(generalYtControl.pendingSeek?.url===youtubeVideoUrl?generalYtControl.pendingSeek.ratio:0);setMusicDuration(0);const player=ytPlayerRef.current;if(!player||!ytReadyRef.current)return;try{if(list)player.loadPlaylist({list,listType:'playlist'});else if(id)player.loadVideoById(id);pendingLoadRef.current=null;generalYtControl.restorePosition?.();if(!isPlayingMusicRef.current)player.pauseVideo();}catch{if(isTauri()&&id&&!list)ytRecovery.onError({data:5});else{setIsPlayingMusic(false);addNotification('No se pudo cambiar de canción. Vuelve a intentarlo.','error');}}},[youtubeVideoUrl,setMusicDuration,setMusicProgressRaw,ytRecovery.startDirect,ytRecovery.onError]);
+
+  // On desktop, starting playback from a paused YouTube track immediately resolves the native direct audio stream.
+  useEffect(() => {
+    if (!isTauri() || !youtubeVideoUrl || !isPlayingMusic) return;
+    const id = extractYouTubeId(youtubeVideoUrl);
+    const list = extractPlaylistId(youtubeVideoUrl);
+    if (id && !list) {
+      ytRecovery.startDirect(youtubeVideoUrl);
+    }
+  }, [youtubeVideoUrl, isPlayingMusic, ytRecovery.startDirect]);
+
+  // Stall watchdog: if YouTube iframe never begins playing on desktop within 8.5s, fall back to direct native stream.
+  useEffect(() => {
+    if (!isTauri() || !youtubeVideoUrl || !isPlayingMusic) return;
+    const ytId = extractYouTubeId(youtubeVideoUrl);
+    const ytList = extractPlaylistId(youtubeVideoUrl);
+    if (!ytId || ytList) return;
+    const watchedUrl = youtubeVideoUrl;
+    const timer = window.setTimeout(() => {
+      if (youtubeSourceRef.current !== watchedUrl || !isPlayingMusicRef.current) return;
+      const p = ytPlayerRef.current;
+      const state = p?.getPlayerState?.();
+      const pos = Number(p?.getCurrentTime?.() || 0);
+      if (state !== 1 && pos < 0.5) {
+        ytRecovery.onError({ data: 5 });
+      }
+    }, 8500);
+    return () => window.clearTimeout(timer);
+  }, [youtubeVideoUrl, isPlayingMusic, ytRecovery.onError]);
 
   // Play/Pausa del botón del reproductor general → playVideo/pauseVideo del iframe
   useEffect(() => {
@@ -672,6 +841,25 @@ export function AppContent() {
   const [popupAddName, setPopupAddName] = useState('');
   const [popupAddColor, setPopupAddColor] = useState('#758bfa');
   const [popupAddCover, setPopupAddCover] = useState<string | undefined>(undefined);
+  const [popupClassroom, setPopupClassroom] = useState('');
+  const [creatingCourse, setCreatingCourse] = useState(false);
+  const createPopupCourse = async () => {
+    const name = popupAddName.trim();
+    if (!name || creatingCourse) return;
+    if (courses.some(course => course.name.toLowerCase() === name.toLowerCase() || popupClassroom && course.googleClassroomId === popupClassroom)) {
+      toast.error('La asignatura ya está en West'); return;
+    }
+    setCreatingCourse(true);
+    try {
+      const linked = popupClassroom ? await (await import('./lib/google/classroom')).readClassroomMaterial(popupClassroom) : { groups: [], studyTopics: [] };
+      const id = addCourse({ name, color: popupAddColor, progress: 0, totalTasks: 0, completedTasks: 0, hoursStudied: 0,
+        coverImage: popupAddCover, coverUrl: popupAddCover, ...linked, googleClassroomId: popupClassroom || undefined });
+      setPopupAddName(''); setPopupAddColor('#758bfa'); setPopupAddCover(undefined); setPopupClassroom(''); setShowPopupAddModal(false);
+      setSelectedCourseId(id); setActiveView('curso_detalle'); setShowCoursesPopup(false);
+      toast.success('Asignatura creada');
+    } catch (error) { toast.error(String(error instanceof Error ? error.message : error)); }
+    finally { setCreatingCourse(false); }
+  };
   const fileInputRefPopup = useRef<HTMLInputElement>(null);
   const EASE_POPUP = 'cubic-bezier(0.16, 1, 0.3, 1)';
   const backgroundLoadAttemptedRef = useRef(false);
@@ -941,6 +1129,7 @@ export function AppContent() {
     Captions,
     Globe,
     BookOpen,
+    BarChart3,
   };
 
   const enabledNavBlocks = useMemo(() => {
@@ -1481,8 +1670,15 @@ export function AppContent() {
         )}
         <ReleaseNotice/>
         <UpdateNotice/>
+        <RecorderFloatingDock onOpenRecorder={() => {
+          sessionStorage.setItem('west_active_tool_plugin', 'plugin_grabadora');
+          sessionStorage.setItem('angu_active_tool_plugin', 'plugin_grabadora');
+          pluginsStore.setActiveSubTool('plugin_grabadora');
+          setActiveView('plugins');
+          window.dispatchEvent(new CustomEvent('west:open-plugin-tool', { detail: { id: 'plugin_grabadora' } }));
+        }} />
         <UpdateDialog/>
-        <MediaDownloadBridge/><GlobalPlayer sidebarCollapsed={isCollapsed} />
+        <MediaDownloadBridge/><WestUsageBridge/><GlobalPlayer sidebarCollapsed={isCollapsed} />
         <TrackArtworkDialog/>
         <HabitReminderHost/><SchedulePeek onConfigure={() => openScheduleEditor(setActiveView)}/>
         <AppCommandsPanel onNavigate={view=>setActiveView(view)} onOpenNote={openNote} onOpenTask={openTask}/>
@@ -1909,16 +2105,7 @@ export function AppContent() {
                   value={popupAddName}
                   onChange={e => setPopupAddName(e.target.value)}
                   onKeyDown={e => {
-                    if (e.key === 'Enter' && popupAddName.trim()) {
-                      const name = popupAddName.trim();
-                      if (courses.some(c => c.name.toLowerCase() === name.toLowerCase())) { toast.error('Ya existe'); return; }
-                      const newId = addCourse({ name, color: popupAddColor, progress: 0, totalTasks: 0, completedTasks: 0, hoursStudied: 0, coverImage: popupAddCover, coverUrl: popupAddCover, groups: [], studyTopics: [] });
-                      setPopupAddName(''); setPopupAddColor('#758bfa'); setPopupAddCover(undefined); setShowPopupAddModal(false);
-                      setSelectedCourseId(typeof newId === 'string' ? newId : '');
-                      setActiveView('curso_detalle');
-                      setShowCoursesPopup(false);
-                      toast.success('Asignatura creada');
-                    }
+                    if (e.key === 'Enter') { e.preventDefault(); void createPopupCourse(); }
                   }}
                   className="input-base"
                   style={{ width: '100%', height: 42, fontSize: 13.5, padding: '0 13px', boxSizing: 'border-box' }}
@@ -1926,6 +2113,11 @@ export function AppContent() {
                   autoFocus
                 />
               </div>
+
+              <ClassroomCoursePicker value={popupClassroom} onChange={(id, name) => {
+                setPopupClassroom(id);
+                if (name && !popupAddName.trim()) setPopupAddName(name);
+              }} />
 
               <div>
                 <label className="west-field-label">Color identificador</label>
@@ -2016,21 +2208,11 @@ export function AppContent() {
                 <button
                   type="button"
                   className="btn-primary"
-                  disabled={!popupAddName.trim()}
+                  disabled={!popupAddName.trim() || creatingCourse}
                   style={{ height: 38, padding: '0 18px' }}
-                  onClick={() => {
-                    const name = popupAddName.trim();
-                    if (!name) { toast.error('El nombre es obligatorio'); return; }
-                    if (courses.some(c => c.name.toLowerCase() === name.toLowerCase())) { toast.error('Ya existe'); return; }
-                    const newId = addCourse({ name, color: popupAddColor, progress: 0, totalTasks: 0, completedTasks: 0, hoursStudied: 0, coverImage: popupAddCover, coverUrl: popupAddCover, groups: [], studyTopics: [] });
-                    setPopupAddName(''); setPopupAddColor('#758bfa'); setPopupAddCover(undefined); setShowPopupAddModal(false);
-                    setSelectedCourseId(typeof newId === 'string' ? newId : '');
-                    setActiveView('curso_detalle');
-                    setShowCoursesPopup(false);
-                    toast.success('Asignatura creada');
-                  }}
+                  onClick={() => void createPopupCourse()}
                 >
-                  Crear Asignatura
+                  {creatingCourse ? 'Creando asignatura…' : 'Crear Asignatura'}
                 </button>
               </div>
             </div>

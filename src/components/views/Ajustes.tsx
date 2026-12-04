@@ -1,8 +1,12 @@
 import './home-layout.css';
 import { version as buildVersion } from '../../../package.json';
 import MusicConnectionSettings from '../music/MusicConnectionSettings';
+import YouTubeAccountSettings from '../music/YouTubeAccountSettings';
+import '../music/youtube-account.css';
+import '../ui/west-account.css';
 import MusicVisualizerSettings from '../music/MusicVisualizerSettings';
 import ProfileUsage from '../ui/ProfileUsage';
+import WestAccountData from '../ui/WestAccountData';
 import HabitModeSettings from './planificacion/HabitModeSettings';
 import AppearanceStudio from '../ui/AppearanceStudio';
 import CommandsSettings from '../ui/CommandsSettings';
@@ -26,7 +30,7 @@ import {
   Database, Upload,
   Wifi, WifiOff, Image, Coffee, X, Trash2, Save,
   Monitor, Activity, Sparkles, LogOut, Eye, EyeOff, CalendarDays, Clock, ChevronDown,
-  FolderOpen, Boxes, AppWindow, HardDrive, Copy, Check, RefreshCcw,
+  FolderOpen, Boxes, AppWindow, HardDrive, Copy, Check, RefreshCcw, Video,
   CheckSquare, GraduationCap, FileText, ExternalLink, Loader2,  CalendarPlus, ListTodo, Minus, Plus,
   BookOpen, Sprout, Star, Waves, Leaf, Circle, Bot, LayoutGrid, Lock, Unlock, RotateCcw, Grid2X2
 } from 'lucide-react';
@@ -43,9 +47,8 @@ import { appCacheDir, appConfigDir, appDataDir, appLocalDataDir, appLogDir, reso
 import { getVersion, getName, getTauriVersion } from '@tauri-apps/api/app';
 import { updaterStore } from '../../lib/updaterStore';
 import { openPath, openUrl } from '@tauri-apps/plugin-opener';
-import {
-  signIn, signOut, isSignedIn, onAuthChange, configureGoogle, restoreSession,
-} from '../../lib/google/index';
+import { signIn, signOut } from '../../lib/google/index';
+import { cancelWestAccountConnect, connectWestAccount, isWestAuthCancelled, useWestAccount } from '../../lib/westAccount';
 import { isTauri } from '../../lib/tauri';
 import { exportOwaBackup, pickAndImportOwaBackup, importOwaBackupFromFile, getOwaDataFolder, revealOwaDataFolder } from '../../lib/owaBackup';
 import ToolsRepairCard from '../ui/ToolsRepairCard';
@@ -78,8 +81,6 @@ import {
   type HomeLayoutMode,
 } from '../../lib/homeWidgets';
 
-const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID || '';
-const GOOGLE_CLIENT_SECRET = import.meta.env.VITE_GOOGLE_CLIENT_SECRET || '';
 
 type SettingsTab = 'perfil' | 'inicio' | 'apariencia' | 'atajos' | 'notificaciones' | 'actualizaciones' | 'conexiones' | 'complementos' | 'estudio' | 'planificador' | 'musica' | 'sistema';
 
@@ -315,10 +316,14 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
   });
 
 
-  const [googleProfile, setGoogleProfile] = useState<{ displayName: string; givenName: string; photoUrl: string; email: string } | null>(null);
+  const account = useWestAccount();
+  const googleProfile = account.connected ? { displayName: account.name, givenName: account.name.split(' ')[0], photoUrl: account.photo, email: account.email } : null;
   const [showGoogleModal, setShowGoogleModal] = useState(false);
   const [googleBusy, setGoogleBusy] = useState<string | null>(null);
-  const [lastTasksSync, setLastTasksSync] = useState<string | null>(null);
+  const googleAuthCancelRef = useRef(false);
+  const [lastTasksSync, setLastTasksSync] = useState<string | null>(() => {
+    try { return localStorage.getItem('west_last_tasks_sync'); } catch { return null; }
+  });
   const [serviceResults, setServiceResults] = useState<Record<string, string>>({});
   const [showClearAllMusic, setShowClearAllMusic] = useState(false);
   const [showDrawModal, setShowDrawModal] = useState(false);
@@ -752,78 +757,95 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
   }, []);
 
 
-  useEffect(() => {
-    if (!GOOGLE_CLIENT_ID) return;
-    configureGoogle(GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET);
-    let mounted = true;
-    restoreSession().then(ok => {
-      if (!mounted) return;
-      setGoogleConnected(ok);
-      if (ok) {
-        loadGoogleProfile().then(profile => {
-          if (mounted && profile) setGoogleProfile(profile);
-        });
-      }
-    });
-    const unsub = onAuthChange(connected => setGoogleConnected(connected));
-    return () => { mounted = false; unsub(); };
-  }, [loadGoogleProfile, setGoogleConnected]);
+  const isGoogleAuthBusy = googleBusy === 'sign-in' || googleBusy === 'all-auth-1' || googleBusy === 'all-auth-2';
 
-  useEffect(() => {
-    const success = localStorage.getItem('owa_auth_success');
-    if (success === 'google') {
-      localStorage.removeItem('owa_auth_success');
-      configureGoogle(GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET);
-      if (isSignedIn()) {
-        setGoogleConnected(true);
-        loadGoogleProfile().then(profile => {
-          if (profile) {
-            setGoogleProfile(profile);
-            if (profile.givenName) updateSettings({ userName: profile.givenName });
-            addNotification(`Bienvenido, ${profile.givenName || profile.displayName}`, 'success');
-          } else {
-            addNotification('Google conectado exitosamente', 'success');
-          }
-        });
-      }
+  const handleCancelGoogleAuth = async () => {
+    googleAuthCancelRef.current = true;
+    await cancelWestAccountConnect();
+    setGoogleBusy(null);
+    addNotification('Conexión con Google cancelada.', 'info');
+  };
+
+  const closeGoogleModal = () => {
+    if (isGoogleAuthBusy) {
+      void handleCancelGoogleAuth();
     }
-    const error = localStorage.getItem('owa_auth_error');
-    if (error) {
-      localStorage.removeItem('owa_auth_error');
-      addNotification(`Error de Autenticación: ${error}`, 'error');
-    }
-  }, [loadGoogleProfile, setGoogleConnected, updateSettings]);
+    setShowGoogleModal(false);
+  };
 
   const handleGoogleSignIn = async () => {
-    if (!GOOGLE_CLIENT_ID) { addNotification('Configura VITE_GOOGLE_CLIENT_ID en .env', 'error'); return; }
-    const ok = await signIn();
-    if (ok) {
-      setGoogleConnected(true);
-      const profile = await loadGoogleProfile();
-      if (profile) {
-        setGoogleProfile(profile);
-        if (profile.givenName) updateSettings({ userName: profile.givenName });
-        addNotification(`Bienvenido, ${profile.givenName || profile.displayName}`, 'success');
+    if (googleBusy) return;
+    googleAuthCancelRef.current = false;
+    setGoogleBusy('sign-in');
+    try {
+      const ok = await signIn();
+      if (googleAuthCancelRef.current) return;
+      if (ok) {
+        setShowGoogleModal(false);
+        addNotification('Cuenta de West conectada con Google', 'success');
+        void syncCalendarTwoWay();
+        void syncTasksTwoWay().then(r => {
+          if (!r.errors) {
+            const ts = new Date().toISOString();
+            setLastTasksSync(ts);
+            try { localStorage.setItem('west_last_tasks_sync', ts); } catch {}
+          }
+        });
       } else {
-        addNotification('Google conectado exitosamente', 'success');
+        addNotification('Google no concedió acceso a los servicios solicitados.', 'info');
       }
-    } else if (!isTauri()) {
-      addNotification('No se pudo conectar con Google', 'error');
+    } catch (error) {
+      if (googleAuthCancelRef.current || isWestAuthCancelled(error)) return;
+      addNotification(String(error instanceof Error ? error.message : error), 'error');
+    } finally {
+      setGoogleBusy(null);
     }
   };
 
-  const handleGoogleSignOut = () => {
-    signOut(); setGoogleConnected(false); setCalendarSyncEnabled(false); setLastCalendarSync(null);
-    setGoogleProfile(null);
-    addNotification('Google desconectado exitosamente', 'success');
+  const handleConnectAllGoogle = async () => {
+    if (googleBusy) return;
+    googleAuthCancelRef.current = false;
+    setGoogleBusy('all-auth-1');
+    try {
+      if (!googleConnected) {
+        const ok = await signIn();
+        if (googleAuthCancelRef.current) return;
+        if (!ok) {
+          addNotification('Google no concedió acceso a los servicios de trabajo.', 'info');
+          return;
+        }
+      }
+      if (googleAuthCancelRef.current) return;
+      if (!account.youtubeReady) {
+        setGoogleBusy('all-auth-2');
+        await connectWestAccount('youtube');
+      }
+      if (googleAuthCancelRef.current) return;
+      setShowGoogleModal(false);
+      addNotification('Google Workspace y YouTube Music conectados correctamente', 'success');
+      void syncCalendarTwoWay();
+      void syncTasksTwoWay().then(r => {
+        if (!r.errors) {
+          const ts = new Date().toISOString();
+          setLastTasksSync(ts);
+          try { localStorage.setItem('west_last_tasks_sync', ts); } catch {}
+        }
+      });
+    } catch (error) {
+      if (googleAuthCancelRef.current || isWestAuthCancelled(error)) return;
+      addNotification(String(error instanceof Error ? error.message : error), 'error');
+    } finally {
+      setGoogleBusy(null);
+    }
   };
 
-  const handleCalendarSync = async () => {
+  const handleGoogleSignOut = async () => {
     try {
-      await triggerCalendarSync();
-      const count = await importGoogleEvents();
-      addNotification(count > 0 ? `${count} eventos importados de Google Calendar` : 'Eventos sincronizados exitosamente', 'success');
-    } catch { addNotification('Error de Sincronización con Google Calendar', 'error'); }
+      await signOut();
+      setCalendarSyncEnabled(false); setLastCalendarSync(null); setLastTasksSync(null);
+      try { localStorage.removeItem('west_last_tasks_sync'); } catch {}
+      addNotification('Sesión de West cerrada', 'success');
+    } catch (error) { addNotification(String(error), 'error'); }
   };
 
   const openGoogleUrl = (url: string | null | undefined) => {
@@ -841,7 +863,11 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
     try {
       const rc = await syncCalendarTwoWay();
       const rt = await syncTasksTwoWay();
-      setLastTasksSync(new Date().toISOString());
+      if (!rt.errors) {
+        const ts = new Date().toISOString();
+        setLastTasksSync(ts);
+        try { localStorage.setItem('west_last_tasks_sync', ts); } catch {}
+      }
       if (rc.errors > 0 || rt.errors > 0) addNotification('Sync completado con algunos errores', 'error');
       else addNotification(`Sync completo: Calendar ${rc.pushed} enviados, Tasks ${rt.pushed} enviadas`, 'success');
     } catch {
@@ -864,7 +890,11 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
         }
         case 'tasks': {
           const r = await syncTasksTwoWay();
-          setLastTasksSync(new Date().toISOString());
+          if (!r.errors) {
+            const ts = new Date().toISOString();
+            setLastTasksSync(ts);
+            try { localStorage.setItem('west_last_tasks_sync', ts); } catch {}
+          }
           if (r.errors > 0) addNotification('Tasks: hubo errores al sincronizar', 'error');
           else addNotification(`Tasks: ${r.pushed} enviadas a Google, ${r.created} nuevas en la app`, 'success');
           break;
@@ -888,7 +918,7 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
         }
         case 'profile': {
           const p = await loadGoogleProfile();
-          if (p) { setGoogleProfile(p); addNotification('Perfil de Google actualizado', 'success'); }
+          if (p) addNotification('Perfil de Google disponible', 'success');
           else addNotification('No se pudo actualizar el perfil', 'error');
           break;
         }
@@ -959,7 +989,7 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
       e.stopImmediatePropagation();
       if (showAIAssistants) setShowAIAssistants(false);
       else if (showClearAllMusic) { setShowClearAllMusic(false); setClearAllMusicText(''); }
-      else if (showGoogleModal) setShowGoogleModal(false);
+      else if (showGoogleModal) closeGoogleModal();
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
@@ -1126,7 +1156,7 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
                     {/* Google */}
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 14px', borderRadius: 9, background: 'var(--bg-deep)', border: '1px solid var(--border-subtle)' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                        {googleConnected && googleProfile?.photoUrl ? (
+                        {account.connected && googleProfile?.photoUrl ? (
                           <div style={{ width: 22, height: 22, borderRadius: '50%', overflow: 'hidden', border: '1px solid var(--border-subtle)', background: 'var(--bg-deep)', flexShrink: 0 }}>
                             <img src={googleProfile.photoUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', objectPosition: 'center', display: 'block' }} />
                           </div>
@@ -1139,31 +1169,77 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
                           </svg>
                         )}
                         <div>
-                          <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)' }}>{googleProfile?.displayName || 'Google'}</span>
-                          <span style={{ fontSize: 11, color: googleConnected ? '#10B981' : 'var(--text-tertiary)', display: 'block', marginTop: 1 }}>{googleConnected ? (googleProfile?.email || 'Conectado') : 'Desconectado'}</span>
+                          <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)' }}>{account.name || 'Google'}</span>
+                          <span style={{ fontSize: 11, color: account.connected ? '#10B981' : 'var(--text-tertiary)', display: 'block', marginTop: 1 }}>{account.connected ? (account.email || 'Conectado') : 'Desconectado'}</span>
                         </div>
                       </div>
-                      <button
-                        data-ui-control=""
-                        className={googleConnected ? 'btn-secondary' : 'btn-primary'}
-                        onClick={() => { if (googleConnected) { handleGoogleSignOut(); } else { setShowGoogleModal(true); } }}
-                        style={googleConnected ? { height: 30, minHeight: 30, fontSize: 12, color: '#EF4444' } : { height: 30, minHeight: 30, fontSize: 12 }}
-                      >
-                        {googleConnected ? 'Desconectar' : 'Conectar'}
-                      </button>
+                      {googleConnected ? <span className="west-yt-connected-pill">Servicios conectados</span> : (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                          {account.workspaceLinked && !account.hydrating && (!account.workspaceCanRefresh || account.refreshEndpointMissing) && <span className="west-yt-renew-pill">Renovar acceso</span>}
+                          {!account.youtubeReady && !account.workspaceLinked && (
+                            <button
+                              data-ui-control=""
+                              className="btn-primary"
+                              onClick={() => void handleConnectAllGoogle()}
+                              disabled={!!googleBusy}
+                              style={{ height: 30, minHeight: 30, fontSize: 12 }}
+                            >
+                              {googleBusy === 'all-auth-1'
+                                ? 'Paso 1/2: Google…'
+                                : googleBusy === 'all-auth-2'
+                                  ? 'Paso 2/2: YouTube…'
+                                  : 'Conectar Google + YouTube'}
+                            </button>
+                          )}
+                          <button
+                            data-ui-control=""
+                            className={account.youtubeReady || account.workspaceLinked ? 'btn-primary' : 'btn-secondary'}
+                            onClick={() => void handleGoogleSignIn()}
+                            disabled={!!googleBusy}
+                            style={{ height: 30, minHeight: 30, fontSize: 12 }}
+                          >
+                            {googleBusy === 'sign-in'
+                              ? 'Esperando a Google…'
+                              : account.workspaceCanRefresh && !account.refreshEndpointMissing
+                                ? 'Sincronizar Google'
+                                : account.workspaceLinked
+                                  ? 'Renovar Google'
+                                  : account.connected
+                                    ? 'Autorizar Google'
+                                    : 'Solo Google'}
+                          </button>
+                          {isGoogleAuthBusy && (
+                            <button
+                              type="button"
+                              data-ui-control=""
+                              className="btn-secondary"
+                              aria-label="Cancelar inicio de sesión con Google"
+                              onClick={() => void handleCancelGoogleAuth()}
+                              style={{ height: 30, minHeight: 30, fontSize: 12 }}
+                            >
+                              Cancelar
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </div>
                   </div>
-                  {googleConnected && (
+                  {account.connected && (
                     <div style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid var(--border-subtle)' }}>
-                      <button data-ui-control="" className="btn-secondary" onClick={() => { signOut(); setGoogleConnected(false); setCalendarSyncEnabled(false); setLastCalendarSync(null); setGoogleProfile(null); addNotification('Google desconectado exitosamente', 'success'); }} style={{ display: 'inline-flex', alignItems: 'center', gap: 8, height: 32, color: '#EF4444' }}>
+                      <button data-ui-control="" className="btn-secondary" onClick={handleGoogleSignOut} style={{ display: 'inline-flex', alignItems: 'center', gap: 8, height: 32, color: '#EF4444' }}>
                         <LogOut size={14} /> Cerrar sesión de Google
                       </button>
                     </div>
                   )}
+                  <div className="west-google-services" aria-label="Servicios disponibles">
+                    <span><GoogleCalendarIcon size={17}/> Calendar</span><span><GoogleTasksIcon size={17}/> Tasks</span>
+                    <span><GoogleClassroomIcon size={17}/> Classroom</span><span><GoogleDriveIcon size={17}/> Drive</span>
+                  </div>
+                  <YouTubeAccountSettings compact />
                 </div>
 
                 {/* Servicios de Google */}
-                {googleConnected && (
+                {(googleConnected || account.workspaceLinked) && (
                   <div className="bento-card" style={{ padding: '20px 22px', border: '1px solid var(--border-subtle)' }}>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 16, flexWrap: 'wrap' }}>
                       <div>
@@ -1220,6 +1296,7 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
                   </div>
                 )}
                 <ProfileUsage />
+                <WestAccountData />
               </section>
             )}
 
@@ -1305,93 +1382,145 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
                 </div>
 
                 {/* Cuenta y servicios de Google */}
-                <div className="bento-card" data-settings-title="Cuenta de Google" style={{ padding: '20px 22px', border: '1px solid var(--border-subtle)', display: 'flex', flexDirection: 'column', gap: 14 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 11, minWidth: 0 }}>
-                      <span style={{ width: 34, height: 34, borderRadius: 9, background: 'var(--surface-1)', border: '1px solid var(--line)', color: 'var(--ink)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, overflow: 'hidden' }}>
-                        {googleConnected && googleProfile?.photoUrl ? (
-                          <img src={googleProfile.photoUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                        ) : (
-                          <Plug size={16} strokeWidth={1.7} />
-                        )}
-                      </span>
-                      <div style={{ minWidth: 0 }}>
-                        <h3 style={{ fontSize: 14.5, fontWeight: 600, color: 'var(--ink)', margin: 0 }}>Cuenta y servicios de Google</h3>
-                        <p style={{ fontSize: 12, color: 'var(--ink-3)', margin: '2px 0 0', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {googleConnected
-                            ? (googleProfile?.email || googleProfile?.displayName || 'Cuenta conectada')
-                            : 'Calendar, Tasks, Classroom, Drive y Docs'}
-                        </p>
+                {(() => {
+                  const googleLinked = googleConnected || Boolean(account.workspaceLinked);
+                  const workspaceRecovering = Boolean(account.workspaceCanRefresh && !account.workspaceReady && !account.refreshEndpointMissing);
+                  const googleNeedsRenew = Boolean(account.workspaceLinked) && !googleConnected && !account.hydrating && !workspaceRecovering;
+                  const avatarUrl = (googleConnected && googleProfile?.photoUrl) || account.photo || '';
+                  const accountLabel =
+                    (googleConnected ? (googleProfile?.email || googleProfile?.displayName) : '') ||
+                    account.email ||
+                    account.name ||
+                    'Cuenta vinculada';
+                  return (
+                    <div className="bento-card" data-settings-title="Cuenta de Google" style={{ padding: '20px 22px', border: '1px solid var(--border-subtle)', display: 'flex', flexDirection: 'column', gap: 14 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 11, minWidth: 0 }}>
+                          <span style={{ width: 34, height: 34, borderRadius: 9, background: 'var(--surface-1)', border: '1px solid var(--line)', color: 'var(--ink)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, overflow: 'hidden' }}>
+                            {googleLinked && avatarUrl ? (
+                              <img src={avatarUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                            ) : (
+                              <Plug size={16} strokeWidth={1.7} />
+                            )}
+                          </span>
+                          <div style={{ minWidth: 0 }}>
+                            <h3 style={{ fontSize: 14.5, fontWeight: 600, color: 'var(--ink)', margin: 0 }}>Cuenta y servicios de Google</h3>
+                            <p style={{ fontSize: 12, color: 'var(--ink-3)', margin: '2px 0 0', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {googleLinked ? accountLabel : 'Calendar, Tasks, Classroom, Drive y Docs'}
+                            </p>
+                          </div>
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                          {googleConnected ? (
+                            <>
+                              <button
+                                type="button"
+                                data-ui-control=""
+                                className="btn-secondary"
+                                disabled={Boolean(googleBusy)}
+                                style={{ height: 31, padding: '0 12px', fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                                onClick={() => { void syncAllGoogle(); }}
+                              >
+                                <RefreshCw size={12.5} className={googleBusy === 'all' ? 'animate-spin' : ''} /> Sincronizar todo
+                              </button>
+                              <button
+                                type="button"
+                                data-ui-control=""
+                                className="btn-secondary"
+                                style={{ height: 31, padding: '0 11px', fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 6, color: '#EF4444' }}
+                                onClick={handleGoogleSignOut}
+                              >
+                                <LogOut size={12.5} /> Desconectar
+                              </button>
+                            </>
+                          ) : googleNeedsRenew ? (
+                            <>
+                              <span className="west-yt-renew-pill">Renovar acceso</span>
+                              <button
+                                type="button"
+                                data-ui-control=""
+                                className="btn-primary"
+                                disabled={Boolean(googleBusy)}
+                                style={{ height: 31, padding: '0 12px', fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                                onClick={() => void handleGoogleSignIn()}
+                              >
+                                <RefreshCw size={12.5} className={googleBusy === 'sign-in' ? 'animate-spin' : ''} /> {googleBusy === 'sign-in' ? 'Esperando a Google…' : 'Renovar Google'}
+                              </button>
+                              {isGoogleAuthBusy && (
+                                <button
+                                  type="button"
+                                  data-ui-control=""
+                                  className="btn-secondary"
+                                  aria-label="Cancelar inicio de sesión con Google"
+                                  style={{ height: 31, padding: '0 11px', fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                                  onClick={() => void handleCancelGoogleAuth()}
+                                >
+                                  Cancelar
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                data-ui-control=""
+                                className="btn-secondary"
+                                style={{ height: 31, padding: '0 11px', fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 6, color: '#EF4444' }}
+                                onClick={handleGoogleSignOut}
+                              >
+                                <LogOut size={12.5} /> Desconectar
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              data-ui-control=""
+                              data-app-action="primary"
+                              className="btn-primary"
+                              style={{ height: 31, padding: '0 13px', fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                              onClick={() => setShowGoogleModal(true)}
+                            >
+                              <Plug size={12.5} /> Conectar Google
+                            </button>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                      {googleConnected ? (
-                        <>
-                          <button
-                            type="button"
-                            data-ui-control=""
-                            className="btn-secondary"
-                            disabled={Boolean(googleBusy)}
-                            style={{ height: 31, padding: '0 12px', fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 6 }}
-                            onClick={() => { void syncAllGoogle(); }}
-                          >
-                            <RefreshCw size={12.5} className={googleBusy === 'all' ? 'animate-spin' : ''} /> Sincronizar todo
-                          </button>
-                          <button
-                            type="button"
-                            data-ui-control=""
-                            className="btn-secondary"
-                            style={{ height: 31, padding: '0 11px', fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 6, color: '#EF4444' }}
-                            onClick={handleGoogleSignOut}
-                          >
-                            <LogOut size={12.5} /> Desconectar
-                          </button>
-                        </>
-                      ) : (
-                        <button
-                          type="button"
-                          data-ui-control=""
-                          data-app-action="primary"
-                          className="btn-primary"
-                          style={{ height: 31, padding: '0 13px', fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 6 }}
-                          onClick={() => setShowGoogleModal(true)}
-                        >
-                          <Plug size={12.5} /> Conectar Google
-                        </button>
+                      {googleLinked && (
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 10 }}>
+                          {GOOGLE_SERVICES.map(svc => {
+                            const Icon = svc.icon;
+                            const busy = googleBusy === svc.id;
+                            return (
+                              <button
+                                key={svc.id}
+                                type="button"
+                                data-ui-control=""
+                                disabled={Boolean(googleBusy)}
+                                onClick={() => {
+                                  if (googleNeedsRenew) {
+                                    void handleGoogleSignIn();
+                                  } else {
+                                    void runGoogleService(svc.id);
+                                  }
+                                }}
+                                style={{
+                                  display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px',
+                                  borderRadius: 9, border: '1px solid var(--line-soft)', background: 'var(--surface-1)',
+                                  cursor: googleBusy ? 'wait' : 'pointer', textAlign: 'left',
+                                }}
+                              >
+                                <span style={{ width: 28, height: 28, borderRadius: 7, background: 'var(--canvas)', border: '1px solid var(--line-soft)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                                  {busy ? <Loader2 size={14} className="animate-spin" /> : <Icon size={15} color={svc.color} />}
+                                </span>
+                                <div style={{ minWidth: 0, flex: 1 }}>
+                                  <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--ink)' }}>{svc.name}</div>
+                                  <div style={{ fontSize: 11, color: 'var(--ink-3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{svc.desc}</div>
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
                       )}
                     </div>
-                  </div>
-                  {googleConnected && (
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 10 }}>
-                      {GOOGLE_SERVICES.map(svc => {
-                        const Icon = svc.icon;
-                        const busy = googleBusy === svc.id;
-                        return (
-                          <button
-                            key={svc.id}
-                            type="button"
-                            data-ui-control=""
-                            disabled={Boolean(googleBusy)}
-                            onClick={() => { void runGoogleService(svc.id); }}
-                            style={{
-                              display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px',
-                              borderRadius: 9, border: '1px solid var(--line-soft)', background: 'var(--surface-1)',
-                              cursor: googleBusy ? 'wait' : 'pointer', textAlign: 'left',
-                            }}
-                          >
-                            <span style={{ width: 28, height: 28, borderRadius: 7, background: 'var(--canvas)', border: '1px solid var(--line-soft)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                              {busy ? <Loader2 size={14} className="animate-spin" /> : <Icon size={15} color={svc.color} />}
-                            </span>
-                            <div style={{ minWidth: 0, flex: 1 }}>
-                              <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--ink)' }}>{svc.name}</div>
-                              <div style={{ fontSize: 11, color: 'var(--ink-3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{svc.desc}</div>
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
+                  );
+                })()}
 
                 {/* Red y proxy de Música */}
                 <MusicConnectionSettings />
@@ -1694,6 +1823,7 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
             {/* MÚSICA */}
             {activeTab === 'musica' && (
               <section style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+                <YouTubeAccountSettings />
                 <MusicConnectionSettings/>
                 {/* Audio Format */}
                 <div className="bento-card" style={{ padding: '24px', border: '1px solid var(--border-subtle)' }}>
@@ -2457,7 +2587,7 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
 
       {/* Google Connect Modal */}
       {showGoogleModal && typeof document !== 'undefined' && createPortal(
-        <div style={{ position: 'fixed', inset: 0, zIndex: 9700, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(5, 6, 9, 0.62)', backdropFilter: 'blur(8px)', padding: 16 }} onClick={() => setShowGoogleModal(false)}>
+        <div style={{ position: 'fixed', inset: 0, zIndex: 9700, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(5, 6, 9, 0.62)', backdropFilter: 'blur(8px)', padding: 16 }} onClick={closeGoogleModal}>
           <div className="bento-card" role="dialog" aria-modal="true" aria-label="Conectar con Google" style={{ width: '100%', maxWidth: 420, padding: '24px 26px', borderRadius: 14, border: '1px solid var(--line-strong)', background: 'var(--canvas)', boxShadow: '0 24px 68px rgba(0, 0, 0, 0.48)' }} onClick={e => e.stopPropagation()}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 18 }}>
               <h2 style={{ fontSize: 16.5, fontWeight: 650, color: 'var(--text-primary)', fontFamily: 'var(--font-heading)', display: 'flex', alignItems: 'center', gap: 10, margin: 0 }}>
@@ -2469,7 +2599,7 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
                 </svg>
                 Conectar con Google
               </h2>
-              <button data-ui-control="" aria-label="Cerrar" onClick={() => setShowGoogleModal(false)} style={{ width: 28, height: 28, borderRadius: 6, background: 'transparent', border: '1px solid var(--line)', color: 'var(--ink-3)', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}><X size={15} /></button>
+              <button data-ui-control="" aria-label="Cerrar" onClick={closeGoogleModal} style={{ width: 28, height: 28, borderRadius: 6, background: 'transparent', border: '1px solid var(--line)', color: 'var(--ink-3)', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}><X size={15} /></button>
             </div>
 
             {googleProfile ? (
@@ -2497,12 +2627,24 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
                 <p style={{ fontSize: 12.5, color: 'var(--text-tertiary)', lineHeight: 1.5, margin: 0 }}>
                   Conecta tu cuenta de Google para usar tu identidad en West.
                 </p>
-                <button data-ui-control="" className="btn-primary" onClick={handleGoogleSignIn} style={{ width: '100%', height: 36, fontSize: 12.5, fontWeight: 600, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+                <button data-ui-control="" className="btn-primary" disabled={!!googleBusy} onClick={handleGoogleSignIn} style={{ width: '100%', height: 36, fontSize: 12.5, fontWeight: 600, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
                   <svg viewBox="0 0 24 24" style={{ width: 16, height: 16 }}>
                     <path fill="currentColor" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.1z"/>
                   </svg>
-                  Iniciar sesión con Google
+                  {googleBusy === 'sign-in' ? 'Esperando a Google…' : 'Iniciar sesión con Google'}
                 </button>
+                {isGoogleAuthBusy && (
+                  <button
+                    type="button"
+                    data-ui-control=""
+                    className="btn-secondary"
+                    aria-label="Cancelar inicio de sesión con Google"
+                    onClick={() => void handleCancelGoogleAuth()}
+                    style={{ width: '100%', height: 34, fontSize: 12 }}
+                  >
+                    Cancelar
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -3364,5 +3506,3 @@ function InicioSettingsSection({ onOpenGridEditor }: { onOpenGridEditor?: () => 
     </section>
   );
 }
-
-

@@ -51,6 +51,9 @@
 .study-activity-heading > div { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 9px; }
 .study-activity-heading h2 { font-size:13px; margin:0; color:var(--ink); }
 .study-activity-heading span, .study-activity-empty { font-size:11px; color:var(--ink-2); }
+[data-study-activity-empty] { display:flex; align-items:center; justify-content:center; gap:10px; min-height:70px; padding:10px; border-top:1px solid var(--line); }
+[data-study-activity-empty] > svg { flex:none; color:var(--ink-2); }
+[data-study-activity-empty] strong { display:block; margin-bottom:3px; color:var(--ink); font-size:12px; font-weight:560; }
 .study-activity-heading button { flex:none; min-height:26px; padding-inline:8px; font-size:11px; }
 .study-activity-list { display:grid; margin:0; padding:0; list-style:none; }
 .study-activity-list li { display:grid; grid-template-columns:14px minmax(0,1fr) auto minmax(27px,14%) auto; align-items:center; gap:8px; padding:8px 2px; font-size:11px; font-variant-numeric:tabular-nums; border-bottom:1px solid var(--line-soft); }

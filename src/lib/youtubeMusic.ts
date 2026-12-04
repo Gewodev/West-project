@@ -1,13 +1,19 @@
 import {filterArtistCatalog,orderArtistSongs} from './artistCatalog';
 import {creditedArtist,artistKey} from './artistIdentity';
 import {recordingUnavailable} from './recordingAvailability';
-import {musicRecommendationSeeds} from './musicPreferences';
+import {CURATED_GENRE_BUCKETS,inferUserTasteProfile,musicRecommendationSeeds,rankMusicRecommendations,readMusicSearchMemory,scoreMoodLabelAffinity} from './musicPreferences';
 import {catalogFetch} from './musicNetwork';
 import type {Track} from '../store/AppContext';
-import {musicRelevance,cleanMusicQuery,curateSongs,musicPlayCount,nonMusicTitle} from './musicSearch';
+import {musicRelevance,cleanMusicQuery,curateSongs,musicPlayCount,nonMusicTitle,musicText} from './musicSearch';
+import {extractArtistAndTitleFromYouTube,isJunkUploaderArtist} from './trackMetadataEnrich';
 export type MusicSong={id:string;title:string;artist:string;artistId?:string;artistIds?:string[];album?:string;albumId?:string;duration:number;cover:string;provider:'youtube';playCount?:number};
 export type MusicEntity={id:string;name:string;artist:string;cover:string;listeners?:number;kind:'artist'|'album'};
 export type MusicResult={songs:MusicSong[];artists:MusicEntity[];albums:MusicEntity[];continuation?:string;correction?:string};
+export type YtmExploreAlbum={id:string;title:string;artist:string;subtitle:string;cover:string;kind:'album'|'playlist'};
+export type YtmExploreMood={label:string;browseId:string;params?:string;accent:string;subtitle?:string;personalized?:boolean;query?:string;seedArtists?:string[]};
+export type YtmExploreFeed={quickPicks:MusicSong[];newReleases:YtmExploreAlbum[];trending:MusicSong[];moods:YtmExploreMood[];newVideos:MusicSong[];fetchedAt:number};
+export type PersonalizedExploreShelf={id:string;title:string;subtitle?:string;artistName?:string;artistAvatar?:string;songs:MusicSong[]};
+export type PersonalizedExploreFeed={forYou:MusicSong[];artistShelves:PersonalizedExploreShelf[];moods:YtmExploreMood[];seedArtists:string[];rotation:number;updatedAt:number};
 let session:Promise<any>|undefined;
 const searchInFlight=new Map<string,Promise<MusicResult>>();
 const sessions=new Map<string,any>(),cache=new Map<string,{time:number;value:MusicResult}>();
@@ -65,7 +71,25 @@ async function parsed(page:any,query='',fragment=false):Promise<MusicResult>{con
  if(page.has_continuation&&page.getContinuation){const key=crypto.randomUUID();if(sessions.size>=10)sessions.delete(sessions.keys().next().value!);sessions.set(key,{page,query});result.continuation=key;}
  return result;
 }
-async function searchCatalogOperation(query:string,kind:'all'|'song'|'artist'|'album'='all',signal?:AbortSignal,refresh=false):Promise<MusicResult>{query=cleanMusicQuery(query);const key=kind+':'+query.trim(),hit=cache.get(key);if(hit&&!refresh&&Date.now()-hit.time<600000&&continuationAvailable(hit.value.continuation))return hit.value;const yt=await client();if(signal?.aborted)throw new DOMException('Cancelado','AbortError');const page=await yt.music.search(query.trim().slice(0,200),{type:kind});if(signal?.aborted)throw new DOMException('Cancelado','AbortError');const value=await parsed(page,query);if(kind==='all'){const songResult=await searchMusicCatalog(query,'song',signal);value.songs=songResult.songs;value.continuation=songResult.continuation;value.artists.sort((a,b)=>musicRelevance(query,b.name,'')-musicRelevance(query,a.name,'')||value.songs.filter(s=>s.artistId===b.id).length-value.songs.filter(s=>s.artistId===a.id).length);}if(cache.size>=20)cache.delete(cache.keys().next().value!);cache.set(key,{time:Date.now(),value});return value;}
+async function searchCatalogOperation(query:string,kind:'all'|'song'|'artist'|'album'='all',signal?:AbortSignal,refresh=false):Promise<MusicResult>{
+ query=cleanMusicQuery(query);const key=kind+':'+query,hit=cache.get(key);
+ if(hit&&!refresh&&Date.now()-hit.time<600000&&continuationAvailable(hit.value.continuation))return hit.value;
+ const yt=await client();signal?.throwIfAborted();
+ const page=await yt.music.search(query.slice(0,200),{type:kind});signal?.throwIfAborted();
+ const value=await parsed(page,query);
+ if(kind==='all'){
+  const songs=await searchMusicCatalog(query,'song',signal).catch(()=>null);
+  signal?.throwIfAborted();
+  if(songs){
+   const unique=new Map([...songs.songs,...value.songs].map(song=>[song.id,song]));
+   value.songs=curateSongs([...unique.values()],query);
+   value.continuation=songs.continuation||value.continuation;
+  }
+  value.artists.sort((a,b)=>musicRelevance(query,b.name,'')-musicRelevance(query,a.name,''));
+ }
+ if(cache.size>=20)cache.delete(cache.keys().next().value!);cache.set(key,{time:Date.now(),value});
+ return value;
+}
 /** Share identical lookups; cancelling one subscriber never cancels another. */
 export async function searchMusicCatalog(query:string,kind:'all'|'song'|'artist'|'album'='all',signal?:AbortSignal,refresh=false):Promise<MusicResult>{
  query=cleanMusicQuery(query);if(signal?.aborted)throw new DOMException('Cancelado','AbortError');
@@ -185,4 +209,581 @@ export async function discoverArtists(preferences:{tracks:Track[];history?:strin
  if(!succeeded)throw Error('No se pudo consultar el catálogo de artistas. Revisa la conexión o vuelve a intentarlo.');
  const exact=explicit?[...artists.values()].filter(artist=>sameName(artist.name,explicit)):[],exactKnown=exact.filter(artist=>artist.listeners===undefined||artist.listeners>=1000);const list=(exact.length?(exactKnown.length?exactKnown:exact):[...artists.values()]).filter(artist=>explicit||artist.listeners===undefined||artist.listeners>=1000);if(!explicit)list.sort((a,b)=>Number(seeds.some(seed=>artistKey(seed)===artistKey(b.name)))-Number(seeds.some(seed=>artistKey(seed)===artistKey(a.name)))||(b.listeners||0)-(a.listeners||0));if(explicit)list.sort((a,b)=>Number(artistKey(b.name)===artistKey(explicit))-Number(artistKey(a.name)===artistKey(explicit))||musicRelevance(explicit,b.name,'')-musicRelevance(explicit,a.name,''));
  return {songs:[...songs.values()],artists:list.slice(0,18),albums:[]};
+}
+
+
+const YTM_MOOD_ACCENTS=['#ef233c','#06b6d4','#f59e0b','#16a34a','#8b5cf6','#ec4899','#3b82f6','#14b8a6','#f97316','#84cc16'];
+const ytmMoodCache=new Map<string,{at:number;value:{playlists:YtmExploreAlbum[];songs:MusicSong[]}}>();
+const ytmCollectionCache=new Map<string,{at:number;songs:MusicSong[]}>();
+let exploreCache:{at:number;value:YtmExploreFeed}|undefined;
+
+function rawThumbUrl(node:any,videoId?:string):string{
+ const raw=node?.thumbnail?.contents||node?.thumbnail||node?.thumbnails||[];
+ const list=Array.isArray(raw)?raw:[];
+ const picked=[...list].filter((x:any)=>typeof x?.url==='string'&&x.url.startsWith('http')).sort((a:any,b:any)=>(b.width||0)-(a.width||0))[0]?.url||'';
+ if(picked&&!isAvatarUrl(picked))return picked.replace(/=w\d+[^?]*/,'=w544-h544-l90-rj');
+ if(videoId&&/^[\w-]{11}$/.test(videoId))return `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+ return '';
+}
+
+function cleanBulletMeta(raw:string):string{
+ return raw.split('•').map(s=>s.replace(/\b(?:álbum|album|single|ep|vídeo|video|lista de reproducción|playlist|youtube music|\d[\d.,\s]*[MK]?\s*(?:de\s+)?(?:visualizaciones|views|reproducciones))\b/gi,'').trim()).filter(Boolean).join(', ');
+}
+
+function nodeArtistText(node:any):{artist:string;artistId?:string;artistIds?:string[]}{
+ const creds=(node?.artists?.length?node.artists:node?.authors?.length?node.authors:[]).filter((a:any)=>a?.name);
+ if(creds.length){
+  return {
+   artist:creds.map((a:any)=>a.name).join(', '),
+   artistId:creds[0]?.channel_id||creds[0]?.endpoint?.payload?.browseId,
+   artistIds:creds.map((a:any)=>a.channel_id||a.endpoint?.payload?.browseId).filter((id:unknown)=>typeof id==='string'),
+  };
+ }
+ const flex1=title(node?.flex_columns?.[1]?.title);
+ const sub=title(node?.subtitle);
+ const candidate=cleanBulletMeta(flex1||sub);
+ return {artist:candidate||'YouTube Music'};
+}
+
+function nodeToPlayableSong(node:any):MusicSong|null{
+ const id=String(node?.id||node?.endpoint?.payload?.videoId||node?.overlay?.content?.endpoint?.payload?.videoId||'').trim();
+ if(!/^[\w-]{11}$/.test(id)||recordingUnavailable(id))return null;
+ const rawTitle=title(node?.title||node?.flex_columns?.[0]?.title||node?.name).trim();
+ if(!rawTitle||nonMusicTitle(rawTitle,node?.album?.name))return null;
+ const meta=nodeArtistText(node);
+ const parsedMeta=extractArtistAndTitleFromYouTube(rawTitle,meta.artist);
+ const duration=Number(node?.duration?.seconds||0);
+ const coverUrl=rawThumbUrl(node,id);
+ if(!coverUrl)return null;
+ return {
+  id,
+  title:parsedMeta.title||rawTitle,
+  artist:parsedMeta.artist||meta.artist,
+  artistId:meta.artistId,
+  artistIds:meta.artistIds,
+  album:title(node?.album?.name)||undefined,
+  albumId:node?.album?.id||undefined,
+  duration,
+  cover:coverUrl,
+  provider:'youtube',
+  playCount:catalogPlays(node),
+ };
+}
+
+export async function fetchYouTubeMusicExplore(
+ preferences:{tracks:Track[];history?:string[];playCounts?:Record<string,number>},
+ signal?:AbortSignal,
+):Promise<YtmExploreFeed>{
+ if(exploreCache&&Date.now()-exploreCache.at<900_000)return exploreCache.value;
+ const yt=await client();
+ signal?.throwIfAborted();
+ const [exploreRes,recsRes,homeRes]=await Promise.allSettled([
+  yt.music.getExplore(),
+  musicRecommendations(preferences.tracks,preferences.history,preferences.playCounts,signal),
+  yt.music.getHomeFeed().catch(()=>null),
+ ]);
+ signal?.throwIfAborted();
+ if(exploreRes.status==='rejected'&&recsRes.status==='rejected'){
+  throw Error('No se pudo cargar Explorar de YouTube Music.');
+ }
+
+ const explore=exploreRes.status==='fulfilled'?exploreRes.value:null;
+ const sections:any[]=Array.isArray(explore?.sections)?explore.sections:[];
+ const newReleases:YtmExploreAlbum[]=[];
+ const trending:MusicSong[]=[];
+ const moods:YtmExploreMood[]=[];
+ const newVideos:MusicSong[]=[];
+ const seenRel=new Set<string>(),seenTrend=new Set<string>(),seenVid=new Set<string>();
+
+ for(const section of sections){
+  const heading=title(section?.header?.title||section?.title).toLowerCase();
+  const items:any[]=Array.isArray(section?.contents)?section.contents:Array.isArray(section?.items)?section.items:[];
+  if(/ánimo|animo|géneros|generos|moods|genres/.test(heading)){
+   items.forEach((btn:any,idx:number)=>{
+    const label=title(btn?.button_text||btn?.title).trim();
+    const browseId=String(btn?.endpoint?.payload?.browseId||'').trim();
+    const params=typeof btn?.endpoint?.payload?.params==='string'?btn.endpoint.payload.params:undefined;
+    if(label&&browseId&&moods.length<24){
+     moods.push({label,browseId,params,accent:YTM_MOOD_ACCENTS[idx%YTM_MOOD_ACCENTS.length]});
+    }
+   });
+   continue;
+  }
+  if(/álbum|album|single|lanzamiento|release/.test(heading)){
+   for(const it of items){
+    const bid=String(it?.endpoint?.payload?.browseId||it?.id||'').trim();
+    const name=title(it?.title||it?.name).trim();
+    if(!bid||!name||seenRel.has(bid))continue;
+    seenRel.add(bid);
+    const kind:'album'|'playlist'=/^(VL|PL|RDCLAK)/.test(bid)?'playlist':'album';
+    const meta=nodeArtistText(it);
+    const sub=title(it?.subtitle).trim();
+    const coverImg=rawThumbUrl(it);
+    if(coverImg)newReleases.push({id:bid,title:name,artist:meta.artist,subtitle:sub||(kind==='album'?'Álbum':'Lista'),cover:coverImg,kind});
+   }
+   continue;
+  }
+  if(/tendencia|chart|trending|popular/.test(heading)){
+   for(const it of items){
+    const song=nodeToPlayableSong(it);
+    if(song&&!seenTrend.has(song.id)){seenTrend.add(song.id);trending.push(song);}
+   }
+   continue;
+  }
+  if(/v[ií]deo|music video/.test(heading)){
+   for(const it of items){
+    const song=nodeToPlayableSong(it);
+    if(song&&!seenVid.has(song.id)){seenVid.add(song.id);newVideos.push(song);}
+   }
+  }
+ }
+
+ const quickMap=new Map<string,MusicSong>();
+ if(homeRes.status==='fulfilled'&&homeRes.value?.sections){
+  for(const sec of homeRes.value.sections){
+   for(const it of (sec?.contents||sec?.items||[])){
+    const song=nodeToPlayableSong(it);
+    if(song&&!quickMap.has(song.id))quickMap.set(song.id,song);
+    if(quickMap.size>=12)break;
+   }
+   if(quickMap.size>=12)break;
+  }
+ }
+ if(recsRes.status==='fulfilled'){
+  for(const song of recsRes.value.songs){
+   if(!quickMap.has(song.id))quickMap.set(song.id,song);
+   if(quickMap.size>=20)break;
+  }
+ }
+ const feed:YtmExploreFeed={
+  quickPicks:[...quickMap.values()].slice(0,16),
+  newReleases:newReleases.slice(0,16),
+  trending:trending.slice(0,16),
+  moods,
+  newVideos:newVideos.slice(0,16),
+  fetchedAt:Date.now(),
+ };
+ exploreCache={at:Date.now(),value:feed};
+ return feed;
+}
+
+export async function fetchYouTubeMusicMoodCategory(
+ browseId:string,
+ params?:string,
+ signal?:AbortSignal,
+):Promise<{playlists:YtmExploreAlbum[];songs:MusicSong[]}>{
+ const key=`${browseId}:${params||''}`;
+ const hit=ytmMoodCache.get(key);
+ if(hit&&Date.now()-hit.at<900_000)return hit.value;
+ const yt=await client();
+ signal?.throwIfAborted();
+ const page=await yt.actions.execute('/browse',{browseId,...(params?{params}:{}),client:'YTMUSIC',parse:true});
+ signal?.throwIfAborted();
+ const {YTNodes}=await import('youtubei.js/web.bundle');
+ const memo=page?.contents_memo;
+ const twoRows:any[]=memo?.getType?.(YTNodes.MusicTwoRowItem)||[];
+ const listRows:any[]=memo?.getType?.(YTNodes.MusicResponsiveListItem)||[];
+ const playlists:YtmExploreAlbum[]=[];
+ const seenPl=new Set<string>();
+ for(const row of twoRows){
+  const bid=String(row?.endpoint?.payload?.browseId||row?.id||'').trim();
+  const name=title(row?.title||row?.name).trim();
+  if(!bid||!name||seenPl.has(bid))continue;
+  if(!/^(VL|PL|RDCLAK|MPRE)/.test(bid))continue;
+  seenPl.add(bid);
+  const coverImg=rawThumbUrl(row);
+  const kind:'album'|'playlist'=bid.startsWith('MPRE')?'album':'playlist';
+  playlists.push({
+   id:bid,
+   title:name,
+   artist:cleanBulletMeta(title(row?.subtitle))||'YouTube Music',
+   subtitle:title(row?.subtitle)||'Lista de YouTube Music',
+   cover:coverImg,
+   kind,
+  });
+ }
+ const songs:MusicSong[]=[];
+ const seenSongs=new Set<string>();
+ for(const row of listRows){
+  const song=nodeToPlayableSong(row);
+  if(song&&!seenSongs.has(song.id)){seenSongs.add(song.id);songs.push(song);}
+ }
+ const value={playlists:playlists.slice(0,30),songs:songs.slice(0,30)};
+ if(ytmMoodCache.size>=24)ytmMoodCache.delete(ytmMoodCache.keys().next().value!);
+ ytmMoodCache.set(key,{at:Date.now(),value});
+ return value;
+}
+
+export async function fetchYouTubeMusicCollectionTracks(
+ id:string,
+ kind:'album'|'playlist',
+ fallbackCover='',
+ fallbackArtist='',
+ signal?:AbortSignal,
+):Promise<MusicSong[]>{
+ const cleanId=id.trim();
+ if(!/^(?:VL|PL|RD|OL|UU|LL|MPRE)[\w-]{2,120}$/.test(cleanId))throw Error('Colección no válida.');
+ const cacheKey=`${kind}:${cleanId}`;
+ const hit=ytmCollectionCache.get(cacheKey);
+ if(hit&&Date.now()-hit.at<900_000)return hit.songs;
+ const yt=await client();
+ signal?.throwIfAborted();
+ let rawRows:any[]=[];
+ let headerArtist=fallbackArtist;
+ let headerCover=fallbackCover;
+ if(kind==='album'||cleanId.startsWith('MPRE')){
+  const al=await yt.music.getAlbum(cleanId);
+  signal?.throwIfAborted();
+  rawRows=Array.isArray(al?.contents)?al.contents:[];
+  const headerSubtitle=cleanBulletMeta(title((al as any)?.header?.subtitle));
+  if(!headerArtist&&headerSubtitle)headerArtist=headerSubtitle;
+  const hThumb=rawThumbUrl((al as any)?.header);
+  if(hThumb)headerCover=hThumb;
+ }else{
+  const pl=await yt.music.getPlaylist(cleanId);
+  signal?.throwIfAborted();
+  rawRows=Array.isArray(pl?.items)?pl.items:Array.isArray((pl as any)?.contents)?(pl as any).contents:[];
+ }
+ const songs:MusicSong[]=[];
+ const seen=new Set<string>();
+ for(const row of rawRows){
+  const song=nodeToPlayableSong({
+   ...row,
+   artists:row?.artists?.length?row.artists:row?.authors?.length?row.authors:headerArtist?[{name:headerArtist}]:undefined,
+  });
+  if(!song||seen.has(song.id))continue;
+  seen.add(song.id);
+  songs.push({...song,cover:song.cover||headerCover});
+ }
+ if(ytmCollectionCache.size>=30)ytmCollectionCache.delete(ytmCollectionCache.keys().next().value!);
+ ytmCollectionCache.set(cacheKey,{at:Date.now(),songs});
+ return songs;
+}
+
+let cachedExploreMoods:{at:number;moods:YtmExploreMood[]}|undefined;
+
+async function fetchMoodChipsOnly(signal?:AbortSignal):Promise<YtmExploreMood[]>{
+ if(cachedExploreMoods&&Date.now()-cachedExploreMoods.at<3600_000)return cachedExploreMoods.moods;
+ const yt=await client();
+ signal?.throwIfAborted();
+ const explore=await yt.music.getExplore();
+ signal?.throwIfAborted();
+ const sections:any[]=Array.isArray(explore?.sections)?explore.sections:[];
+ const moods:YtmExploreMood[]=[];
+ for(const section of sections){
+  const heading=title(section?.header?.title||section?.title).toLowerCase();
+  if(!/ánimo|animo|géneros|generos|moods|genres/.test(heading))continue;
+  const items:any[]=Array.isArray(section?.contents)?section.contents:Array.isArray(section?.items)?section.items:[];
+  items.forEach((btn:any,idx:number)=>{
+   const label=title(btn?.button_text||btn?.title).trim();
+   const browseId=String(btn?.endpoint?.payload?.browseId||'').trim();
+   const params=typeof btn?.endpoint?.payload?.params==='string'?btn.endpoint.payload.params:undefined;
+   if(label&&browseId&&moods.length<18){
+    moods.push({label,browseId,params,accent:YTM_MOOD_ACCENTS[idx%YTM_MOOD_ACCENTS.length]});
+   }
+  });
+ }
+ cachedExploreMoods={at:Date.now(),moods};
+ return moods;
+}
+
+function songRecordingKey(song:Pick<MusicSong,'title'|'artist'>):string{
+ return `${cleanMusicQuery(song.title)}|${artistKey(song.artist)}`;
+}
+
+function preferHigherQualitySong(a:MusicSong,b:MusicSong):MusicSong{
+ const score=(s:MusicSong)=>
+  (s.cover&&!s.cover.includes('i.ytimg.com')?10:0)+
+  Math.min(5,Math.log10(1+(s.playCount||0)))+
+  (s.duration>=60&&s.duration<=420?1:0);
+ return score(b)>score(a)?b:a;
+}
+
+export async function fetchPersonalizedYouTubeExplore(
+ preferences:{
+  tracks:Track[];
+  history?:string[];
+  playCounts?:Record<string,number>;
+  linkedItems?:Array<{id?:string;title:string;artist:string;isFavorite?:boolean;avatar?:string}>;
+  savedArtists?:Array<{name:string;imageUrl?:string}>;
+ },
+ rotationSeed=0,
+ signal?:AbortSignal,
+):Promise<PersonalizedExploreFeed>{
+ const avatarByArtist=new Map<string,string>();
+ for(const sa of preferences.savedArtists||[]){
+  const ak=artistKey(sa.name);
+  if(ak&&sa.imageUrl&&!avatarByArtist.has(ak))avatarByArtist.set(ak,sa.imageUrl);
+ }
+ for(const li of preferences.linkedItems||[]){
+  const ak=artistKey(li.artist);
+  if(ak&&li.avatar&&!avatarByArtist.has(ak))avatarByArtist.set(ak,li.avatar);
+ }
+
+ const mergedTracks:Track[]=[...preferences.tracks];
+ const seenKeys=new Set(mergedTracks.map(t=>`${musicText(t.title)}|${musicText(t.artist)}`));
+ for(const li of preferences.linkedItems||[]){
+  const parsed=extractArtistAndTitleFromYouTube(li.title,li.artist);
+  if(!parsed.artist||isJunkUploaderArtist(parsed.artist))continue;
+  const k=`${musicText(parsed.title)}|${musicText(parsed.artist)}`;
+  if(seenKeys.has(k))continue;
+  seenKeys.add(k);
+  mergedTracks.push({
+   id:`linked_${li.id||mergedTracks.length}`,
+   title:parsed.title,
+   artist:parsed.artist,
+   source:'youtube',
+   url:li.id?`https://www.youtube.com/watch?v=${li.id}`:'',
+   duration:180,
+   isFavorite:Boolean(li.isFavorite),
+   listenedTime:li.isFavorite?420:120,
+   librarySaved:true,
+  });
+ }
+
+ const mergedPrefs={
+  tracks:mergedTracks,
+  history:preferences.history,
+  playCounts:preferences.playCounts,
+  savedArtists:(preferences.savedArtists||[]).map(a=>a.name),
+ };
+ const searches=readMusicSearchMemory();
+ const profile=inferUserTasteProfile(mergedPrefs,searches);
+ const rawSeeds=musicRecommendationSeeds(mergedPrefs,searches);
+
+ const candidateSeeds:string[]=[];
+ const seenSeed=new Set<string>();
+ const pushSeed=(s?:string)=>{
+  const clean=String(s||'').trim();
+  if(!clean||isJunkUploaderArtist(clean))return;
+  const k=cleanMusicQuery(clean);
+  if(!k||seenSeed.has(k))return;
+  seenSeed.add(k);
+  candidateSeeds.push(clean);
+ };
+ for(const a of profile.topArtists)pushSeed(a.name);
+ for(const s of rawSeeds)pushSeed(s);
+ for(const s of searches)pushSeed(s.query);
+ if(candidateSeeds.length<3){
+  for(const b of profile.genreBuckets){
+   if(b.personalized)pushSeed(b.query);
+  }
+ }
+
+ const step=Math.max(0,Math.floor(rotationSeed));
+ const rotate=<T,>(arr:T[],offset:number):T[]=>arr.length<=1?arr:[...arr.slice(offset%arr.length),...arr.slice(0,offset%arr.length)];
+ const rotatedSeeds=rotate(candidateSeeds,step*2);
+ const activeSeeds=rotatedSeeds.slice(0,5);
+ const rankedArtistNames=profile.topArtists.map(a=>a.name).filter(name=>!isJunkUploaderArtist(name));
+ const shelfArtistPool=rotate(rankedArtistNames,step).slice(0,3);
+
+ const [seedResults,moodResult]=await Promise.all([
+  Promise.allSettled(
+   (activeSeeds.length?activeSeeds:['música recomendada']).map(q=>searchMusicCatalog(q,'song',signal,step>0))
+  ),
+  fetchMoodChipsOnly(signal).catch(()=>[] as YtmExploreMood[]),
+ ]);
+ signal?.throwIfAborted();
+
+ const byId=new Map<string,MusicSong>();
+ const byRecording=new Map<string,MusicSong>();
+ for(const r of seedResults){
+  if(r.status!=='fulfilled')continue;
+  for(const song of r.value.songs){
+   if(!song?.id||recordingUnavailable(song.id)||nonMusicTitle(song.title,song.album))continue;
+   if(isJunkUploaderArtist(song.artist))continue;
+   if(!byId.has(song.id))byId.set(song.id,song);
+   const rKey=songRecordingKey(song);
+   if(rKey&&rKey!=='|'){
+    const prev=byRecording.get(rKey);
+    byRecording.set(rKey,prev?preferHigherQualitySong(prev,song):song);
+   }
+  }
+ }
+ const uniqueSongs=byRecording.size?[...byRecording.values()]:[...byId.values()];
+
+ const curated=curateSongs(uniqueSongs);
+ const ranked=rankMusicRecommendations(curated,mergedPrefs,searches);
+ if(!ranked.length){
+  throw Error('No se pudieron cargar recomendaciones personalizadas.');
+ }
+
+ // Balance For You carousel across top artists + fresh discoveries (up to 16 tracks)
+ const startIdx=ranked.length>16?(step*6)%ranked.length:0;
+ const cycled=[...ranked.slice(startIdx),...ranked.slice(0,startIdx)];
+ const perArtist=new Map<string,number>();
+ const forYou:MusicSong[]=[];
+ const forYouKeys=new Set<string>();
+ for(const song of cycled){
+  const ak=artistKey(song.artist)||song.id;
+  const rKey=songRecordingKey(song);
+  if((perArtist.get(ak)||0)>=2||forYouKeys.has(rKey))continue;
+  perArtist.set(ak,(perArtist.get(ak)||0)+1);
+  forYouKeys.add(rKey);
+  forYou.push(song);
+  if(forYou.length>=16)break;
+ }
+
+ // Up to 3 artist carousels, up to 12 tracks each, prioritizing tracks not shown in For You
+ const forYouIds=new Set(forYou.map(s=>s.id));
+ const artistShelves:PersonalizedExploreShelf[]=[];
+ for(let i=0;i<shelfArtistPool.length;i++){
+  const artistName=shelfArtistPool[i];
+  const ak=artistKey(artistName);
+  const matching=ranked.filter(s=>creditedArtist(s.artist,artistName)||artistKey(s.artist)===ak);
+  const shelfOffset=matching.length>8?(step*3)%matching.length:0;
+  const rotMatch=[...matching.slice(shelfOffset),...matching.slice(0,shelfOffset)];
+  const freshFirst=rotMatch.filter(s=>!forYouIds.has(s.id));
+  const picked=(freshFirst.length>=4?freshFirst:[...freshFirst,...rotMatch.filter(s=>forYouIds.has(s.id))]).slice(0,12);
+  if(picked.length>0){
+   artistShelves.push({
+    id:`shelf_${i}_${ak}`,
+    title:`Porque escuchas a ${artistName}`,
+    subtitle:'Mezcla basada en tu historial y favoritas',
+    artistName,
+    artistAvatar:avatarByArtist.get(ak),
+    songs:picked,
+   });
+  }
+ }
+
+ // Build personalized-first Genres & Moods cards (up to 12)
+ const moodsOut:YtmExploreMood[]=[];
+ const seenMoodLabels=new Set<string>();
+ const consumedOfficial=new Set<string>();
+
+ const findOfficialForBucket=(bucketId:string,bucketLabel:string):YtmExploreMood|undefined=>{
+  const def=CURATED_GENRE_BUCKETS.find(b=>b.id===bucketId);
+  return moodResult.find(chip=>{
+   const key=musicText(chip.label);
+   if(!key||consumedOfficial.has(key))return false;
+   if(musicText(bucketLabel)===key||key.includes(musicText(bucketLabel))||musicText(bucketLabel).includes(key))return true;
+   return Boolean(def?.keywords.some(kw=>{
+    const nk=musicText(kw);
+    return nk&&(key===nk||` ${key} `.includes(` ${nk} `));
+   }));
+  });
+ };
+
+ for(const bucket of profile.genreBuckets.filter(b=>b.personalized).slice(0,5)){
+  const official=findOfficialForBucket(bucket.id,bucket.label);
+  const labelKey=musicText(bucket.label);
+  if(seenMoodLabels.has(labelKey))continue;
+  seenMoodLabels.add(labelKey);
+  if(official)consumedOfficial.add(musicText(official.label));
+  moodsOut.push({
+   label:bucket.label,
+   browseId:official?.browseId||`west_genre:${bucket.id}`,
+   params:official?.params,
+   accent:bucket.accent,
+   subtitle:bucket.subtitle,
+   personalized:true,
+   query:bucket.query,
+   seedArtists:bucket.matchedArtists,
+  });
+ }
+
+ const scoredOfficial=moodResult
+  .filter(m=>!consumedOfficial.has(musicText(m.label)))
+  .map((m,idx)=>({chip:m,idx,affinity:scoreMoodLabelAffinity(m.label,profile)}))
+  .sort((a,b)=>b.affinity.score-a.affinity.score||a.idx-b.idx);
+
+ for(const entry of scoredOfficial){
+  if(moodsOut.length>=12)break;
+  const key=musicText(entry.chip.label);
+  if(!key||seenMoodLabels.has(key))continue;
+  seenMoodLabels.add(key);
+  const isPers=entry.affinity.score>=2.2;
+  const matched=entry.affinity.matchedArtists;
+  moodsOut.push({
+   ...entry.chip,
+   personalized:isPers,
+   subtitle:isPers
+    ?(matched.length>=2?`Por ${matched[0]} y ${matched[1]}`:matched[0]?`Según tu gusto en ${matched[0]}`:'Afín a tu historial musical')
+    :'Listas y mezclas de YouTube Music',
+   query:entry.chip.label,
+   seedArtists:matched,
+  });
+ }
+
+ for(const bucket of profile.genreBuckets){
+  if(moodsOut.length>=12)break;
+  const key=musicText(bucket.label);
+  if(!key||seenMoodLabels.has(key))continue;
+  seenMoodLabels.add(key);
+  moodsOut.push({
+   label:bucket.label,
+   browseId:`west_genre:${bucket.id}`,
+   accent:bucket.accent,
+   subtitle:bucket.personalized?bucket.subtitle:'Listas y mezclas curadas',
+   personalized:bucket.personalized,
+   query:bucket.query,
+   seedArtists:bucket.matchedArtists,
+  });
+ }
+
+ moodsOut.sort((a,b)=>Number(Boolean(b.personalized))-Number(Boolean(a.personalized)));
+
+ return {
+  forYou,
+  artistShelves,
+  moods:moodsOut.slice(0,12),
+  seedArtists:activeSeeds.slice(0,3),
+  rotation:step,
+  updatedAt:Date.now(),
+ };
+}
+
+export async function fetchPersonalizedMoodCategory(
+ mood:YtmExploreMood,
+ preferences:{tracks:Track[];history?:string[];playCounts?:Record<string,number>},
+ signal?:AbortSignal,
+):Promise<{playlists:YtmExploreAlbum[];songs:MusicSong[]}>{
+ let playlists:YtmExploreAlbum[]=[];
+ let initialSongs:MusicSong[]=[];
+
+ if(mood.browseId&&!mood.browseId.startsWith('west_genre:')){
+  try{
+   const official=await fetchYouTubeMusicMoodCategory(mood.browseId,mood.params,signal);
+   playlists=official.playlists;
+   initialSongs=official.songs;
+  }catch(err){
+   if(signal?.aborted)throw err;
+  }
+ }
+
+ let catalogSongs:MusicSong[]=[];
+ if(mood.browseId.startsWith('west_genre:')||initialSongs.length<12){
+  const queries=[mood.query||mood.label];
+  if(mood.seedArtists?.length){
+   queries.push(`${mood.label} ${mood.seedArtists[0]}`);
+  }
+  const results=await Promise.allSettled(
+   queries.map(q=>searchMusicCatalog(q,'song',signal))
+  );
+  signal?.throwIfAborted();
+  for(const res of results){
+   if(res.status==='fulfilled'){
+    catalogSongs.push(...res.value.songs);
+   }
+  }
+ }
+
+ const mergedMap=new Map<string,MusicSong>();
+ for(const s of [...initialSongs,...catalogSongs]){
+  if(!s?.id||recordingUnavailable(s.id)||nonMusicTitle(s.title,s.album)||isJunkUploaderArtist(s.artist))continue;
+  const rKey=songRecordingKey(s);
+  if(!mergedMap.has(rKey))mergedMap.set(rKey,s);
+ }
+ const filtered=[...mergedMap.values()];
+ const ranked=filtered.length?rankMusicRecommendations(curateSongs(filtered),preferences):[];
+
+ if(!playlists.length&&!ranked.length){
+  throw Error('No se encontraron canciones para esta categoría en este momento.');
+ }
+
+ return {
+  playlists,
+  songs:ranked.slice(0,36),
+ };
 }

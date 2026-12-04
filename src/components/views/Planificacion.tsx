@@ -39,7 +39,8 @@ import HabitsView from './planificacion/HabitsView';
 import LateralPanel, { SelectedItem } from './planificacion/LateralPanel';
 import { fuzzyMatch } from '../../lib/fuzzy';
 import { safeSet } from '../../lib/safeStorage';
-import { loadPlanner as loadStore, savePlanner as saveStore } from '../../lib/plannerStore';
+import { loadPlanner as loadStore, peekPlanner as peekStore, PLANNER_CHANGED, savePlanner as saveStore } from '../../lib/plannerStore';
+import { dedupePlannerEvents } from '../../lib/google/syncDedupe';
 import {holdAmbientMotion} from '../../lib/ambientMotion';
 import { clearFeaturedEvent } from '../../lib/featuredEvent';
 
@@ -282,19 +283,26 @@ export default function Planificacion() {
   // cuando IndexedDB tardaba más que el retardo de guardado (400 ms).
   useEffect(()=>{const open=()=>{if(sessionStorage.getItem('apheka_open_habits')){sessionStorage.removeItem('apheka_open_habits');setShowHabits(true);setShowScheduleBuilder(false);}};open();window.addEventListener('apheka:open-habits',open);return()=>window.removeEventListener('apheka:open-habits',open);},[]);
   const loadedRef = useRef(false);
+  const savingOwnRef = useRef(false);
 
   useEffect(() => {
     let alive = true;
     void loadStore().then(d => {
       if (!alive) return;
-      setEvents(d.events);
+      const cleaned = dedupePlannerEvents(d.events);
+      setEvents(cleaned.events);
       setClasses(d.classes);
       loadedRef.current = true;
+      if (cleaned.removed > 0) {
+        savingOwnRef.current = true;
+        void saveStore(cleaned.events, d.classes).catch(() => {});
+        savingOwnRef.current = false;
+      }
     }).catch(() => { toast.error('No se pudo cargar el planificador. Vuelve a abrirlo para reintentar; tus datos no se han sobrescrito.'); });
     return () => { alive = false; };
   }, []);
 
-  // Registra los eventos del planificador en el contexto para el sync con Google Calendar
+  // Registra los eventos del planificador en el contexto para referencia rápida
   useEffect(() => {
     if (!loadedRef.current) return;
     setPlanEvents(events.map(e => ({
@@ -304,31 +312,19 @@ export default function Planificacion() {
     })));
   }, [events, setPlanEvents]);
 
-  // Aplica resultados del sync: googleEventIds nuevos + eventos creados en Google
+  // Refresca cuando la sincronización en segundo plano actualiza owa_planner_v3
   useEffect(() => {
-    if (planSyncTick === 0) return;
-    setEvents(prev => {
-      let changed = false;
-      const bridgeIds = new Map(planEvents.map(p => [p.id, p.googleEventId]));
-      let next = prev.map(e => {
-        const gid = bridgeIds.get(e.id);
-        if (gid && !e.googleEventId) { changed = true; return { ...e, googleEventId: gid }; }
-        return e;
-      });
-      const known = new Set(next.map(e => e.googleEventId).filter(Boolean) as string[]);
-      const toAdd = planSyncImports.filter(imp => !!imp.googleEventId && !known.has(imp.googleEventId));
-      if (toAdd.length) {
-        changed = true;
-        next = [...next, ...toAdd.map(imp => ({
-          id: imp.id, title: imp.title, date: imp.date, allDay: !!imp.allDay,
-          startTime: imp.startTime, endTime: imp.endTime, color: imp.color,
-          description: imp.description, googleEventId: imp.googleEventId,
-          repeat: 'none' as const, attachments: [],
-        }))];
-      }
-      return changed ? next : prev;
-    });
-  }, [planSyncTick, planEvents, planSyncImports]);
+    const onPlannerChanged = () => {
+      if (!loadedRef.current || savingOwnRef.current) return;
+      const snap = peekStore();
+      if (!snap) return;
+      const cleaned = dedupePlannerEvents(snap.events);
+      setEvents(cleaned.events);
+      setClasses(snap.classes);
+    };
+    window.addEventListener(PLANNER_CHANGED, onPlannerChanged);
+    return () => window.removeEventListener(PLANNER_CHANGED, onPlannerChanged);
+  }, []);
 
   useEffect(() => {
     if (!focusedEventId) return;
@@ -341,9 +337,11 @@ export default function Planificacion() {
   },[focusedEventId,events,plannedSessions]);
   useEffect(() => {
     if (!loadedRef.current) return; // nada se guarda antes de la primera carga
+    savingOwnRef.current = true;
     void saveStore(events, classes).catch(() => {
       toast.error('No se pudo guardar el planificador. Exporta un respaldo antes de cerrar la aplicación.');
     });
+    savingOwnRef.current = false;
   }, [events, classes]);
 
   const dayCache=useMemo(()=>new Map<string,any[]>(),[events,classes,plannedSessions,studySessions]);

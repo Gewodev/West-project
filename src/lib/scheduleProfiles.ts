@@ -105,7 +105,6 @@ Aquí está mi horario:
 [PEGA O ADJUNTA TU HORARIO AQUÍ]`;
 
 function createDefaultStore(): ScheduleStoreState {
-  const todayIdx = new Date().getDay() === 0 ? 6 : new Date().getDay() - 1;
   return {
     activeProfileId: 'default',
     profiles: [
@@ -114,35 +113,7 @@ function createDefaultStore(): ScheduleStoreState {
         name: 'Horario Principal',
         startHour: 6,
         endHour: 22,
-        blocks: [
-          {
-            id: 'demo-1',
-            title: 'Estudio Profundo / Bloque 1',
-            day: todayIdx,
-            startTime: '08:00',
-            endTime: '11:00',
-            color: '#3B82F6',
-            room: 'Escritorio Principal',
-          },
-          {
-            id: 'demo-2',
-            title: 'Práctica & Revisión',
-            day: todayIdx,
-            startTime: '11:30',
-            endTime: '14:00',
-            color: '#8B5CF6',
-            room: 'Sala de Estudio',
-          },
-          {
-            id: 'demo-3',
-            title: 'Proyecto & Lectura',
-            day: todayIdx,
-            startTime: '16:00',
-            endTime: '18:30',
-            color: '#10B981',
-            room: 'Laboratorio',
-          },
-        ],
+        blocks: [],
         temporalities: { ...DEFAULT_TEMPORALITIES },
       },
     ],
@@ -544,7 +515,7 @@ function readLocalScheduleCandidate(): { store: ScheduleStoreState; fromPrimary:
       const raw = localStorage.getItem(key);
       if (!raw) continue;
       const clean = sanitizeScheduleStore(JSON.parse(raw));
-      if (clean) {
+      if (clean && !isDefaultDemoSchedule(clean)) {
         return { store: clean, fromPrimary: key === SCHEDULE_STORE_KEY };
       }
     } catch {

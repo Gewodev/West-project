@@ -1,5 +1,5 @@
 import {isLibraryTrack, MUSIC_REPEAT_LABELS, nextRepeatMode} from '../lib/musicRadio';
-import {type CSSProperties, useEffect, useRef, useState} from 'react';
+import {type CSSProperties, memo, useEffect, useRef, useState} from 'react';
 import {Play, Pause, SkipBack, SkipForward, Volume2, VolumeX, Heart, ChevronUp, ChevronDown, Music, Shuffle, Repeat1, Repeat2, Headphones} from 'lucide-react';
 import {useAppSlice, useAppSnapshot} from '../store/AppContext';
 import {useMusicTransport} from '../lib/musicTransport';
@@ -7,10 +7,58 @@ import {syncNativeMedia, subscribeNativeMediaButtons} from '../lib/nativeMedia';
 import {extractYouTubeId} from '../lib/ytEngine';
 import MusicTimeline from './music/MusicTimeline';
 import SongArtwork from './music/SongArtwork';
-import {isOfficialSquareCoverUrl, resolveOfficialArtwork} from '../lib/trackMetadataEnrich';
+import {isJunkUploaderArtist, isOfficialSquareCoverUrl, isUnknownArtist, resolveOfficialArtwork} from '../lib/trackMetadataEnrich';
 
-export default function GlobalPlayer({sidebarCollapsed: _collapsed}: {sidebarCollapsed: boolean}) {
-  const a = useAppSlice(['tracks', 'currentTrackId', 'isPlayingMusic', 'toggleMusicPlayback', 'musicVolume', 'setMusicVolume', 'toggleTrackFavorite', 'shuffleMode', 'setShuffleMode', 'repeatMode', 'setRepeatMode', 'musicProgress', 'musicDuration', 'settings']);
+const NativeMediaSync = memo(function NativeMediaSync({
+  track,
+  cover,
+  playing,
+  nativeDuration,
+  canNext,
+  canPrev,
+}: {
+  track: { id: string; title: string; artist: string } | undefined;
+  cover: string;
+  playing: boolean;
+  nativeDuration: number;
+  canNext: boolean;
+  canPrev: boolean;
+}) {
+  const { musicProgress } = useAppSlice(['musicProgress']);
+  const nativePosition = Math.floor(Math.max(0, Math.min(1, Number.isFinite(musicProgress) ? musicProgress : 0)) * nativeDuration);
+  const lastNativeSyncRef = useRef<{ key: string; pos: number; at: number }>({ key: '', pos: -999, at: 0 });
+  useEffect(() => {
+    if (!track) {
+      lastNativeSyncRef.current = { key: '', pos: -999, at: 0 };
+      syncNativeMedia(null);
+      return;
+    }
+    const metaKey = `${track.id}|${track.title}|${track.artist}|${cover}|${playing ? 1 : 0}|${Math.round(nativeDuration)}|${canNext ? 1 : 0}|${canPrev ? 1 : 0}`;
+    const prev = lastNativeSyncRef.current;
+    const now = performance.now();
+    const posJumped = Math.abs(nativePosition - prev.pos) >= 4;
+    // Windows SMTC interpolates timeline automatically while playing; avoid 1Hz IPC chatter unless metadata changes, user seeks, or 5s elapsed.
+    if (prev.key === metaKey && !posJumped && now - prev.at < 5000) {
+      return;
+    }
+    lastNativeSyncRef.current = { key: metaKey, pos: nativePosition, at: now };
+    syncNativeMedia({
+      title: track.title,
+      artist: track.artist,
+      album: 'West',
+      playing,
+      position: nativePosition,
+      duration: nativeDuration,
+      cover,
+      canNext,
+      canPrev,
+    });
+  }, [track?.id, track?.title, track?.artist, cover, playing, nativePosition, nativeDuration, canNext, canPrev]);
+  return null;
+});
+
+export default memo(function GlobalPlayer({sidebarCollapsed: _collapsed}: {sidebarCollapsed: boolean}) {
+  const a = useAppSlice(['tracks', 'currentTrackId', 'isPlayingMusic', 'toggleMusicPlayback', 'musicVolume', 'setMusicVolume', 'toggleTrackFavorite', 'shuffleMode', 'setShuffleMode', 'repeatMode', 'setRepeatMode', 'musicDuration', 'settings']);
   const transport = useMusicTransport();
   const snapshot = useAppSnapshot();
   const track = a.tracks.find(t => t.id === a.currentTrackId);
@@ -50,17 +98,21 @@ export default function GlobalPlayer({sidebarCollapsed: _collapsed}: {sidebarCol
   const artworkChosen = !!(track?.coverImage || track?.coverSource);
   const offline = a.settings.musicOffline;
   useEffect(() => {
-    if (offline || artworkChosen || !artworkTrackId || !artworkTitle || !artworkArtist ||
-      isOfficialSquareCoverUrl(rawCover) || (rawCover && /^(?:data:|blob:|file:|[a-z]:[\\/]|\\\\)/i.test(rawCover))) return;
+    if (
+      offline || artworkChosen || !artworkTrackId || !artworkTitle || !artworkArtist ||
+      isUnknownArtist(artworkArtist) || isJunkUploaderArtist(artworkArtist) ||
+      !artworkDuration || artworkDuration < 15 ||
+      isOfficialSquareCoverUrl(rawCover) || (rawCover && /^(?:data:|blob:|file:|[a-z]:[\\/]|\\\\)/i.test(rawCover))
+    ) return;
     const controller = new AbortController();
     void resolveOfficialArtwork(artworkTitle, artworkArtist, artworkDuration, controller.signal, artworkSource)
       .then(url => {
         if (!url || url === rawCover || controller.signal.aborted) return;
         const current = snapshot();
         const live = current.tracks.find(item => item.id === artworkTrackId);
-        if (live && live.title === artworkTitle && live.artist === artworkArtist &&
+        if (live && !live.coverImage && live.title === artworkTitle && live.artist === artworkArtist &&
           (live.coverImage || live.coverUrl) === rawCover) {
-          void current.updateTrack(live.id, { coverImage: undefined, coverUrl: url }, true);
+          void current.updateTrack(live.id, { coverUrl: url }, true);
         }
       });
     return () => controller.abort();
@@ -69,37 +121,8 @@ export default function GlobalPlayer({sidebarCollapsed: _collapsed}: {sidebarCol
   const ytCover = track?.source === 'youtube' && track.url ? extractYouTubeId(track.url) : null;
   const cover = track ? track.coverImage || track.coverUrl || (ytCover ? `https://i.ytimg.com/vi/${ytCover}/hqdefault.jpg` : '') : '';
   const nativeDuration = Math.max(0, a.musicDuration > 0 ? a.musicDuration : track?.duration || 0);
-  const nativePosition = Math.floor(Math.max(0, Math.min(1, Number.isFinite(a.musicProgress) ? a.musicProgress : 0)) * nativeDuration);
   const nativeNext = transport.hasNext;
   const nativePrev = transport.hasPrevious;
-  const lastNativeSyncRef = useRef<{ key: string; pos: number; at: number }>({ key: '', pos: -999, at: 0 });
-  useEffect(() => {
-    if (!track) {
-      lastNativeSyncRef.current = { key: '', pos: -999, at: 0 };
-      syncNativeMedia(null);
-      return;
-    }
-    const metaKey = `${track.id}|${track.title}|${track.artist}|${cover}|${a.isPlayingMusic ? 1 : 0}|${Math.round(nativeDuration)}|${nativeNext ? 1 : 0}|${nativePrev ? 1 : 0}`;
-    const prev = lastNativeSyncRef.current;
-    const now = performance.now();
-    const posJumped = Math.abs(nativePosition - prev.pos) >= 4;
-    // Windows SMTC interpolates timeline automatically while playing; avoid 1Hz IPC chatter unless metadata changes, user seeks, or 5s elapsed.
-    if (prev.key === metaKey && !posJumped && now - prev.at < 5000) {
-      return;
-    }
-    lastNativeSyncRef.current = { key: metaKey, pos: nativePosition, at: now };
-    syncNativeMedia({
-      title: track.title,
-      artist: track.artist,
-      album: 'West',
-      playing: a.isPlayingMusic,
-      position: nativePosition,
-      duration: nativeDuration,
-      cover,
-      canNext: nativeNext,
-      canPrev: nativePrev,
-    });
-  }, [track?.id, track?.title, track?.artist, cover, a.isPlayingMusic, nativePosition, nativeDuration, nativeNext, nativePrev]);
   useEffect(() => {
     const update = (event: Event) => setInRoom(!!(event as CustomEvent).detail);
     window.addEventListener('apheka:music-room-visible', update);
@@ -118,6 +141,14 @@ export default function GlobalPlayer({sidebarCollapsed: _collapsed}: {sidebarCol
   const repeatLabel = MUSIC_REPEAT_LABELS[a.repeatMode];
   const visible = expanded && !inRoom;
   return <>
+    <NativeMediaSync
+      track={track ? { id: track.id, title: track.title, artist: track.artist } : undefined}
+      cover={cover}
+      playing={a.isPlayingMusic}
+      nativeDuration={nativeDuration}
+      canNext={nativeNext}
+      canPrev={nativePrev}
+    />
     {!inRoom && !expanded && <div className="player-reveal-zone"><button className="integrated-player-handle" aria-label={expanded ? 'Contraer reproductor' : 'Desplegar reproductor'} aria-expanded={expanded} aria-controls="apheka-bottom-player" data-open={expanded} data-playing={a.isPlayingMusic} onClick={toggle} title={expanded ? 'Contraer reproductor' : 'Desplegar reproductor'}>
       <span aria-hidden="true"/>{expanded ? <ChevronDown size={20} strokeWidth={1.6}/> : <ChevronUp size={20} strokeWidth={1.6}/>}<span aria-hidden="true"/>
     </button></div>}
@@ -158,4 +189,4 @@ export default function GlobalPlayer({sidebarCollapsed: _collapsed}: {sidebarCol
       </div>
     </section>
   </>;
-}
+});

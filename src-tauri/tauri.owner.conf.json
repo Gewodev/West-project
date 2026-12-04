@@ -1,0 +1,33 @@
+{
+  "identifier": "com.west.owner",
+  "productName": "West Privado",
+  "mainBinaryName": "WestPrivado",
+  "app": {
+    "windows": [
+      {
+        "title": "West Privado",
+        "width": 1200,
+        "height": 800,
+        "minWidth": 640,
+        "minHeight": 520,
+        "resizable": true,
+        "decorations": false,
+        "fullscreen": true,
+        "maximized": true,
+        "center": true
+      }
+    ]
+  },
+  "bundle": {
+    "createUpdaterArtifacts": false,
+    "useLocalToolsDir": true,
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "template": null,
+        "installerHooks": null
+      }
+    }
+  },
+  "plugins": { "updater": { "active": false, "endpoints": [] } }
+}

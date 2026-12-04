@@ -151,6 +151,16 @@ pub async fn toggle_floating_timer(window: WebviewWindow) -> Result<bool, String
         .visible(false);
     let timer = builder.build().map_err(|e| e.to_string())?;
 
+    #[cfg(windows)]
+    {
+        let frame_window = timer.clone();
+        let _ = timer.run_on_main_thread(move || {
+            if let Err(error) = crate::preserve_window_frame(&frame_window, true) {
+                eprintln!("No se pudo fijar el marco del temporizador: {error}");
+            }
+        });
+    }
+
     if let Ok(guard) = LAST_POSITION.lock() {
         if let Some((lx, ly)) = *guard {
             let (cx, cy) = clamp_position_to_monitors(&timer, lx, ly);

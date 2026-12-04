@@ -12,6 +12,7 @@ mod charvis_vault;
 mod media_source;
 mod playlist_import;
 mod youtube_identity;
+mod youtube_stream;
 
 
 mod external_open;
@@ -33,6 +34,7 @@ use std::io::{BufRead, Write};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use tauri::{Emitter, Manager};
+mod youtube_account;
 use tauri_plugin_shell::ShellExt;
 use reqwest;
 
@@ -185,27 +187,67 @@ async fn download_yt_dlp(app_handle: tauri::AppHandle) -> Result<String, String>
 }
 
 fn youtube_source(url:&str)->Result<(),String>{let url=reqwest::Url::parse(url).map_err(|_|"Enlace de música no válido")?;if url.scheme()!="https"||!url.username().is_empty()||url.password().is_some()||!matches!(url.host_str(),Some("youtube.com"|"www.youtube.com"|"music.youtube.com"|"m.youtube.com"|"youtu.be")){return Err("Usa un enlace HTTPS de YouTube o YouTube Music".into());}Ok(())}
-fn run_ytdlp(app:&tauri::AppHandle,args:&[&str],proxy:Option<&str>)->Result<String,String>{let bin=resolve_binary(app,"yt-dlp")?;let mut cmd=Command::new(&bin);cmd.args(["--ignore-config","--no-cache-dir","--socket-timeout","15","--retries","1","--extractor-retries","1","--playlist-end","200"]);if let Some(proxy)=proxy{cmd.args(["--proxy",proxy]);}let output=quiet(cmd.args(args)).output().map_err(|_|"No se pudo iniciar la herramienta de audio")?;if !output.status.success(){return Err("No se pudo consultar ese enlace. Revisa la conexión y la disponibilidad del audio.".into());}let stdout=String::from_utf8_lossy(&output.stdout).trim().to_string();if stdout.is_empty(){return Err("El enlace no devolvió audio disponible".into());}Ok(stdout)}
-async fn media_query(app:tauri::AppHandle,value:String,kind:&'static str,mode:Option<String>,proxy:Option<String>)->Result<String,String>{if kind=="stream"{youtube_source(&value)?;}else if kind!="search"{media_source::validate(&value)?;}let proxy=music_network::proxy_value(mode.as_deref(),proxy.as_deref())?;static SLOTS:std::sync::OnceLock<std::sync::Arc<tokio::sync::Semaphore>>=std::sync::OnceLock::new();let permit=SLOTS.get_or_init(||std::sync::Arc::new(tokio::sync::Semaphore::new(2))).clone().acquire_owned().await.map_err(|_|"Consulta de audio cerrada")?;tauri::async_runtime::spawn_blocking(move||{let _permit=permit;match kind{"stream"=>run_ytdlp(&app,&["-f","bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio/best","-g","--no-playlist","--no-warnings","--",&value],proxy.as_deref()).map(|s|s.lines().next().unwrap_or("").trim().to_string()),"search"=>{let search=format!("ytsearch10:{}",value.chars().take(200).collect::<String>());run_ytdlp(&app,&["-J","--flat-playlist","--no-warnings",&search],proxy.as_deref())},_=>run_ytdlp(&app,&["-J","--flat-playlist","--no-warnings","--",&value],proxy.as_deref())}}).await.map_err(|_|"No se pudo completar la consulta de audio")?}
+fn run_ytdlp(app:&tauri::AppHandle,args:&[&str],proxy:Option<&str>)->Result<String,String>{let bin=resolve_binary(app,"yt-dlp")?;let mut cmd=Command::new(&bin);cmd.args(["--ignore-config","--no-cache-dir","--no-update","--socket-timeout","15","--retries","1","--extractor-retries","1","--playlist-end","200"]);if let Some(proxy)=proxy{cmd.args(["--proxy",proxy]);}let output=quiet(cmd.args(args)).output().map_err(|_|"No se pudo iniciar la herramienta de audio")?;if !output.status.success(){return Err("No se pudo consultar ese enlace. Revisa la conexión y la disponibilidad del audio.".into());}let stdout=String::from_utf8_lossy(&output.stdout).trim().to_string();if stdout.is_empty(){return Err("El enlace no devolvió audio disponible".into());}Ok(stdout)}
+fn is_direct_playable_stream(line: &str) -> bool {
+    (line.starts_with("https://") || line.starts_with("http://"))
+        && !line.contains(".m3u8")
+        && !line.contains("manifest.googlevideo.com")
+        && !line.contains("c=IOS")
+}
+fn extract_youtube_stream(app: &tauri::AppHandle, value: &str, proxy: Option<&str>) -> Result<String, String> {
+    let attempts: [&[&str]; 2] = [
+        &["--extractor-args", "youtube:player_client=visionos,android_vr", "-f", "bestaudio[ext=m4a][protocol^=http]/bestaudio[ext=webm][protocol^=http]/bestaudio[protocol^=http]/best[protocol^=http]", "-g", "--no-playlist", "--no-warnings", "--", value],
+        &["-f", "bestaudio[ext=m4a][protocol^=http]/bestaudio[ext=webm][protocol^=http]/bestaudio[protocol^=http]/best[protocol^=http]", "-g", "--no-playlist", "--no-warnings", "--", value],
+    ];
+    let mut last_err = String::from("No se pudo obtener el flujo de audio.");
+    for args in attempts {
+        match run_ytdlp(app, args, proxy) {
+            Ok(out) => {
+                if let Some(url) = out.lines().map(str::trim).find(|line| is_direct_playable_stream(line)) {
+                    return Ok(url.to_string());
+                }
+            }
+            Err(err) => { last_err = err; }
+        }
+    }
+    Err(last_err)
+}
+async fn media_query(app:tauri::AppHandle,value:String,kind:&'static str,mode:Option<String>,proxy:Option<String>)->Result<String,String>{if kind=="stream"{youtube_source(&value)?;}else if kind!="search"{media_source::validate(&value)?;}let proxy=music_network::proxy_value(mode.as_deref(),proxy.as_deref())?;static SLOTS:std::sync::OnceLock<std::sync::Arc<tokio::sync::Semaphore>>=std::sync::OnceLock::new();let permit=SLOTS.get_or_init(||std::sync::Arc::new(tokio::sync::Semaphore::new(2))).clone().acquire_owned().await.map_err(|_|"Consulta de audio cerrada")?;tauri::async_runtime::spawn_blocking(move||{let _permit=permit;match kind{"stream"=>extract_youtube_stream(&app,&value,proxy.as_deref()),"search"=>{let search=format!("ytsearch10:{}",value.chars().take(200).collect::<String>());run_ytdlp(&app,&["-J","--flat-playlist","--no-warnings",&search],proxy.as_deref())},_=>run_ytdlp(&app,&["-J","--flat-playlist","--no-warnings","--",&value],proxy.as_deref())}}).await.map_err(|_|"No se pudo completar la consulta de audio")?}
 #[tauri::command]
-async fn stream_youtube_audio(app_handle:tauri::AppHandle,url:String,proxy_mode:Option<String>,proxy_url:Option<String>)->Result<String,String>{
+async fn stream_youtube_audio(app_handle:tauri::AppHandle,url:String,proxy_mode:Option<String>,proxy_url:Option<String>,force_refresh:Option<bool>)->Result<String,String>{
+    youtube_source(&url)?;
     static STREAM_CACHE: std::sync::OnceLock<Mutex<HashMap<String, (std::time::Instant, String)>>> = std::sync::OnceLock::new();
     let cache_key = format!("{}|{}|{}", url, proxy_mode.as_deref().unwrap_or(""), proxy_url.as_deref().unwrap_or(""));
-    if let Ok(guard) = STREAM_CACHE.get_or_init(|| Mutex::new(HashMap::new())).lock() {
-        if let Some((ts, resolved)) = guard.get(&cache_key) {
-            if ts.elapsed() < std::time::Duration::from_secs(1800) && !resolved.is_empty() {
-                return Ok(resolved.clone());
+    let bypass = force_refresh.unwrap_or(false);
+    if !bypass {
+        if let Ok(guard) = STREAM_CACHE.get_or_init(|| Mutex::new(HashMap::new())).lock() {
+            if let Some((ts, resolved)) = guard.get(&cache_key) {
+                if ts.elapsed() < std::time::Duration::from_secs(1200) && !resolved.is_empty() {
+                    return Ok(resolved.clone());
+                }
             }
         }
     }
-    let resolved = media_query(app_handle, url, "stream", proxy_mode, proxy_url).await?;
+    let resolved = match youtube_stream::resolve_audio_stream(
+        &url,
+        proxy_mode.as_deref(),
+        proxy_url.as_deref(),
+        bypass,
+    ).await {
+        Ok(direct) if !direct.is_empty() => direct,
+        _ => media_query(app_handle, url, "stream", proxy_mode, proxy_url).await?,
+    };
     if !resolved.is_empty() {
         if let Ok(mut guard) = STREAM_CACHE.get_or_init(|| Mutex::new(HashMap::new())).lock() {
-            if guard.len() > 40 { guard.clear(); }
+            if guard.len() > 90 { guard.clear(); }
             guard.insert(cache_key, (std::time::Instant::now(), resolved.clone()));
         }
     }
     Ok(resolved)
+}
+#[tauri::command]
+async fn warm_youtube_stream(proxy_mode: Option<String>, proxy_url: Option<String>) {
+    youtube_stream::warm_visitor_session(proxy_mode.as_deref(), proxy_url.as_deref()).await;
 }
 #[tauri::command]
 async fn get_youtube_metadata(app_handle:tauri::AppHandle,url:String,proxy_mode:Option<String>,proxy_url:Option<String>)->Result<String,String>{media_query(app_handle,url,"metadata",proxy_mode,proxy_url).await}
@@ -861,22 +903,28 @@ fn apply_native_window_chrome(window: &tauri::WebviewWindow, dark: bool) {
 fn apply_native_window_chrome(_window: &tauri::WebviewWindow, _dark: bool) {}
 
 #[cfg(windows)]
-fn preserve_main_window_frame(window: &tauri::WebviewWindow) -> Result<(), String> {
+pub(crate) fn preserve_window_frame(window: &tauri::WebviewWindow, tool: bool) -> Result<(), String> {
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         GetWindowLongPtrW, IsIconic, SetWindowLongPtrW, SetWindowPos, GWL_STYLE, STYLESTRUCT,
         SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WM_NCACTIVATE,
-        WM_NCDESTROY, WM_NCPAINT, WM_STYLECHANGING, WS_CAPTION,
+        WM_NCCALCSIZE, WM_NCDESTROY, WM_NCPAINT, WM_STYLECHANGING, WS_CAPTION, WS_THICKFRAME,
     };
 
     unsafe extern "system" fn app_frame(
-        hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM, id: usize, _data: usize,
+        hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM, id: usize, tool: usize,
     ) -> LRESULT {
         if message == WM_STYLECHANGING && wparam as i32 == GWL_STYLE && lparam != 0 {
             // Tao can restore the caption bits on focus, maximize and fullscreen exit.
             // Keep the resize frame and all unrelated styles.
             (*(lparam as *mut STYLESTRUCT)).styleNew &= !WS_CAPTION;
+            if tool != 0 {
+                (*(lparam as *mut STYLESTRUCT)).styleNew &= !WS_THICKFRAME;
+            }
+        }
+        if tool != 0 && message == WM_NCCALCSIZE {
+            return 0;
         }
         if message == WM_NCDESTROY {
             RemoveWindowSubclass(hwnd, Some(app_frame), id);
@@ -894,8 +942,8 @@ fn preserve_main_window_frame(window: &tauri::WebviewWindow) -> Result<(), Strin
     let hwnd = window.hwnd().map_err(|error| error.to_string())?.0 as HWND;
     // Setup runs on the window's thread, as required by SetWindowSubclass.
     unsafe {
-        if SetWindowSubclass(hwnd, Some(app_frame), 1, 0) == 0 {
-            return Err("No se pudo configurar el marco de la ventana principal".into());
+        if SetWindowSubclass(hwnd, Some(app_frame), 1, usize::from(tool)) == 0 {
+            return Err("No se pudo configurar el marco de la ventana".into());
         }
         let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
         if style & WS_CAPTION as isize != 0 {
@@ -952,13 +1000,14 @@ fn main() {
 
     tauri::Builder::default()
         .manage(rendering)
+        .manage(youtube_account::AccountState::default())
         .setup(|app|{
             youtube_identity::configure(app.handle());
             let _=retire_legacy_media_windows(app.handle().clone());
             let _=media_controls::media_controls_clear(app.handle().clone());
             if let Some(main_win) = app.get_webview_window("main") {
                 #[cfg(windows)]
-                if let Err(error) = preserve_main_window_frame(&main_win) {
+                if let Err(error) = preserve_window_frame(&main_win, false) {
                     eprintln!("{error}");
                 }
                 apply_native_window_chrome(&main_win, true);
@@ -994,6 +1043,14 @@ fn main() {
             path: Mutex::new(default_download_path),
         })
         .invoke_handler(tauri::generate_handler![
+            youtube_account::west_account_status,
+            youtube_account::west_account_connect,
+            youtube_account::west_account_cancel,
+            youtube_account::west_account_disconnect,
+            youtube_account::west_account_music_preference,
+            youtube_account::west_google_request,
+            youtube_account::west_account_data,
+            youtube_account::west_youtube_browse,
             native_notifications::send_workspace_notification,
             playlist_import::read_external_playlist,
             playlist_import::search_spotify_tracks,
@@ -1010,6 +1067,7 @@ fn main() {
             release_notice::get_release_notice,
             release_notice::acknowledge_release,
             stream_youtube_audio,
+            warm_youtube_stream,
             get_youtube_metadata,
             search_youtube,
             validate_url,

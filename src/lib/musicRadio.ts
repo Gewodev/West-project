@@ -37,6 +37,20 @@ export function recordRecentMusicPlay(trackId:string|null|undefined){
  }
 }
 
+export function removeRecentMusicPlays(ids:Iterable<string>){
+ try{
+  const dead=new Set(ids);
+  if(!dead.size)return;
+  const prev=loadRecentMusicMemory();
+  const next=prev.filter(id=>!dead.has(id));
+  if(next.length!==prev.length){
+   localStorage.setItem(RECENT_MEMORY_KEY,JSON.stringify(next));
+  }
+ }catch{
+  /* ignore storage errors */
+ }
+}
+
 function fisherYates<T>(items:T[],random:()=>number):T[]{
  const out=items.slice();
  for(let i=out.length-1;i>0;i--){
@@ -209,6 +223,15 @@ export function sequentialUnseenOrder(poolIds:string[],currentId:string|null,cyc
  return unseen.length?unseen:rotated.filter(id=>id!==currentId);
 }
 
+/** Spotify-style sequential context order: only wraps back to start when repeat === 'all'. */
+export function sequentialContextOrder(poolIds:string[],currentId:string|null,wrap=false):string[]{
+ const at=currentId?poolIds.indexOf(currentId):-1;
+ if(at<0)return poolIds.filter(id=>id!==currentId);
+ const after=poolIds.slice(at+1).filter(id=>id!==currentId);
+ if(!wrap)return after;
+ return [...after,...poolIds.slice(0,at).filter(id=>id!==currentId)];
+}
+
 export const MUSIC_REPEAT_MODES = ['none', 'all', 'one', 'once'] as const;
 export type MusicRepeatMode = typeof MUSIC_REPEAT_MODES[number];
 export const MUSIC_REPEAT_LABELS: Record<MusicRepeatMode, string> = {
@@ -221,7 +244,7 @@ export function nextRepeatMode(mode: MusicRepeatMode): MusicRepeatMode {
  return MUSIC_REPEAT_MODES[(MUSIC_REPEAT_MODES.indexOf(mode) + 1) % MUSIC_REPEAT_MODES.length];
 }
 
-export type MusicSequence={tracks:Track[];currentId:string|null;queue:string[];sourcePool?:string[];shuffle:boolean;repeat:MusicRepeatMode;history?:string[];counts?:Record<string,number>;offline?:boolean;cyclePlayed?:string[]};
+export type MusicSequence={tracks:Track[];currentId:string|null;queue:string[];upNext?:string[];sourcePool?:string[];shuffle:boolean;repeat:MusicRepeatMode;history?:string[];counts?:Record<string,number>;offline?:boolean;cyclePlayed?:string[]};
 
 /** A cycle strictly exhausts all unseen songs in scope before allowing any previously played song to repeat. */
 export function renewMusicCycle(state:MusicSequence){
@@ -234,21 +257,30 @@ export function renewMusicCycle(state:MusicSequence){
   if(!state.sourcePool&&tracks.length>4){
    return libraryRadioOrder(tracks,state.currentId,state.history,state.counts,state.offline,Math.random,false,state.cyclePlayed||[]);
   }
-  return sequentialUnseenOrder(poolIds,state.currentId,state.cyclePlayed||[]);
+  return state.sourcePool?sequentialContextOrder(poolIds,state.currentId,state.repeat==='all'):sequentialUnseenOrder(poolIds,state.currentId,state.cyclePlayed||[]);
  }
  let order=libraryRadioOrder(tracks,state.currentId,state.history,state.counts,state.offline,Math.random,!!state.sourcePool,state.cyclePlayed||[]);
  if(order.length>1&&order[0]===state.currentId)order=[...order.slice(1),order[0]];
  return order;
 }
 
-export function nextMusicSelection(state:MusicSequence,manual=false):{id:string|null;queue:string[];cycleReset?:boolean}{
+export function nextMusicSelection(state:MusicSequence,manual=false):{id:string|null;queue:string[];upNext?:string[];consumedUpNext?:boolean;cycleReset?:boolean}{
+ const allPlayable=new Set(state.tracks.filter(t=>canPlayTrack(t,!!state.offline)).map(t=>t.id));
  const scope=state.sourcePool?new Set(state.sourcePool):null;
  const playable=new Set(state.tracks.filter(t=>(!scope||scope.has(t.id))&&canPlayTrack(t,!!state.offline)&&(!state.shuffle||!!scope||isLibraryTrack(t))).map(t=>t.id));
  const seen=new Set(state.cyclePlayed||[]);
  if(state.currentId)seen.add(state.currentId);
  const queue=[...new Set(state.queue)].filter(id=>playable.has(id)&&id!==state.currentId);
  const current=state.tracks.find(track=>track.id===state.currentId);
- if(!manual&&(state.repeat==='one'||state.repeat==='once')&&current&&canPlayTrack(current,!!state.offline))return {id:current.id,queue};
+ if(!manual&&(state.repeat==='one'||state.repeat==='once')&&current&&canPlayTrack(current,!!state.offline))return {id:current.id,queue,upNext:state.upNext};
+
+ // Spotify Up Next FIFO queue ALWAYS plays before resuming the underlying playlist context.
+ const validUpNext=[...new Set(state.upNext||[])].filter(id=>allPlayable.has(id)&&id!==state.currentId);
+ if(validUpNext.length){
+  const nextUp=validUpNext[0];
+  recordRecentMusicPlay(nextUp);
+  return {id:nextUp,queue:queue.filter(id=>id!==nextUp),upNext:validUpNext.slice(1),consumedUpNext:true};
+ }
 
  // Prefer unseen items in queue first so already-played songs don't jump ahead while unplayed options exist.
  const unseenQueue=queue.filter(id=>!seen.has(id));
@@ -275,8 +307,9 @@ export function nextMusicSelection(state:MusicSequence,manual=false):{id:string|
    recordRecentMusicPlay(order[0]);
    return {id:order[0]||null,queue:order.slice(1)};
   }
-  const at=pool.indexOf(state.currentId||'');
-  const ordered=at>=0?[...pool.slice(at+1),...pool.slice(0,at)]:pool.slice();
+  const ordered=state.sourcePool
+    ? sequentialContextOrder(pool,state.currentId,state.repeat==='all')
+    : sequentialUnseenOrder(pool,state.currentId,[]);
   const nextUnseen=ordered.filter(id=>!seen.has(id));
   if(nextUnseen.length){
    recordRecentMusicPlay(nextUnseen[0]);

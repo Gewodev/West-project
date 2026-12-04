@@ -77,7 +77,10 @@ pub fn refresh_workspace_cursor(window: tauri::WebviewWindow) -> Result<(), Stri
     {
         let handle = window.hwnd().map_err(|e| e.to_string())?.0 as usize;
         window.run_on_main_thread(move || unsafe {
-            use windows_sys::Win32::Graphics::Gdi::{RedrawWindow, RDW_INVALIDATE, RDW_NOERASE, RDW_UPDATENOW};
+            use windows_sys::Win32::Foundation::{POINT, RECT};
+            use windows_sys::Win32::Graphics::Gdi::{
+                RedrawWindow, ScreenToClient, RDW_INVALIDATE, RDW_NOERASE, RDW_UPDATENOW,
+            };
             use windows_sys::Win32::UI::WindowsAndMessaging::*;
             let hwnd = handle as *mut core::ffi::c_void;
             if GetForegroundWindow() != hwnd { return; }
@@ -89,9 +92,22 @@ pub fn refresh_workspace_cursor(window: tauri::WebviewWindow) -> Result<(), Stri
             if under_pointer != hwnd && IsChild(hwnd, under_pointer) == 0 { return; }
             PostMessageW(under_pointer, WM_SETCURSOR, under_pointer as usize,
                 ((WM_MOUSEMOVE << 16) | HTCLIENT as u32) as isize);
-            // Repaint only that child: no global invalidation, no other window
-            // is touched and the layered surfaces keep their own composition.
-            RedrawWindow(under_pointer, std::ptr::null(), std::ptr::null_mut(),
+            // Repaint only a compact cursor region under the pointer: avoids
+            // invalidating the entire WebView surface while refreshing the cursor.
+            let mut pt = POINT { x: info.ptScreenPos.x, y: info.ptScreenPos.y };
+            let cursor_rect: RECT;
+            let rect_ptr = if ScreenToClient(under_pointer, &mut pt) != 0 {
+                cursor_rect = RECT {
+                    left: pt.x.saturating_sub(32),
+                    top: pt.y.saturating_sub(32),
+                    right: pt.x.saturating_add(32),
+                    bottom: pt.y.saturating_add(32),
+                };
+                &cursor_rect as *const RECT
+            } else {
+                std::ptr::null()
+            };
+            RedrawWindow(under_pointer, rect_ptr, std::ptr::null_mut(),
                 RDW_INVALIDATE | RDW_UPDATENOW | RDW_NOERASE);
             // Only a hidden cursor needs the display counter repaired. The counter is
             // balanced afterwards so a repeated refresh cannot keep it positive.

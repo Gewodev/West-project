@@ -11,7 +11,8 @@ import {
   Printer, FileText, Network, Music, Languages,
 } from 'lucide-react';
 import { get as idbGet, set as idbSet } from 'idb-keyval';
-import { fmtClock, useApp } from '../../store/AppContext';
+import { fmtClock, useAppSelector, useAppSlice } from '../../store/AppContext';
+import { homeSnapshot, sameHomeSnapshot } from '../../lib/viewSnapshots';
 import { calculateStreak } from '../../lib/studyStreak';
 import { usePluginsStore } from '../../lib/pluginsStore';
 import WestSelect from './WestSelect';
@@ -72,7 +73,7 @@ function formatRemaining(mins: number): string {
 }
 
 export function FrameSmartSchedulePlugin({ compact = false }: { compact?: boolean }) {
-  const { courses, settings } = useApp();
+  const { courses, settings } = useAppSlice(['courses', 'settings']);
   const [store, setStore] = useState(() => loadScheduleStore());
   const [now, setNow] = useState(() => new Date());
   const [activeTzIds, setActiveTzIds] = useState<string[]>(() => {
@@ -710,7 +711,7 @@ export function FrameSmartSchedulePlugin({ compact = false }: { compact?: boolea
 
 // ─── 2. CONEXIONES REALES (Bóveda Local · Google Sync · Puente MCP · Verificador SHA-256) ───
 export function FrameWireConnectionsPlugin() {
-  const { notes, tasks, courses, tracks, googleConnected, calendarSyncEnabled, lastCalendarSync, persistWorkspace } = useApp();
+  const { notes, tasks, courses, tracks, googleConnected, calendarSyncEnabled, lastCalendarSync, persistWorkspace } = useAppSlice(['notes', 'tasks', 'courses', 'tracks', 'googleConnected', 'calendarSyncEnabled', 'lastCalendarSync', 'persistWorkspace']);
   const [mcpBridgeActive, setMcpBridgeActive] = useState<boolean>(() => {
     try { return localStorage.getItem('west_mcp_bridge_enabled') === '1'; } catch { return false; }
   });
@@ -1067,7 +1068,7 @@ export function FrameWireConnectionsPlugin() {
 
 // ─── 3. MÉTRICAS & CALIFICACIÓN 1-20 + INFORMES (HTML / WORD / PDF) ───
 export function FrameMetricsAndReportsPlugin() {
-  const { tasks, notes, courses, dailyStudyTime, weeklyStudyTime, settings } = useApp();
+  const { tasks, notes, courses, dailyStudyTime, weeklyStudyTime, settings } = useAppSelector(homeSnapshot, sameHomeSnapshot);
   const [focusScore, setFocusScore] = useState<number>(() => {
     try { return Number(localStorage.getItem('west_daily_focus_score_20') || localStorage.getItem('frame_daily_focus_score_20')) || 17; } catch { return 17; }
   });
@@ -1298,7 +1299,7 @@ const HABIT_PHASES: { id: HabitPhase; label: string; color: string }[] = [
 ];
 
 export function FrameHabitRingsPlugin() {
-  const { habits, addHabit, updateHabit } = useApp();
+  const { habits, addHabit, updateHabit } = useAppSlice(['habits', 'addHabit', 'updateHabit']);
   const { getPluginConfig } = usePluginsStore();
   const cfg = getPluginConfig('plugin_habitos_anillos');
   const showWeeklyStrip = cfg.showWeeklyStrip !== false;
@@ -1480,7 +1481,7 @@ export { GrabadoraStudio as FrameVoiceRecorderPlugin } from './GrabadoraStudio';
 
 // ─── 6. LETRAS SYNC (.LRC & AJUSTE DE DESFASE ±0.5S) ───
 export function FrameLyricsSyncPlugin() {
-  const { tracks, currentTrackId, updateTrack } = useApp();
+  const { tracks, currentTrackId, updateTrack } = useAppSlice(['tracks', 'currentTrackId', 'updateTrack']);
   const { getPluginConfig } = usePluginsStore();
   const step = Math.max(0.1, Number(getPluginConfig('plugin_letras_sync').stepSeconds) || 0.5);
 
@@ -1607,7 +1608,7 @@ const ECOSYSTEM_SHORTCUTS = [
 ];
 
 export function FrameDigitalEcosystemPlugin() {
-  const { googleConnected } = useApp();
+  const { googleConnected } = useAppSlice(['googleConnected']);
   const [customLinks, setCustomLinks] = useState<CustomStudyLink[]>(() => {
     try {
       const raw = localStorage.getItem(CUSTOM_LINKS_KEY);
@@ -1714,7 +1715,7 @@ type CurriculumFilter = 'all' | 'IB' | 'CNEB' | 'Universidad';
 const CURRICULUM_KEY = 'west_course_curriculum_v1';
 
 export function FrameLibraryResourcesPlugin() {
-  const { courses, notes } = useApp();
+  const { courses, notes } = useAppSlice(['courses', 'notes']);
   const { getPluginConfig } = usePluginsStore();
   const defaultFilter = (getPluginConfig('plugin_biblioteca_recursos').defaultCurriculum as CurriculumFilter) || 'all';
 

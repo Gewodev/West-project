@@ -1,0 +1,787 @@
+.west-owner-hub {
+  display: grid;
+  gap: 20px;
+  min-width: 0;
+}
+
+.west-owner-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px 20px;
+  padding: 20px 24px;
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: radial-gradient(ellipse at top left, color-mix(in srgb, #10b981 9%, transparent), transparent 62%), var(--surface-1);
+}
+
+.west-owner-head-identity {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+
+.west-owner-brand-badge {
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, #10b981 14%, var(--surface-2));
+  border: 1px solid color-mix(in srgb, #10b981 30%, var(--line));
+  color: #10b981;
+  flex-shrink: 0;
+}
+
+.west-owner-head-copy {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.west-owner-head-copy h2 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 680;
+  letter-spacing: -0.025em;
+  color: var(--ink);
+}
+
+.west-owner-head-copy p {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+
+.west-owner-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.west-owner-period-group {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  gap: 2px;
+}
+
+.west-owner-period-group button {
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 11.5px;
+  font-weight: 560;
+  cursor: pointer;
+}
+
+.west-owner-period-group button[aria-pressed="true"] {
+  background: var(--surface-2);
+  color: var(--ink);
+  font-weight: 660;
+}
+
+.west-owner-sync-time {
+  font: 500 11px/1.2 var(--font-mono);
+  color: var(--ink-3);
+}
+
+.west-owner-kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.west-owner-kpi {
+  display: grid;
+  gap: 6px;
+  padding: 15px 17px;
+  border-radius: 13px;
+  border: 1px solid var(--line-soft);
+  background: var(--surface-1);
+  min-width: 0;
+  contain: layout style paint;
+}
+
+.west-owner-kpi-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.west-owner-kpi-top > span:first-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.west-owner-trend {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font: 600 10.5px/1.1 var(--font-mono);
+}
+
+.west-owner-trend[data-dir="up"] {
+  background: color-mix(in srgb, #10b981 14%, transparent);
+  color: #34d399;
+}
+
+.west-owner-trend[data-dir="down"] {
+  background: color-mix(in srgb, #ef4444 13%, transparent);
+  color: #f87171;
+}
+
+.west-owner-kpi strong {
+  font: 700 24px/1.15 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  letter-spacing: -0.025em;
+}
+
+.west-owner-kpi small {
+  font-size: 11px;
+  color: var(--ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.west-owner-analytics-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.85fr) minmax(280px, 1fr);
+  gap: 14px;
+  align-items: stretch;
+}
+
+.west-owner-chart-card,
+.west-owner-insight-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px 20px;
+  border-radius: 14px;
+  border: 1px solid var(--line-soft);
+  background: var(--surface-1);
+  min-width: 0;
+  contain: layout style paint;
+}
+
+.west-owner-chart-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+}
+
+.west-owner-chart-head h3,
+.west-owner-insight-card h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--ink);
+}
+
+.west-owner-chart-readout {
+  margin: 4px 0 0;
+  font: 500 11.5px/1.3 var(--font-mono);
+  color: var(--ink-2);
+}
+
+.west-owner-chart-readout strong {
+  color: var(--ink);
+}
+
+.west-owner-series-switch {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--canvas);
+  border: 1px solid var(--line);
+}
+
+.west-owner-series-switch button {
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 11px;
+  font-weight: 560;
+  cursor: pointer;
+}
+
+.west-owner-series-switch button[aria-pressed="true"] {
+  background: var(--surface-2);
+  color: var(--ink);
+  font-weight: 650;
+}
+
+.west-owner-svg-wrap {
+  display: grid;
+  gap: 8px;
+}
+
+.west-owner-svg-chart {
+  width: 100%;
+  height: 228px;
+  display: block;
+  overflow: visible;
+}
+
+.west-owner-svg-grid {
+  stroke: var(--line-soft);
+  stroke-width: 1;
+}
+
+.west-owner-svg-axis {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+
+.west-owner-svg-label {
+  fill: var(--ink-3);
+  font: 500 10px/1 var(--font-mono);
+}
+
+.west-owner-legend {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 14px;
+  font-size: 11px;
+  color: var(--ink-2);
+}
+
+.west-owner-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.west-owner-legend i {
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  display: inline-block;
+}
+
+.west-owner-insights-col {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+
+.west-owner-donut-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.west-owner-donut {
+  width: 92px;
+  height: 92px;
+  flex: none;
+}
+
+.west-owner-donut-val {
+  fill: var(--ink);
+  font: 700 11.5px/1 var(--font-mono);
+}
+
+.west-owner-donut-sub {
+  fill: var(--ink-3);
+  font: 500 9px/1 var(--font-primary);
+}
+
+.west-owner-donut-meta {
+  display: grid;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+
+.west-owner-donut-meta > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.west-owner-donut-meta > div span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-2);
+}
+
+.west-owner-donut-meta > div i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.west-owner-donut-meta > div strong {
+  font: 650 12px/1 var(--font-mono);
+  color: var(--ink);
+}
+
+.west-owner-donut-meta small {
+  font-size: 10.5px;
+  color: var(--ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.west-owner-hbars {
+  display: grid;
+  gap: 9px;
+}
+
+.west-owner-hbar-row {
+  display: grid;
+  gap: 4px;
+}
+
+.west-owner-hbar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: var(--ink-2);
+}
+
+.west-owner-hbar-head strong {
+  font: 650 11.5px/1 var(--font-mono);
+  color: var(--ink);
+}
+
+.west-owner-hbar-track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.west-owner-hbar-track span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+}
+
+.west-owner-top-areas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.west-owner-area-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--line-soft);
+  font-size: 10.5px;
+  color: var(--ink-2);
+}
+
+.west-owner-area-tag b {
+  font-family: var(--font-mono);
+  color: var(--ink);
+}
+
+.west-owner-tabs-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.west-owner-tabs {
+  display: inline-flex;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--surface-1);
+  border: 1px solid var(--line);
+}
+
+.west-owner-tabs button {
+  height: 31px;
+  padding: 0 14px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 560;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.west-owner-tabs button[aria-selected="true"] {
+  background: var(--canvas);
+  border-color: var(--line-strong);
+  color: var(--ink);
+  font-weight: 650;
+}
+
+.west-owner-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.west-owner-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.west-owner-pill {
+  height: 29px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface-1);
+  color: var(--ink-2);
+  font-size: 11.5px;
+  font-weight: 560;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.west-owner-pill[aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  background: color-mix(in srgb, var(--accent) 13%, var(--surface-1));
+  color: var(--ink);
+  font-weight: 650;
+}
+
+.west-owner-filters-right {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.west-owner-search {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.west-owner-search svg {
+  position: absolute;
+  left: 10px;
+  color: var(--ink-3);
+  pointer-events: none;
+}
+
+.west-owner-search input {
+  height: 30px;
+  width: 220px;
+  padding: 0 10px 0 29px;
+  font-size: 12px;
+}
+
+.west-owner-report-list {
+  display: grid;
+  gap: 12px;
+}
+
+.west-owner-report-card {
+  display: grid;
+  gap: 12px;
+  padding: 16px 18px;
+  border-radius: 13px;
+  border: 1px solid var(--line-soft);
+  background: var(--surface-1);
+  min-width: 0;
+  contain: layout style paint;
+  transition: border-color 120ms ease-out;
+}
+
+.west-owner-report-card:hover {
+  border-color: var(--line);
+}
+
+.west-owner-report-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.west-owner-report-badges {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.west-owner-kind-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 640;
+}
+
+.west-owner-kind-badge[data-kind="problem"] {
+  background: color-mix(in srgb, #ef4444 14%, transparent);
+  color: #f87171;
+  border: 1px solid color-mix(in srgb, #ef4444 32%, transparent);
+}
+
+.west-owner-kind-badge[data-kind="suggestion"] {
+  background: color-mix(in srgb, #3b82f6 14%, transparent);
+  color: #60a5fa;
+  border: 1px solid color-mix(in srgb, #3b82f6 32%, transparent);
+}
+
+.west-owner-kind-badge[data-kind="proposal"] {
+  background: color-mix(in srgb, #10b981 14%, transparent);
+  color: #34d399;
+  border: 1px solid color-mix(in srgb, #10b981 32%, transparent);
+}
+
+.west-owner-area-chip {
+  padding: 3px 9px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-2);
+  background: var(--surface-2);
+  border: 1px solid var(--line-soft);
+}
+
+.west-owner-report-date {
+  font: 500 11px/1.2 var(--font-mono);
+  color: var(--ink-3);
+}
+
+.west-owner-report-body {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.58;
+  color: var(--ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.west-owner-report-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.west-owner-sender {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.west-owner-avatar {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface-2));
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.west-owner-sender-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  min-width: 0;
+  font-size: 11.5px;
+}
+
+.west-owner-sender-meta strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.west-owner-sender-meta span {
+  color: var(--ink-3);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.west-owner-report-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.west-owner-report-actions button {
+  height: 29px;
+  padding: 0 11px;
+  font-size: 11.5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.west-owner-usage-card {
+  display: grid;
+  gap: 14px;
+  padding: 18px 20px;
+  border-radius: 14px;
+  border: 1px solid var(--line-soft);
+  background: var(--surface-1);
+}
+
+.west-owner-table-wrap {
+  overflow: auto;
+}
+
+.west-owner-table-wrap table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.west-owner-table-wrap caption {
+  text-align: left;
+  font-size: 12.5px;
+  font-weight: 640;
+  color: var(--ink);
+  padding-bottom: 10px;
+}
+
+.west-owner-table-wrap th,
+.west-owner-table-wrap td {
+  padding: 9px 10px;
+  text-align: left;
+  border-bottom: 1px solid var(--line-soft);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.west-owner-table-wrap th {
+  font-size: 11px;
+  font-weight: 620;
+  color: var(--ink-3);
+}
+
+.west-owner-cell-bar {
+  display: grid;
+  gap: 4px;
+  min-width: 88px;
+}
+
+.west-owner-cell-bar i {
+  display: block;
+  height: 3px;
+  border-radius: 999px;
+}
+
+.west-owner-table-wrap tfoot td {
+  font-weight: 700;
+  color: var(--ink);
+  border-bottom: 0;
+  border-top: 1px solid var(--line);
+}
+
+.west-owner-empty {
+  padding: 26px 18px;
+  border-radius: 12px;
+  border: 1px dashed var(--line);
+  background: var(--surface-1);
+  color: var(--ink-2);
+  font-size: 12.5px;
+  text-align: center;
+}
+
+.west-owner-compact-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 8px;
+}
+
+.west-owner-compact-stat {
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1px solid var(--line-soft);
+  background: var(--surface-1);
+  display: grid;
+  gap: 2px;
+}
+
+.west-owner-compact-stat span {
+  font-size: 10.5px;
+  color: var(--ink-3);
+}
+
+.west-owner-compact-stat strong {
+  font: 700 15px/1.15 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+@media (max-width: 960px) {
+  .west-owner-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .west-owner-analytics-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 560px) {
+  .west-owner-kpis {
+    grid-template-columns: 1fr;
+  }
+  .west-owner-page-shell {
+    padding: 18px 16px 42px !important;
+  }
+}

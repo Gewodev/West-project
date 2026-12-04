@@ -17,6 +17,8 @@ import {
   Bot,
   Presentation,
   AudioLines,
+  Activity,
+  BarChart3,
 } from 'lucide-react';
 import { usePluginsStore, type WorkspacePluginDef } from '../../lib/pluginsStore';
 import toast from 'react-hot-toast';
@@ -32,6 +34,8 @@ const ICON_MAP: Partial<Record<WorkspacePluginDef['iconName'], React.ComponentTy
   Bot,
   Presentation,
   AudioLines,
+  Activity,
+  BarChart3,
 };
 
 export default function AnguPluginsSettings() {

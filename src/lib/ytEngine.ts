@@ -29,4 +29,4 @@ export function extractPlaylistId(raw: string): string | null {
 // AppContext.setMusicProgressCb para que la barra busque DENTRO del iframe
 // y toggleMusicPlayback para pausar/reproducir AL INSTANTE, sin esperar el
 // re-render de React — máxima fluidez de pausa y reproducción consecutiva).
-export const generalYtControl: { directAudioTrackId?: string; directAudioPending?: string; pendingSeek?:{url:string;ratio:number};restorePosition?:()=>void;getTime?:()=>number;getDuration?:()=>number;seekTo?: (ratio: number) => void; playVideo?: () => void; pauseVideo?: () => void } = {};
+export const generalYtControl: { automaticTrackId?: string; directAudioTrackId?: string; directAudioPending?: string; pendingSeek?:{url:string;ratio:number};restorePosition?:()=>void;getTime?:()=>number;getDuration?:()=>number;seekTo?: (ratio: number) => void; playVideo?: () => void; pauseVideo?: () => void } = {};
