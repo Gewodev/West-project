@@ -21,6 +21,7 @@ import {
 import toast from 'react-hot-toast';
 import { useWestAccount, useWestOwnerAccess, westAccountData } from '../../lib/westAccount';
 import WestSelect from './WestSelect';
+import { westOwnerUsageWindow } from '../../lib/westOwnerUsage';
 import './west-owner.css';
 
 export interface WestOwnerSummary {
@@ -44,6 +45,7 @@ const KIND_META: Record<'problem' | 'suggestion' | 'proposal', { label: string; 
 
 function fmtHoursOrMins(seconds: number): string {
   const safe = Math.max(0, Math.round(Number(seconds) || 0));
+  if (safe > 0 && safe < 60) return `${safe} s`;
   const mins = Math.floor(safe / 60);
   if (mins < 60) return `${mins} min`;
   const hrs = Math.floor(mins / 60);
@@ -246,7 +248,7 @@ const OwnerActivityChart = memo(function OwnerActivityChart({
         </div>
       </header>
 
-      {days.length === 0 ? (
+      {!days.some(day => day.users > 0 || day.study > 0 || day.music > 0 || day.downloads > 0) ? (
         <div className="west-owner-empty">Aún no hay actividad diaria registrada en este periodo.</div>
       ) : (
         <div className="west-owner-svg-wrap" onMouseLeave={() => setHoverIdx(null)}>
@@ -631,12 +633,7 @@ export default function WestOwnerPanel({
     void load();
   }, [account.connected, account.email, isOwner, load]);
 
-  const sortedAscDays = useMemo(
-    () => [...(summary?.days || [])].sort((a, b) => a.day.localeCompare(b.day)),
-    [summary?.days]
-  );
-
-  const periodDays = useMemo(() => sortedAscDays.slice(-period), [sortedAscDays, period]);
+  const periodDays = useMemo(() => westOwnerUsageWindow(summary?.days || [], period), [summary?.days, period]);
   const orderedDescDays = useMemo(() => [...periodDays].reverse(), [periodDays]);
 
   const periodStats = useMemo(() => {
@@ -647,6 +644,11 @@ export default function WestOwnerPanel({
     let totalUsersSum = 0;
     let peakUsers = 0;
     let peakStudy = 0;
+    let peakMusic = 0;
+    let activeDays = 0;
+    let studyDays = 0;
+    let musicDays = 0;
+    let downloadDays = 0;
     for (const d of periodDays) {
       const s = Math.max(0, Number(d.study) || 0);
       const m = Math.max(0, Number(d.music) || 0);
@@ -658,6 +660,11 @@ export default function WestOwnerPanel({
       totalUsersSum += u;
       if (u > peakUsers) peakUsers = u;
       if (s > peakStudy) peakStudy = s;
+      if (m > peakMusic) peakMusic = m;
+      if (u || s || m || dl) activeDays++;
+      if (s) studyDays++;
+      if (m) musicDays++;
+      if (dl) downloadDays++;
     }
     let problem = 0;
     let suggestion = 0;
@@ -672,9 +679,12 @@ export default function WestOwnerPanel({
       accounts: summary?.accounts ?? 0,
       avgUsers: periodDays.length ? Math.round(totalUsersSum / dayCount) : 0,
       peakUsers,
-      peakStudy: Math.max(60, peakStudy),
-      peakMusic: Math.max(60, ...periodDays.map(d => Number(d.music) || 0)),
-      activeDays: periodDays.length,
+      peakStudy,
+      peakMusic,
+      activeDays,
+      studyDays,
+      musicDays,
+      downloadDays,
       totalStudy,
       totalMusic,
       avgStudy: Math.round(totalStudy / dayCount),
@@ -824,7 +834,7 @@ export default function WestOwnerPanel({
                 <span><Users size={13.5} /> Usuarios</span>
               </div>
               <strong>{periodStats.accounts}</strong>
-              <small>Pico diario: {periodStats.peakUsers} · Promedio: {periodStats.avgUsers}/día</small>
+              <small>{periodStats.avgUsers} usuarios activos/día · Pico {periodStats.peakUsers}</small>
             </article>
             <article className="west-owner-kpi">
               <div className="west-owner-kpi-top">
@@ -832,7 +842,7 @@ export default function WestOwnerPanel({
                 {renderTrend(periodStats.studyDelta)}
               </div>
               <strong>{fmtHoursOrMins(periodStats.totalStudy)}</strong>
-              <small>Promedio {fmtHoursOrMins(periodStats.avgStudy)}/día · {periodStats.activeDays} d activos</small>
+              <small>Promedio {fmtHoursOrMins(periodStats.avgStudy)}/día</small>
             </article>
             <article className="west-owner-kpi">
               <div className="west-owner-kpi-top">
@@ -848,9 +858,16 @@ export default function WestOwnerPanel({
                 {renderTrend(periodStats.downloadsDelta)}
               </div>
               <strong>{periodStats.totalDownloads}</strong>
-              <small>{periodStats.avgDownloads}/día · {periodStats.counts.total} reportes recibidos</small>
+              <small>{periodStats.avgDownloads}/día · {periodStats.downloadDays} d con descargas</small>
             </article>
           </div>
+
+          <dl className="west-owner-period-facts">
+            <div><dt>Días con actividad</dt><dd>{periodStats.activeDays} de {period}</dd></div>
+            <div><dt>Pico de estudio</dt><dd>{fmtHoursOrMins(periodStats.peakStudy)} <small>· {periodStats.studyDays} d con estudio</small></dd></div>
+            <div><dt>Pico de música</dt><dd>{fmtHoursOrMins(periodStats.peakMusic)} <small>· {periodStats.musicDays} d con música</small></dd></div>
+            <div><dt>Reportes recientes</dt><dd>{periodStats.counts.total}</dd></div>
+          </dl>
 
           <div className="west-owner-analytics-grid">
             <OwnerActivityChart days={periodDays} period={period} />
@@ -962,8 +979,8 @@ export default function WestOwnerPanel({
                   </thead>
                   <tbody>
                     {orderedDescDays.map(day => {
-                      const studyPct = Math.round(((Number(day.study) || 0) / periodStats.peakStudy) * 100);
-                      const musicPct = Math.round(((Number(day.music) || 0) / periodStats.peakMusic) * 100);
+                      const studyPct = Math.round(((Number(day.study) || 0) / Math.max(1, periodStats.peakStudy)) * 100);
+                      const musicPct = Math.round(((Number(day.music) || 0) / Math.max(1, periodStats.peakMusic)) * 100);
                       return (
                         <tr key={day.day}>
                           <td>{day.day}</td>

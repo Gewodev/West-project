@@ -1,6 +1,6 @@
 {
     "productName":  "West",
-    "version":  "6.48.1",
+    "version":  "6.48.2",
     "identifier":  "com.west.studio",
     "build":  {
                   "beforeDevCommand":  "pnpm run dev",

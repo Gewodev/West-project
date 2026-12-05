@@ -2,7 +2,7 @@
     "name":  "west",
     "packageManager":  "pnpm@11.2.2",
     "private":  true,
-    "version":  "6.48.1",
+    "version":  "6.48.2",
     "type":  "module",
     "scripts":  {
                     "dev":  "vite",

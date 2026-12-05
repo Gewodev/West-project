@@ -359,7 +359,8 @@ async function queryMetadataProviders(
   wantDur: number,
   allowCrossArtist: boolean,
   existingLyrics: string | undefined,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  artworkOnly = false
 ): Promise<RawScoredCandidate[]> {
   const qCombined = queryArtist ? `${queryArtist} ${queryTitle}`.trim() : queryTitle.trim();
   const providerSignal = () => {
@@ -375,7 +376,7 @@ async function queryMetadataProviders(
   const [dzRes, itRes, lrcRes] = await Promise.allSettled([
     catalogFetch(`https://api.deezer.com/search?${new URLSearchParams({ q: qCombined, limit: '8' })}`, { signal: providerSignal() }),
     catalogFetch(`https://itunes.apple.com/search?${new URLSearchParams({ term: qCombined, entity: 'song', limit: '8' })}`, { signal: providerSignal() }),
-    catalogFetch(lrclibUrl, { signal: providerSignal() }),
+    artworkOnly ? undefined : catalogFetch(lrclibUrl, { signal: providerSignal() }),
   ]);
 
   if (dzRes.status === 'fulfilled' && dzRes.value.ok) {
@@ -437,7 +438,7 @@ async function queryMetadataProviders(
     } catch { /* ignore */ }
   }
 
-  if (lrcRes.status === 'fulfilled' && lrcRes.value.ok) {
+  if (lrcRes.status === 'fulfilled' && lrcRes.value?.ok) {
     try {
       const rows = await lrcRes.value.json();
       if (Array.isArray(rows)) {
@@ -475,7 +476,7 @@ export async function lookupTrackMetadataOnline(
   rawArtist?: string,
   duration?: number,
   signal?: AbortSignal,
-  options?: { deep?: boolean; existingLyrics?: string; isLocalPersonal?: boolean }
+  options?: { deep?: boolean; existingLyrics?: string; isLocalPersonal?: boolean; artworkOnly?: boolean }
 ): Promise<OnlineTrackMatch | null> {
   const cleanT = cleanMetadataTitle(rawTitle);
   if (!cleanT || cleanT.length < 2) return null;
@@ -484,7 +485,7 @@ export async function lookupTrackMetadataOnline(
   const wantDur = Number(duration) || 0;
   const existingLyrics = options?.existingLyrics;
   const hasLyrics = Boolean(existingLyrics && extractLyricWordSet(existingLyrics).size >= 6);
-  if (!knownArtist && wantDur <= 15 && !hasLyrics) return null;
+  if (!knownArtist && (options?.artworkOnly || (wantDur <= 15 && !hasLyrics))) return null;
 
   const deep = options?.deep === true;
   const allCandidates = await queryMetadataProviders(
@@ -495,7 +496,8 @@ export async function lookupTrackMetadataOnline(
     wantDur,
     deep,
     existingLyrics,
-    signal
+    signal,
+    options?.artworkOnly
   );
 
   // In deep normalization mode, if knownArtist gave weak/no match or lyrics exist, also query by title alone
@@ -537,6 +539,7 @@ export async function lookupTrackMetadataOnline(
     const ak = musicText(cleanArtistName(c.artist));
     const tk = musicText(cleanMetadataTitle(c.title));
     if (!ak || !tk) continue;
+    if (options?.artworkOnly && (!c.coverUrl || !c.sameArtist || tk !== musicText(cleanT))) continue;
     const gk = `${ak}::${tk}`;
     const existing = groups.get(gk);
     if (!existing) {
@@ -570,14 +573,7 @@ export async function lookupTrackMetadataOnline(
     }
   }
 
-  // Pair artwork across same artist+partial title if LRCLIB was highest scored
   for (const g of groups.values()) {
-    if (!g.coverUrl) {
-      const siblingWithCover = [...groups.values()].find(
-        other => other !== g && other.coverUrl && other.artistKey === g.artistKey
-      );
-      if (siblingWithCover?.coverUrl) g.coverUrl = siblingWithCover.coverUrl;
-    }
     // Consensus boost when multiple independent databases agree
     if (g.sources.size >= 2) g.score += 18;
     if (g.sources.size >= 3) g.score += 10;
@@ -630,7 +626,7 @@ export async function lookupTrackMetadataOnline(
   };
 }
 
-const ARTWORK_CACHE_KEY = 'west_official_artwork_cache_v3';
+const ARTWORK_CACHE_KEY = 'west_official_artwork_cache_v4';
 const artworkMemCache = new Map<string, string | null>();
 const artworkInFlight = new Map<string, Promise<string | null>>();
 let artworkStorageLoaded = false;
@@ -665,7 +661,11 @@ function persistArtworkCacheEntry(key: string, url: string): void {
 
 export function isOfficialSquareCoverUrl(url?: string | null): boolean {
   if (!url) return false;
-  return /cdn-images\.dzcdn\.net|is\d-ssl\.mzstatic\.com|i\.scdn\.co|lh3\.googleusercontent\.com/i.test(url);
+  try {
+    const { hostname, protocol, pathname } = new URL(url);
+    return protocol === 'https:' && !/^\/a[-/]/.test(pathname) &&
+      /^(?:cdn-images\.dzcdn\.net|is\d+-ssl\.mzstatic\.com|i\.scdn\.co|lh3\.googleusercontent\.com)$/.test(hostname);
+  } catch { return false; }
 }
 
 function artworkCacheKey(rawTitle: string, rawArtist?: string, duration?: number, spotifyUrl?: string): string | null {
@@ -736,7 +736,7 @@ export async function resolveOfficialArtwork(
         } catch { /* fallback to Deezer / iTunes */ }
       }
 
-      const hit = await lookupTrackMetadataOnline(cleanT, validA, duration);
+      const hit = await lookupTrackMetadataOnline(cleanT, validA, duration, undefined, { artworkOnly: true });
       const url = hit?.coverUrl || null;
       if (url) {
         artworkMemCache.set(cacheKey, url);

@@ -5,7 +5,7 @@ import {useAppSnapshot} from '../../store/AppContext';
 import MusicIdentityImage from './MusicIdentityImage';
 import './music-artists.css';
 import {orderArtistSongs} from '../../lib/artistCatalog';
-import {artistKey,creditedArtist} from '../../lib/artistIdentity';
+import {artistKey,creditedArtist,savedArtistMatches} from '../../lib/artistIdentity';
 import {rememberMusicSearch} from '../../lib/musicPreferences';
 import MusicPlaylistPicker from './MusicPlaylistPicker';
 import {musicConnection,musicConnectionError} from '../../lib/musicNetwork';
@@ -14,65 +14,24 @@ import {discoverMusic,mergeMusic,representativeMusicSearch,type DiscoverSong} fr
 import {cleanMusicQuery} from '../../lib/musicSearch';
 import {pickAlternative} from '../../lib/musicFallback';
 import {useEffect,useMemo,useRef,useState,useSyncExternalStore} from 'react';
-import {flushSync,createPortal} from 'react-dom';
-import {Search,Play,Heart,Download,Plus,Check,X,ChevronLeft,ChevronRight,Music,Library,ListPlus} from 'lucide-react';
+import {createPortal} from 'react-dom';
+import {Search,Play,Heart,Download,Plus,Check,X,ChevronLeft,ChevronRight,Library,ListPlus} from 'lucide-react';
 import {useAppSlice} from '../../store/AppContext';
 import {finishArtistMusicCatalog,moreArtistMusicCatalog,moreMusicCatalog,musicCollection,searchMusicCatalog,songTrack,type MusicSong,type MusicResult,type MusicEntity} from '../../lib/youtubeMusic';
 import {catalogTrack,loadCatalog,type CatalogTrack} from '../../lib/musicCatalog';
 import {catalogDownloads} from '../../lib/catalogDownloads';
 import {useDialogFocus} from '../../hooks/useDialogFocus';
-import {getCachedOfficialArtwork,isOfficialSquareCoverUrl,resolveOfficialArtwork} from '../../lib/trackMetadataEnrich';
-import {SmoothArtworkImage} from './SongArtwork';
+import CatalogSongArtwork from './CatalogSongArtwork';
 import toast from 'react-hot-toast';
 import './music-services.css';
 type Song=DiscoverSong;
 const DISCOVER_PAGE_SIZE=10;
 const empty:MusicResult={songs:[],artists:[],albums:[]};
-// Concurrency gate (max 2 simultaneous artwork lookups) so Discover cards never saturate network/CPU while audio starts.
-const ARTWORK_MAX_CONCURRENT=2;
-let artworkInFlight=0;
-const artworkWaiters:Array<()=>void>=[];
-function runArtworkLimited<T>(task:()=>Promise<T>):Promise<T>{
- return new Promise<T>((resolve,reject)=>{
-  const start=()=>{
-   artworkInFlight++;
-   task().then(resolve,reject).finally(()=>{
-    artworkInFlight--;
-    const next=artworkWaiters.shift();
-    if(next)next();
-   });
-  };
-  if(artworkInFlight<ARTWORK_MAX_CONCURRENT)start();
-  else artworkWaiters.push(start);
- });
-}
 function DiscoverTrackArt({item}:{item:Song}){
- const primary=item.cover&&!/yt3\.ggpht\.com|googleusercontent\.com\/a[-/]/i.test(item.cover)?item.cover:'';
- const ytId='provider'in item&&/^[\w-]{11}$/.test(item.id)?item.id:'';
- const sdFallback=ytId?`https://i.ytimg.com/vi/${ytId}/sddefault.jpg`:'';
- const hqFallback=ytId?`https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`:'';
- const [officialCover,setOfficialCover]=useState<string>(()=>
-  isOfficialSquareCoverUrl(primary)?'':(getCachedOfficialArtwork(item.title,item.artist,item.duration)||'')
- );
- useEffect(()=>{
-  if(isOfficialSquareCoverUrl(primary)){setOfficialCover('');return;}
-  const cached=getCachedOfficialArtwork(item.title,item.artist,item.duration);
-  if(cached){setOfficialCover(cached);return;}
-  setOfficialCover('');
-  const controller=new AbortController();
-  const timer=window.setTimeout(()=>{
-   if(controller.signal.aborted)return;
-   void runArtworkLimited(()=>controller.signal.aborted?Promise.resolve(null):resolveOfficialArtwork(item.title,item.artist,item.duration,controller.signal)).then(url=>{
-    if(!controller.signal.aborted&&url)setOfficialCover(url);
-   }).catch(()=>{});
-  },180);
-  return()=>{window.clearTimeout(timer);controller.abort();};
- },[item.id,item.title,item.artist,item.duration,primary]);
- const candidates=[officialCover,primary,sdFallback,hqFallback].filter((v,i,arr)=>!!v&&arr.indexOf(v)===i);
- return <SmoothArtworkImage sources={candidates} rejectTinyYt fallback={<Music size={28} strokeWidth={1.2}/>}/>;
+ return <CatalogSongArtwork title={item.title} artist={item.artist} duration={item.duration} cover={item.cover} youtube={'provider' in item} size={28}/>;
 }
 export default function MusicDiscover(){
- const a=useAppSlice(['hydrated','tracks','trackHistory','playCounts','settings','addTrack','playTrack','toggleTrackFavorite','playlists','updatePlaylist','addToDownloadQueue','downloadQueue','updateTrack','setQueueSource','setMusicQueue','shuffleMode','artists','addArtist','updateArtist']);
+ const a=useAppSlice(['hydrated','tracks','trackHistory','playCounts','settings','addTrack','playTrack','toggleTrackFavorite','playlists','updatePlaylist','addToDownloadQueue','downloadQueue','updateTrack','setQueueSource','setMusicQueue','shuffleMode','artists','addArtist']);
  const catalogJobs=useSyncExternalStore(catalogDownloads.subscribe,catalogDownloads.snapshot);
  const [query,setQuery]=useState(''),[search,setSearch]=useState(''),[page,setPage]=useState(0),[result,setResult]=useState<MusicResult>(empty),[items,setItems]=useState<Song[]>([]),[busy,setBusy]=useState(false),[error,setError]=useState(''),[retry,setRetry]=useState(0),[confirm,setConfirm]=useState<Song|null>(null),[listSong,setListSong]=useState<Song|null>(null),[saveSong,setSaveSong]=useState<Song|null>(null);
  const [mode,setMode]=useState<'song'|'artist'>('song'),[artist,setArtist]=useState<MusicEntity|null>(null),[artistSongs,setArtistSongs]=useState<MusicSong[]>([]),[artistBusy,setArtistBusy]=useState(false),[artistError,setArtistError]=useState(''),[artistQuery,setArtistQuery]=useState(''),[artistContinuation,setArtistContinuation]=useState<string|undefined>(),[savingArtist,setSavingArtist]=useState(false);
@@ -80,7 +39,7 @@ export default function MusicDiscover(){
  const snapshot=useAppSnapshot(),[artistSaveOpen,setArtistSaveOpen]=useState(false);
  const artistSave=useRef<AbortController|null>(null),artistGeneration=useRef(0);
  const fallback=useRef<AbortController|null>(null);
- useEffect(()=>{artistGeneration.current++;return()=>{artistGeneration.current++;artistSave.current?.abort();};},[artist]);
+ useEffect(()=>{artistGeneration.current++;return()=>{artistGeneration.current++;artistSave.current?.abort();artistSave.current=null;};},[artist]);
  const network=useSyncExternalStore(musicConnection.subscribe,musicConnection.getSnapshot);
  useEffect(()=>{if(artist||query.trim()===search)return;const timer=setTimeout(()=>{setSearch(query.trim());},450);return()=>clearTimeout(timer);},[query,artist]);
  const dialog=useRef<HTMLDivElement>(null),request=useRef(0);useDialogFocus(dialog,!!confirm||!!listSong||!!saveSong,()=>{setConfirm(null);setListSong(null);setSaveSong(null);});
@@ -159,19 +118,26 @@ export default function MusicDiscover(){
  const save=(item:Song,keep=true)=>{const existing=saved(item);let id=existing?.id||'';if(!id){id=a.addTrack({...('provider'in item?songTrack(item):catalogTrack(item)),librarySaved:keep});}else {const cover=item.cover||existing!.coverUrl,creditIds='provider'in item?(item.artistIds?.length?item.artistIds:item.artistId?[item.artistId]:undefined):undefined;void a.updateTrack(id,{...(creditIds?{artistCatalogIds:creditIds}:{}),...(keep?{librarySaved:true}:{}),...(cover&&!existing!.coverImage?{coverUrl:cover}:{})},true);}return id;};
  const saveArtist=async(selectedIds:string[]|null)=>{
   setArtistSaveOpen(false);
-  if(!artist||savingArtist)return;
+  if(!artist||artistSave.current)return;
   const controller=new AbortController();artistSave.current=controller;setSavingArtist(true);setArtistError('');
   try{
-   const rows=selectedIds?artistDisplaySongs.filter(song=>selectedIds.includes(song.id)):
-    await finishArtistMusicCatalog(artistSongs,artistContinuation,AbortSignal.any([controller.signal,AbortSignal.timeout(120_000)]));
-   if(!rows.length){setArtistError('No hay canciones verificadas para guardar.');return;}
+   let rows=selectedIds?artistDisplaySongs.filter(song=>selectedIds.includes(song.id)):artistSongs;
+   let partial=false;
+   if(selectedIds===null&&artistContinuation){
+    try{rows=await finishArtistMusicCatalog(artistSongs,artistContinuation,AbortSignal.any([controller.signal,AbortSignal.timeout(120_000)]));}
+    catch{controller.signal.throwIfAborted();partial=true;}
+   }
+   if(!rows.length){
+    a.addArtist(artist.name,artist.cover,artist.id);
+    toast.success('Artista guardado. Puedes consultar su catálogo desde Artistas.');
+    return;
+   }
    const catalogTrackIds=await storeArtistCollection(snapshot,artist.id,rows,controller.signal);controller.signal.throwIfAborted();
-   flushSync(()=>a.addArtist(artist.name,artist.cover,artist.id));
-   const savedArtist=snapshot().artists.find(item=>item.catalogId===artist.id);
-   if(savedArtist)snapshot().updateArtist(savedArtist.id,{catalogSelection:selectedIds?'selected':'all',catalogTrackIds});
-   toast.success('Artista guardado · '+rows.length+' canciones en Artistas');
+   a.addArtist(artist.name,artist.cover,artist.id,{catalogSelection:selectedIds?'selected':'all',catalogTrackIds});
+   toast.success('Artista guardado · '+catalogTrackIds.length+' canciones en Artistas');
+   if(partial)setArtistError('Se guardaron las canciones disponibles. Puedes consultar el resto desde Artistas.');
   }catch(cause){if(!controller.signal.aborted)setArtistError(musicConnectionError(cause));}
-  finally{if(!controller.signal.aborted)setSavingArtist(false);}
+  finally{if(artistSave.current===controller){artistSave.current=null;if(!controller.signal.aborted)setSavingArtist(false);}}
  };
  const toggleSaved=async(item:Song)=>{const track=saved(item);if(track&&isLibraryTrack(track)){await a.updateTrack(track.id,{librarySaved:false,isFavorite:false},true);toast.success('Quitada de Mis canciones');return;}
   let target=item;let copied=false;
@@ -204,7 +170,7 @@ export default function MusicDiscover(){
  const catalogSearch=(<form className={'music-catalog-search'+(artist?' music-artist-song-search':'')} onSubmit={e=>{e.preventDefault();if(artist)return;if(search===query.trim())setRetry(v=>v+1);else setSearch(query.trim());}}><Search size={17} aria-hidden="true"/><input aria-label={artist?"Buscar canciones de "+artist.name:"Buscar en el catálogo musical"} value={activeSearchValue} maxLength={200} onChange={e=>artist?setArtistQuery(e.target.value):setQuery(e.target.value)} placeholder={artist?"Buscar en las canciones de "+artist.name:mode==='artist'?"Buscar artistas...":"Buscar canción, artista o letra..."}/><>{activeSearchValue&&<button type="button" className="music-search-clear" aria-label="Limpiar búsqueda" onClick={()=>{if(artist)setArtistQuery('');else{setQuery('');setSearch('');}}}><X size={14}/></button>}</>{!artist&&<button className="music-search-submit" type="submit" disabled={a.settings.musicOffline}>Buscar</button>}</form>);
  return <section className="music-discover" aria-label="Descubrir música">{!artist&&<div className="music-discover-toolbar">{catalogSearch}
  {!artist&&<nav className="discover-kind" aria-label="Tipo de búsqueda musical">{(['song','artist'] as const).map(value=><button type="button" key={value} aria-pressed={mode===value} onClick={()=>{setMode(value);setArtist(null);}}>{value==='song'?'Canciones':'Artistas'}</button>)}</nav>}</div>}
- {artist&&<><div className="artist-profile-navigation"><button type="button" className="btn-ghost" aria-label="Volver a artistas de Descubrir" onClick={()=>{artistSave.current?.abort();setArtist(null);setArtistQuery('');}}><ChevronLeft size={17}/>Artistas</button></div><header className="discover-artist-hero artist-profile"><MusicIdentityImage src={artist.cover} name={artist.name}/><div className="artist-profile-identity"><h2>{artist.name}</h2><span>{artistBusy?'Consultando canciones…':artistDisplaySongs.length+(artistQuery?' coincidencias':' canciones verificadas')}</span></div><div className="artist-profile-actions"><button className="btn-primary" disabled={artistBusy||savingArtist||!artistSongs.length} onClick={()=>setArtistSaveOpen(true)}>{savingArtist?'Guardando catálogo…':a.artists.some(item=>(item.catalogId?item.catalogId===artist.id:artistKey(item.name)===artistKey(artist.name)))?'Actualizar canciones':'Guardar artista'}</button></div></header></>}{artist&&catalogSearch}{artist&&<p className="artist-discovery-context">{artistQuery?'Resultados del catálogo del artista':'Canciones del catálogo por popularidad'}</p>}{artist&&artistSearch.busy&&<p role="status" className="artist-catalog-status">Buscando en el catálogo del artista…</p>}{artist&&artistSearch.error&&<p role="status" className="artist-catalog-status">{artistSearch.error}</p>}{artist&&artistSaveOpen&&<ArtistSaveDialog name={artist.name} songs={artistDisplaySongs} hasMore={!!artistContinuation} onClose={()=>setArtistSaveOpen(false)} onSave={ids=>void saveArtist(ids)}/>}
+ {artist&&<><div className="artist-profile-navigation"><button type="button" className="btn-ghost" aria-label="Volver a artistas de Descubrir" onClick={()=>{artistSave.current?.abort();setArtist(null);setArtistQuery('');}}><ChevronLeft size={17}/>Artistas</button></div><header className="discover-artist-hero artist-profile"><MusicIdentityImage src={artist.cover} name={artist.name}/><div className="artist-profile-identity"><h2>{artist.name}</h2><span>{artistBusy?'Consultando canciones…':artistDisplaySongs.length+(artistQuery?' coincidencias':' canciones verificadas')}</span></div><div className="artist-profile-actions"><button className="btn-primary" disabled={!a.hydrated||artistBusy||savingArtist} onClick={()=>setArtistSaveOpen(true)}>{savingArtist?'Guardando catálogo…':a.artists.some(item=>savedArtistMatches(item,artist.name,artist.id))?'Actualizar canciones':'Guardar artista'}</button></div></header></>}{artist&&catalogSearch}{artist&&<p className="artist-discovery-context">{artistQuery?'Resultados del catálogo del artista':'Canciones del catálogo por popularidad'}</p>}{artist&&artistSearch.busy&&<p role="status" className="artist-catalog-status">Buscando en el catálogo del artista…</p>}{artist&&artistSearch.error&&<p role="status" className="artist-catalog-status">{artistSearch.error}</p>}{artist&&artistSaveOpen&&<ArtistSaveDialog name={artist.name} songs={artistDisplaySongs} hasMore={!!artistContinuation} onClose={()=>setArtistSaveOpen(false)} onSave={ids=>void saveArtist(ids)}/>}
  {artistError&&artist&&<p role="alert" className="music-service-message">{artistError}</p>}
  {artist&&!artistBusy&&!artistSearch.busy&&!artistDisplaySongs.length&&<p role="status" className="music-service-message">{artistQuery?'No encontramos ese título con créditos confirmados. Prueba otro nombre.':'No hay canciones verificadas en esta página del catálogo.'}</p>}
  {mode==='artist'&&!artist&&!search&&<p className="artist-discovery-context">Artistas para explorar</p>}

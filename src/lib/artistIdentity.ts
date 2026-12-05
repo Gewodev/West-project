@@ -6,6 +6,11 @@ export function creditedArtist(credits:string,name:string){
  return credits.split(/[,;]/).some(credit=>artistKey(credit)===key||credit.split(/\s*(?:\bfeat\.?|\bft\.?|\bfeaturing\b|\bwith\b|\bcon\b|\band\b|\bx\b|&|\by\b)\s*/i).some(part=>artistKey(part)===key));
 }
 export type SavedMusicArtist={id:string;name:string;profileImage?:string;catalogId?:string;origin?:'catalog';trackIds?:string[];catalogTrackIds?:string[];catalogSelection?:'all'|'selected';excludedTrackIds?:string[]};
+export function savedArtistMatches(artist: SavedMusicArtist, name: string, catalogId?: string) {
+ if (catalogId && artist.catalogId) return artist.catalogId === catalogId;
+ const key = artistKey(name);
+ return Boolean(key) && artistKey(artist.name) === key;
+}
 export function pinnedArtists(artists:SavedMusicArtist[]){
  const names=new Set<string>();return artists.filter(artist=>{const key=artist.catalogId||artistKey(artist.name);if(!key||names.has(key)||(!artist.origin&&!artist.profileImage&&!artist.catalogId))return false;names.add(key);return true;});
 }

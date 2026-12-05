@@ -90,6 +90,7 @@ export function SmoothArtworkImage({
   style,
   eager = false,
   rejectTinyYt = false,
+  onSourceError,
 }: {
   sources: string[];
   fallback: ReactNode;
@@ -97,6 +98,7 @@ export function SmoothArtworkImage({
   style?: CSSProperties;
   eager?: boolean;
   rejectTinyYt?: boolean;
+  onSourceError?: (url: string) => void;
 }) {
   const sourcesKey = sources.filter(Boolean).join('\n');
   const stableSources = useMemo(
@@ -110,6 +112,7 @@ export function SmoothArtworkImage({
     if (!url || failedRef.current.has(url)) return;
     failedRef.current.add(url);
     setFailedVersion(v => v + 1);
+    onSourceError?.(url);
   };
 
   const targetSrc = useMemo(() => {

@@ -5,7 +5,7 @@ import {sameTaskPresentation} from '../lib/viewSnapshots';
 import { habitMetrics, normalizeWaterHabit, recordMetricAmount, type HabitMetric } from '../lib/habitMetrics';
 import {ViewActivity} from '../lib/viewActivity';
 import type {SavedMusicArtist} from '../lib/artistIdentity';
-import {artistKey} from '../lib/artistIdentity';
+import {savedArtistMatches} from '../lib/artistIdentity';
 import {readQueueIntent,rememberQueueSource,resumeLibraryQueue} from '../lib/queueResume';
 import {prepareTaskSteps,appendTaskStep,taskMinutes} from '../lib/taskStudyPlan';
 import {isLibraryTrack,libraryRadioOrder,nextMusicSelection,radioTracks,randomMusicQueue,recordRecentMusicPlay,removeRecentMusicPlays,sequentialContextOrder,sequentialUnseenOrder,MUSIC_REPEAT_MODES,type MusicRepeatMode} from '../lib/musicRadio';
@@ -37,6 +37,7 @@ import { musicDownloadPath } from '../lib/musicDownloadPath';
 import { generalYtControl } from '../lib/ytEngine';
 import { normalizeEditorHtml } from '../lib/editorHtml';
 import { readNewestMirroredState, writeMirroredState } from '../lib/persistentMirror';
+import { loadSavedArtists, persistSavedArtists } from '../lib/savedArtists';
 import { loadPlanner, savePlanner } from '../lib/plannerStore';
 import { dedupeAppTasks, dedupePlannerEvents, normalizeSyncText, taskFingerprint } from '../lib/google/syncDedupe';
 import {
@@ -665,7 +666,7 @@ export interface AppContextType extends AppState {
   clearAllMusicData: () => void;
   exportMusicLibrary: (destDir: string) => Promise<number>;
   importMusicLibrary: (srcDir: string) => Promise<number>;
-  addArtist: (name: string, profileImage?: string, catalogId?:string) => void;
+  addArtist: (name: string, profileImage?: string, catalogId?: string, selection?: Pick<SavedMusicArtist, 'catalogSelection' | 'catalogTrackIds'>) => void;
   updateArtist: (id: string, updates: Partial<Pick<SavedMusicArtist,'name'|'profileImage'|'trackIds'|'catalogSelection'|'catalogTrackIds'|'excludedTrackIds'>>) => void;
   deleteArtist: (id: string) => void;
   playlists: Playlist[];
@@ -928,6 +929,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const musicMetadataLoadedRef=useRef(false);
   const tracksMutationCountRef = useRef(0);
   const collectionsMutationCountRef = useRef(0);
+  const artistsMutatedRef = useRef(false);
   const compactTracksForMirror = (list: Track[]) =>
     list.map(t => ({
       ...t,
@@ -1185,6 +1187,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
    const tracksRef = useRef(tracks);
    const playlistsRef = useRef(playlists);
    const artistsRef = useRef(artists);
+   const commitSavedArtists = useCallback((next: SavedMusicArtist[]) => {
+     artistsMutatedRef.current = true;
+     artistsRef.current = next;
+     persistSavedArtists(next);
+     setArtists(next);
+   }, []);
    const shuffleModeRef = useRef(shuffleMode);
    const repeatModeRef = useRef(repeatMode);
    const musicQueueRef = useRef(musicQueue);
@@ -1239,7 +1247,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const source={...previous,pool};queueSourceRef.current=source;setQueueSource(source);musicQueueRef.current=queue;setMusicQueue(queue);
     },[libraryMembership,settings.musicOffline]);
     useEffect(() => { playlistsRef.current = playlists; }, [playlists]);
-    useEffect(() => { artistsRef.current = artists; }, [artists]);
     useEffect(() => { musicTraversalRef.current = musicTraversal; }, [musicTraversal]);
     useEffect(() => { shuffleModeRef.current = shuffleMode; }, [shuffleMode]);
    useEffect(() => { repeatModeRef.current = repeatMode; }, [repeatMode]);
@@ -1377,6 +1384,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
       let oldTracks: Track[] | undefined;
       let loadedData: any = null;
+      const savedArtistLoad = withTimeout(loadSavedArtists(), 1800, null);
       let stored: string | null | undefined = null;
       let source = '';
       let storageReadFailed = false;
@@ -1521,7 +1529,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
           }
           if (data.playCounts) setPlayCounts(data.playCounts);
           if (data.musicQueue) setMusicQueue(data.musicQueue);
-          if (data.artists) setArtists(data.artists);
           if (data.playlists) setPlaylists(data.playlists);
           if (data.shuffleMode !== undefined) _setShuffleMode(data.shuffleMode);
           if (MUSIC_REPEAT_MODES.includes(data.repeatMode)) _setRepeatMode(data.repeatMode);
@@ -1964,7 +1971,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
         // Recover & relink playlists + saved artists from mirrored/legacy backups so collections never vanish or show 0 tracks
         try {
-          const mirroredCollections = await withTimeout(
+          const [mirroredCollections, savedArtistSnapshot] = await Promise.all([withTimeout(
             readNewestMirroredState<{ playlists?: Playlist[]; artists?: SavedMusicArtist[] }>(
               'music_collections',
               'west_music_collections_v1',
@@ -1972,7 +1979,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             ),
             1800,
             null
-          );
+          ), savedArtistLoad]);
           const legacyBackupCollections: { playlists: Playlist[]; artists: SavedMusicArtist[] } = { playlists: [], artists: [] };
           for (const key of ['owa_studio_data_backup', 'owa_studio_data']) {
             try {
@@ -2013,8 +2020,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
           const primaryArtists: SavedMusicArtist[] = Array.isArray(loadedData?.artists) ? loadedData.artists : [];
           const mirrorArtists: SavedMusicArtist[] = Array.isArray(mirroredCollections?.data?.artists) ? mirroredCollections.data.artists : [];
+          // A saved snapshot can be empty after deletion. Older backups are migration sources only.
+          const artistRows = savedArtistSnapshot ?? [...legacyBackupCollections.artists, ...mirrorArtists, ...primaryArtists];
           const mergedArtistsMap = new Map<string, SavedMusicArtist>();
-          for (const ar of [...legacyBackupCollections.artists, ...mirrorArtists, ...primaryArtists]) {
+          for (const ar of artistRows) {
             if (!ar || typeof ar !== 'object' || !ar.id) continue;
             const prev = mergedArtistsMap.get(ar.id);
             const nextCatalog = Array.isArray(ar.catalogTrackIds) ? dedupeIds(ar.catalogTrackIds) : undefined;
@@ -2041,8 +2050,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
               });
             }
           }
-          if (mergedArtistsMap.size > 0) {
-            setArtists(Array.from(mergedArtistsMap.values()));
+          if (!artistsMutatedRef.current) {
+            const restoredArtists = Array.from(mergedArtistsMap.values());
+            artistsRef.current = restoredArtists;
+            setArtists(restoredArtists);
           }
         } catch { /* non-fatal */ }
         if (deletedTrackIds.size > 0) {
@@ -2084,6 +2095,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
         musicMetadataLoadedRef.current=true;
       } catch (e) {
         console.error('Error loading music tracks:', e);
+        const restoredArtists = (await savedArtistLoad) ?? loadedData?.artists;
+        if (!artistsMutatedRef.current && Array.isArray(restoredArtists)) {
+          artistsRef.current = restoredArtists.filter(artist => artist?.id && typeof artist.name === 'string');
+          setArtists(artistsRef.current);
+        }
       }
       // Load music stats from dedicated key (survives track operations)
       try {
@@ -3314,8 +3330,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         excludedTrackIds: artist.excludedTrackIds?.filter(tid => !idSet.has(tid)),
       };
     });
-    artistsRef.current = nextArtists;
-    setArtists(nextArtists);
+    if (nextArtists.some((artist, index) => artist !== artistsRef.current[index])) commitSavedArtists(nextArtists);
 
     const nextQueue = musicQueueRef.current.filter(tid => !idSet.has(tid));
     musicQueueRef.current = nextQueue;
@@ -3419,7 +3434,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
     await Promise.allSettled(persistenceOps);
     return doomedList.length;
-  }, []);
+  }, [commitSavedArtists]);
 
   const deleteTrack = useCallback(async (id: string): Promise<boolean> => {
     const removed = await deleteTracksInternal([id]);
@@ -5871,19 +5886,27 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setShuffleMode, setRepeatMode, setMusicQueue, addToUpNext, removeFromUpNext, reorderUpNext, clearUpNext, resetMusicCycle, setQueueSource:setQueueSourcePersisted, clearAllMusicData,
     exportMusicLibrary, importMusicLibrary,
     setCoverModalTrackId,
-    addArtist: useCallback((name: string, profileImage?: string, catalogId?:string) => {
-      setArtists(prev => {
-        const matches=(a:SavedMusicArtist)=>catalogId&&a.catalogId?a.catalogId===catalogId:artistKey(a.name)===artistKey(name);
-        if (prev.some(matches)) return prev.map(a=>matches(a)?{...a,origin:'catalog' as const,...(catalogId?{catalogId}:{}),...(profileImage?{profileImage}:{})}:a);
-        return [...prev, { id: crypto.randomUUID(), name, origin:'catalog' as const, catalogId, ...(profileImage ? { profileImage } : {}) }];
-      });
-    }, []),
+    addArtist: useCallback((name: string, profileImage?: string, catalogId?: string, selection?: Pick<SavedMusicArtist, 'catalogSelection' | 'catalogTrackIds'>) => {
+      name = name.trim();
+      if (!name) return;
+      const current = artistsRef.current;
+      const existing = current.find(artist => savedArtistMatches(artist, name, catalogId));
+      if (existing) {
+        const next = { ...existing, origin: 'catalog' as const, catalogId: catalogId || existing.catalogId, profileImage: existing.profileImage || profileImage, ...selection };
+        commitSavedArtists(current.map(artist => artist.id === existing.id ? next : artist));
+      } else {
+        commitSavedArtists([...current, { id: crypto.randomUUID(), name, origin: 'catalog', catalogId, profileImage, ...selection }]);
+      }
+    }, [commitSavedArtists]),
     updateArtist: useCallback((id: string, updates: Partial<Pick<SavedMusicArtist,'name'|'profileImage'|'trackIds'|'catalogSelection'|'catalogTrackIds'|'excludedTrackIds'>>) => {
-      setArtists(prev => prev.map(a => a.id === id ? { ...a, ...updates } : a));
-    }, []),
+      const current = artistsRef.current;
+      if (current.some(artist => artist.id === id)) commitSavedArtists(current.map(artist => artist.id === id ? { ...artist, ...updates } : artist));
+    }, [commitSavedArtists]),
     deleteArtist: useCallback((id: string) => {
-      setArtists(prev => prev.filter(a => a.id !== id));
-    }, []),
+      const current = artistsRef.current;
+      const next = current.filter(artist => artist.id !== id);
+      if (next.length !== current.length) commitSavedArtists(next);
+    }, [commitSavedArtists]),
     playlists,
     addPlaylist: useCallback((name: string, trackIds: string[], coverImage?: string, isPublic?: boolean) => {
       setPlaylists(prev => {

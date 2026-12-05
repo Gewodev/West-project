@@ -2,12 +2,36 @@ const assert = require('node:assert/strict');
 const { chromium } = require(process.env.WEST_PLAYWRIGHT_PATH || 'playwright');
 const base = process.env.WEST_QA_URL || 'http://127.0.0.1:1451';
 
+async function openLibrary(page) {
+    await page.evaluate(async () => {
+      const { default: refresh } = await import('/@react-refresh');
+      refresh.injectIntoGlobalHook(window);
+      window.$RefreshReg$ = () => {};
+      window.$RefreshSig$ = () => type => type;
+      window.__vite_plugin_react_preamble_installed__ = true;
+      window.catalogRequests = [];
+      const { default: React } = await import('/node_modules/.vite/deps/react.js');
+      const { default: ReactDOM } = await import('/node_modules/.vite/deps/react-dom_client.js');
+      const { AppProvider, useAppSnapshot } = await import('/src/store/AppContext.tsx');
+      const { default: Discover } = await import('/src/components/music/MusicDiscover.tsx');
+      const { default: Artists } = await import('/src/components/music/MusicArtists.tsx');
+      const root = ReactDOM.createRoot(document.querySelector('#root'));
+      function Fixture({view}) {
+        window.snapshot = useAppSnapshot();
+        return React.createElement(view);
+      }
+      const mount = view => root.render(React.createElement(AppProvider,null,React.createElement(Fixture,{view})));
+      mount(Discover);
+      window.openArtists = () => mount(Artists);
+    });
+}
+
 async function run() {
   const browser = await chromium.launch({ channel: 'msedge', headless: true });
   try {
     const page = await browser.newPage();
     const errors = [];
-    page.on('pageerror', error => errors.push(error.message));
+    page.on('pageerror', error => { errors.push(error.message); console.error(error.message); });
     await page.route(base + '/qa-artist-catalog', request => request.fulfill({ body: '<main id="root"></main>', contentType: 'text/html' }));
     await page.route('**/node_modules/.vite/deps/youtubei__js_web__bundle.js*', route => route.fulfill({
       contentType: 'application/javascript',
@@ -47,6 +71,7 @@ async function run() {
       body: `
         const artist = {kind:'artist',id:'UCArcticFixture',name:'Arctic Monkeys',artist:'',cover:''};
         export function mergeMusic(songs){return songs;}
+        export function representativeMusicSearch(songs){return songs;}
         export async function discoverMusic(query,mode){
           return {songs:[],albums:[],artists:mode==='artist'?[artist]:[],items:[],correction:query?'arctic monkeys':undefined};
         }
@@ -69,27 +94,7 @@ async function run() {
       };
     });
     assert.deepEqual(result, { total: 61, first: 'song-0', lowCountAccepted: true, matchingNameWrongId: false, collaborator: true });
-    await page.evaluate(async () => {
-      const { default: refresh } = await import('/@react-refresh');
-      refresh.injectIntoGlobalHook(window);
-      window.$RefreshReg$ = () => {};
-      window.$RefreshSig$ = () => type => type;
-      window.__vite_plugin_react_preamble_installed__ = true;
-      window.catalogRequests = [];
-      const { default: React } = await import('/node_modules/.vite/deps/react.js');
-      const { default: ReactDOM } = await import('/node_modules/.vite/deps/react-dom_client.js');
-      const { AppProvider, useAppSnapshot } = await import('/src/store/AppContext.tsx');
-      const { default: Discover } = await import('/src/components/music/MusicDiscover.tsx');
-      const { default: Artists } = await import('/src/components/music/MusicArtists.tsx');
-      const root = ReactDOM.createRoot(document.querySelector('#root'));
-      function Fixture({view}) {
-        window.snapshot = useAppSnapshot();
-        return React.createElement(view);
-      }
-      const mount = view => root.render(React.createElement(AppProvider,null,React.createElement(Fixture,{view})));
-      mount(Discover);
-      window.openArtists = () => mount(Artists);
-    });
+    await openLibrary(page);
     await page.getByRole('button', { name: 'Artistas', exact: true }).click();
     const searchBox = page.getByRole('textbox', { name: 'Buscar en el catálogo musical' });
     await searchBox.fill('artic mokeys');
@@ -118,8 +123,37 @@ async function run() {
     await page.getByRole('button', { name: 'Página siguiente del artista' }).click();
     await page.getByText('Tema 60', { exact: true }).waitFor();
     assert.equal(await page.locator('.artist-track-identity strong').count(), 29);
+    await page.evaluate(() => {
+      const app = window.snapshot();
+      const track = app.tracks[0];
+      void app.updateTrack(track.id, {librarySaved:true,isFavorite:true},true);
+      app.addPlaylist('Lista de prueba', [track.id]);
+    });
+    await page.waitForFunction(() => window.snapshot().playlists.some(list => list.name === 'Lista de prueba'));
+    await page.evaluate(() => {
+      const app = window.snapshot();
+      localStorage.setItem('owa_studio_data_backup', JSON.stringify({artists:app.artists,playlists:app.playlists}));
+    });
+    await page.getByRole('button', { name: 'Quitar artista', exact: true }).click();
+    let removeDialog = page.getByRole('dialog', { name: 'Quitar artista' });
+    await removeDialog.getByRole('button', { name: 'Cancelar' }).click();
+    assert.equal(await page.evaluate(() => window.snapshot().artists.length), 1);
+    await page.reload();
+    await openLibrary(page);
+    await page.waitForFunction(() => window.snapshot?.().hydrated);
+    await page.evaluate(() => window.openArtists());
+    await page.getByRole('button', { name: /Arctic Monkeys.*61 canciones/ }).click();
+    await page.getByRole('button', { name: 'Quitar artista', exact: true }).click();
+    removeDialog = page.getByRole('dialog', { name: 'Quitar artista' });
+    await removeDialog.getByRole('button', { name: 'Quitar artista' }).click();
+    await page.reload();
+    await openLibrary(page);
+    await page.waitForFunction(() => window.snapshot?.().hydrated);
+    assert.equal(await page.evaluate(() => window.snapshot().artists.length), 0, 'A deleted artist must not return from an older copy');
+    assert.equal(await page.evaluate(() => window.snapshot().playlists.some(list => list.name === 'Lista de prueba')), true);
+    assert.equal(await page.evaluate(() => window.snapshot().tracks.some(track => track.librarySaved && track.isFavorite)), true);
     assert.deepEqual(errors, []);
-    console.log('PASS 61 canciones, popularidad, créditos, ambas continuaciones, guardado completo y paginación en Artistas.');
+    console.log('PASS 61 canciones, guardado, paginación y eliminación persistente.');
   } finally {
     await browser.close();
   }

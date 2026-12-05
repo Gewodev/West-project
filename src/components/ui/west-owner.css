@@ -1,7 +1,10 @@
 .west-owner-hub {
   display: grid;
-  gap: 20px;
+  gap: clamp(12px, 1.3vw, 18px);
   min-width: 0;
+  max-width: 1480px;
+  margin-inline: auto;
+  container: west-owner / inline-size;
 }
 
 .west-owner-head {
@@ -10,7 +13,7 @@
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 14px 20px;
-  padding: 20px 24px;
+  padding: clamp(12px, 1.5vw, 20px);
   border-radius: 16px;
   border: 1px solid var(--line);
   background: radial-gradient(ellipse at top left, color-mix(in srgb, #10b981 9%, transparent), transparent 62%), var(--surface-1);
@@ -103,7 +106,7 @@
 .west-owner-kpi {
   display: grid;
   gap: 6px;
-  padding: 15px 17px;
+  padding: clamp(10px, 1.25vw, 16px);
   border-radius: 13px;
   border: 1px solid var(--line-soft);
   background: var(--surface-1);
@@ -156,14 +159,26 @@
 .west-owner-kpi small {
   font-size: 11px;
   color: var(--ink-3);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
+
+.west-owner-period-facts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px 14px;
+  margin: 0;
+  padding: 10px 14px;
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+  background: var(--surface-1);
+}
+.west-owner-period-facts > div { min-width: 0; }
+.west-owner-period-facts dt, .west-owner-period-facts small { color: var(--ink-2); font-size: 11px; }
+.west-owner-period-facts dd { margin: 2px 0 0; font-size: 13px; font-variant-numeric: tabular-nums; }
 
 .west-owner-analytics-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.85fr) minmax(280px, 1fr);
+  grid-template-columns: minmax(0, 1.85fr) minmax(0, 1fr);
   gap: 14px;
   align-items: stretch;
 }
@@ -768,8 +783,8 @@
   color: var(--ink);
 }
 
-@media (max-width: 960px) {
-  .west-owner-kpis {
+@container west-owner (max-width: 860px) {
+  .west-owner-kpis, .west-owner-period-facts {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .west-owner-analytics-grid {
@@ -777,11 +792,14 @@
   }
 }
 
-@media (max-width: 560px) {
+@container west-owner (max-width: 380px) {
   .west-owner-kpis {
     grid-template-columns: 1fr;
   }
+}
+
+@media (max-width: 560px) {
   .west-owner-page-shell {
-    padding: 18px 16px 42px !important;
+    padding: 12px 12px 28px !important;
   }
 }

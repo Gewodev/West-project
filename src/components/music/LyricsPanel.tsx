@@ -18,7 +18,6 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { useAppSlice } from '../../store/AppContext';
-import { generalYtControl } from '../../lib/ytEngine';
 import {
   buildLyricsFromCandidate,
   buildLyricsFromManualInput,
@@ -369,12 +368,14 @@ function LyricsPanel({
   fullscreen = false,
   dockTarget,
   onTranslationActiveChange,
+  videoPlayback,
 }: {
   onHide?: () => void;
   suspended?: boolean;
   fullscreen?: boolean;
   dockTarget?: HTMLElement | null;
   onTranslationActiveChange?: (active: boolean) => void;
+  videoPlayback?: { time: () => number; seek: (seconds: number) => void; playing: boolean; duration: number; revision: number };
 }) {
   const a = useAppSlice([
     'tracks',
@@ -457,6 +458,7 @@ function LyricsPanel({
   }, [track?.id, track?.title, track?.artist, track?.lyricsOffsetSeconds]);
   const offset = localOffset;
   const seekDuration = a.musicDuration || duration;
+  const isPlaying = videoPlayback ? videoPlayback.playing : a.isPlayingMusic;
   const lookupIdentity = useRef('');
 
   // Keep synced with overrides saved from another mounted LyricsPanel
@@ -586,6 +588,7 @@ function LyricsPanel({
   }, [active, lyrics, track?.id, highlightMode]);
 
   const lastCharPaintRef = useRef(0);
+  const pendingLinePaint = useRef<{ index: number; progress: number } | undefined>(undefined);
   const handleLineProgress = useCallback((lineIdx: number, progress: number) => {
     const el = scroller.current;
     if (!el) return;
@@ -599,7 +602,10 @@ function LyricsPanel({
     lastCharPaintRef.current = now;
     if (lineSwitched) {
       const row = el.querySelector<HTMLElement>(`button.lyrics-row[data-line-index="${lineIdx}"][data-active="true"]`);
-      if (!row) return;
+      if (!row) {
+        pendingLinePaint.current = { index: lineIdx, progress };
+        return;
+      }
       const nodes = Array.from(row.querySelectorAll<HTMLElement>('.lyric-char'));
       if (!nodes.length) return;
       const cumWeights = new Float32Array(nodes.length);
@@ -617,6 +623,7 @@ function LyricsPanel({
       };
       charCacheRef.current = cache;
     }
+    pendingLinePaint.current = undefined;
     const total = cache.nodes.length;
     if (!total) return;
     const clampedProgress = Math.max(0, Math.min(1, progress));
@@ -632,6 +639,11 @@ function LyricsPanel({
       }
     }
   }, [highlightMode]);
+
+  useLayoutEffect(() => {
+    const pending = pendingLinePaint.current;
+    if (pending?.index === active) handleLineProgress(active, pending.progress);
+  }, [active, handleLineProgress]);
 
   const recenter = useCallback((smooth = false) => {
     const el = scroller.current;
@@ -736,11 +748,15 @@ function LyricsPanel({
   const songArtist = track?.artist || '';
   const handleSeekLine = useCallback(
     (t: number) => {
-      if (!seekDuration) return;
       userScrollingRef.current = false;
+      if (videoPlayback) {
+        videoPlayback.seek(Math.max(0, t + offset));
+        return;
+      }
+      if (!seekDuration) return;
       a.setMusicProgress(Math.max(0, Math.min(1, (t + offset) / seekDuration)));
     },
-    [a.setMusicProgress, offset, seekDuration]
+    [a.setMusicProgress, offset, seekDuration, videoPlayback]
   );
 
   const nudgeOffset = useCallback(
@@ -771,7 +787,7 @@ function LyricsPanel({
   return (
     <section
       className={`lyrics-pane ${fullscreen ? 'is-fullscreen' : ''} ${showSplitTranslation ? 'has-translation' : ''}`}
-      data-ambient={!suspended && visible && a.isPlayingMusic}
+      data-ambient={!suspended && visible && isPlaying}
       data-translated={showSplitTranslation}
       style={
         {
@@ -794,11 +810,12 @@ function LyricsPanel({
       {track && !!lyrics?.lines.length && !suspended && (
         <LyricsPlaybackClock
           trackId={track.id}
-          youtube={!!a.youtubeVideoUrl && generalYtControl.directAudioTrackId !== track.id}
-          enabled={visible && a.isPlayingMusic && !fixModalOpen}
+          youtube={!!a.youtubeVideoUrl}
+          enabled={visible && isPlaying && !fixModalOpen}
           lines={lyrics.lines}
-          duration={a.musicDuration || duration}
-          recordingDuration={lyrics.recordingDuration}
+          duration={videoPlayback?.duration || a.musicDuration || duration}
+          externalTime={videoPlayback?.time}
+          revision={videoPlayback?.revision}
           offset={offset}
           onActive={setActive}
           onLineProgress={highlightMode === 'phrase' ? undefined : handleLineProgress}

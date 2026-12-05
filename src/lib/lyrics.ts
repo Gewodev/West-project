@@ -8,7 +8,7 @@ import {createStore,get,set,update} from 'idb-keyval';
 const store=createStore('apheka-music-services','cache');
 const OVERRIDES_KEY='lyrics_overrides_v1';
 const OFFSETS_STORAGE_KEY='west_lyrics_offsets_v1';
-const CACHE_REVISION=12;
+const CACHE_REVISION=13;
 export const LYRICS_OFFSETS_CHANGED = 'west:lyrics-offsets-changed';
 let offsetMirrorTimer: number | undefined;
 
@@ -203,34 +203,44 @@ export function buildLyricsFromManualInput(rawText:string,duration?:number):Lyri
 export function parseLrc(value:string):LyricLine[]{
  const offset=Number(value.match(/\[offset:([+-]?\d+)\]/i)?.[1]||0)/1000;
  const rawEntries:LyricLine[]=[];
+ const lineTagRe=/\[(\d{1,3}):([0-5]\d)(?:[.:](\d{1,3}))?\]/g;
  const wordTagRe=/<(\d{1,3}):([0-5]\d)(?:[.:](\d{1,3}))?>/g;
+ const seconds=(mark:RegExpMatchArray)=>Number(mark[1])*60+Number(mark[2])+Number('0.'+(mark[3]||'0'))+offset;
+ const timeAt=(time:number)=>Math.max(0,Math.round(time*1000)/1000);
  for(const raw of cleanLyricText(value).slice(0,120000).split(/\r?\n/)){
-  const stamps=[...raw.matchAll(/\[(\d{1,3}):([0-5]\d)(?:[.:](\d{1,3}))?\]/g)];
+  const stamps=[...raw.matchAll(lineTagRe)];
   if(!stamps.length)continue;
-  const body=raw.replace(/\[[^\]]*\]/g,'').trim();
+  const first=seconds(stamps[0]);
+  const body=raw.replace(lineTagRe,'').trim();
+  if(/^\[(?:verse|chorus|intro|outro|bridge|verso|coro)\b[^\]]*\]$/i.test(body))continue;
   const wordMatches=[...body.matchAll(wordTagRe)];
-  let parsedWords:LyricWord[]|undefined;
-  if(wordMatches.length>=2){
-   const words:LyricWord[]=[];
+  const words:LyricWord[]=[];
+  let explicitEnd:number|undefined;
+  if(wordMatches.length){
+   const prefix=body.slice(0,wordMatches[0].index).trim();
+   if(prefix)words.push({time:first,text:prefix});
    for(let i=0;i<wordMatches.length;i++){
     const m=wordMatches[i];
     const start=(m.index??0)+m[0].length;
     const end=i+1<wordMatches.length?(wordMatches[i+1].index??body.length):body.length;
-    const seg=body.slice(start,end).trim();
-    if(!seg)continue;
-    const frac=m[3]?Number(m[3])/Math.pow(10,m[3].length):0;
-    const wt=Number(m[1])*60+Number(m[2])+frac+offset;
-    if(Number.isFinite(wt))words.push({time:Math.max(0,wt),text:seg});
+    const seg=body.slice(start,end).replace(/\s+/g,' ').trim();
+    const mark=seconds(m);
+    const previous=words[words.length-1];
+    if(!seg){
+     if(previous&&i===wordMatches.length-1&&mark>previous.time)explicitEnd=mark;
+     continue;
+    }
+    words.push({time:Math.max(first,previous?.time??first,mark),text:seg});
    }
-   if(words.length>=2)parsedWords=words;
   }
   const text=body.replace(wordTagRe,'').replace(/\s+/g,' ').trim();
   for(const stamp of stamps){
-   const frac=stamp[3]?Number(stamp[3])/Math.pow(10,stamp[3].length):0;
-   const time=Number(stamp[1])*60+Number(stamp[2])+frac+offset;
-   if(Number.isFinite(time)){
-    rawEntries.push(parsedWords?{time:Math.max(0,time),text,words:parsedWords}:{time:Math.max(0,time),text});
-   }
+   const time=seconds(stamp);
+   const shift=time-first;
+   rawEntries.push({time:timeAt(time),text,
+    ...(words.length?{words:words.map(word=>({...word,time:timeAt(word.time+shift)}))}:{}),
+    ...(explicitEnd!==undefined?{endTime:timeAt(explicitEnd+shift)}:{}),
+   });
   }
  }
  rawEntries.sort((a,b)=>a.time-b.time);
@@ -252,7 +262,7 @@ export function lyricIndex(lines:LyricLine[],seconds:number){
  let low=0,high=lines.length-1,result=-1;
  while(low<=high){
   const mid=(low+high)>>1;
-  if(lines[mid].time<=seconds+.04){result=mid;low=mid+1;}
+  if(lines[mid].time<=seconds){result=mid;low=mid+1;}
   else high=mid-1;
  }
  return result;
@@ -632,14 +642,14 @@ async function fetchLyrics(title:string,artist:string,duration:number,online:boo
  const key=JSON.stringify([musicText(track),musicText(performer),Math.round(duration||0)]);
  await readCache();
  const rawHit=cache[key];
- const hit=rawHit&&(rawHit.revision||0)>=CACHE_REVISION&&!rawHit.value?.estimatedSync&&lyricDefects([rawHit.value?.plain||'',...(rawHit.value?.lines||[]).map(line=>line.text)].join('\n'))===0?rawHit:undefined;
+ const hit=rawHit&&(rawHit.revision||0)>=12&&!rawHit.value?.estimatedSync&&lyricDefects([rawHit.value?.plain||'',...(rawHit.value?.lines||[]).map(line=>line.text)].join('\n'))===0?rawHit:undefined;
+ if(hit&&(!online||(!force&&hit.revision===CACHE_REVISION&&Date.now()-hit.time<(hit.value?.lines.length?30*86400000:hit.value?.instrumental?86400000:hit.value?900000:180000))))return hit.value;
  const saved=Object.entries(cache)
-  .filter(([id,row])=>(row.revision||0)>=CACHE_REVISION&&!row.value?.estimatedSync&&!!row.value?.lines.length&&lyricDefects(row.value.lines.map(line=>line.text).join('\n'))===0&&lyricsCacheMatches(id,row.value,title,artist,duration))
+  .filter(([id,row])=>(row.revision||0)>=12&&!row.value?.estimatedSync&&!!row.value?.lines.length&&lyricsCacheMatches(id,row.value,title,artist,duration)&&lyricDefects(row.value.lines.map(line=>line.text).join('\n'))===0)
   .map(([,row])=>row)
-  .sort((a,b)=>b.time-a.time)[0];
+  .sort((a,b)=>(b.revision||0)-(a.revision||0)||b.time-a.time)[0];
 
- if(saved&&lyricDefects(saved.value?.plain||'')===0&&(!online||(!force&&Date.now()-saved.time<30*86400000)))return saved.value;
- if(hit&&(!online||(!force&&(hit.revision===CACHE_REVISION)&&Date.now()-hit.time<(hit.value?.lines.length?30*86400000:hit.value?.instrumental?86400000:hit.value?900000:180000))))return hit.value;
+ if(saved&&lyricDefects(saved.value?.plain||'')===0&&(!online||(!force&&saved.revision===CACHE_REVISION&&Date.now()-saved.time<30*86400000)))return saved.value;
  if(!online)return null;
  if(signal.aborted)throw new DOMException('Cancelado','AbortError');
 
