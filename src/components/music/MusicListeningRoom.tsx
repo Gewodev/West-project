@@ -13,8 +13,6 @@ import {
   VolumeX,
   AlignLeft,
   Film,
-  Check,
-  Sparkles,
   Image as ImageIcon,
 } from 'lucide-react';
 import { globalAudio, useAppSlice, useAppSnapshot } from '../../store/AppContext';
@@ -26,32 +24,26 @@ import LyricsPanel from './LyricsPanel';
 import MusicTimeline from './MusicTimeline';
 import SymbioteAuraBackground, { type RoomBackdropMode } from './SymbioteAuraBackground';
 import MusicRoomVideo, { type RoomVideoPlayer } from './MusicRoomVideo';
+import MusicRoomCanvasClip from './MusicRoomCanvasClip';
 import { extractYouTubeId, generalYtControl } from '../../lib/ytEngine';
-import { findOfficialMusicVideo } from '../../lib/youtubeMusic';
+import {
+  getCachedCanvasClip,
+  resolveTrackCanvasClip,
+  type CanvasClipResult,
+} from '../../lib/canvasClip';
 
-const ROOM_EFFECTS = [
-  { id: 'mesh', label: 'Fluido' },
-  { id: 'reactive', label: 'Pulso' },
-  { id: 'ambient', label: 'Ambiente' },
-  { id: 'still', label: 'Portada fija' },
-  { id: 'clear', label: 'Limpio' },
-] as const;
-type RoomEffect = typeof ROOM_EFFECTS[number]['id'];
-type VideoStyle = 'split' | 'canvas';
+type RoomEffect = RoomBackdropMode;
 type VideoSession = { id: string; trackId: string; start: number; resumeAudio: boolean };
 
 export default function MusicListeningRoom({ onBack }: { onBack: () => void }) {
   const [lyrics, setLyrics] = useState(() => sessionStorage.getItem('apheka_room_lyrics') === 'true');
   const [splitTranslation, setSplitTranslation] = useState(false);
-  const [effect, setEffect] = useState<RoomEffect>(() => {
+  const [effect] = useState<RoomEffect>(() => {
     const saved = localStorage.getItem('west_room_effect') as RoomBackdropMode | null;
     return saved === 'still' || saved === 'clear' || saved === 'ambient' || saved === 'reactive' || saved === 'mesh'
       ? saved
       : 'mesh';
   });
-  const [videoStyle, setVideoStyle] = useState<VideoStyle>(() =>
-    localStorage.getItem('west_room_video_style') === 'split' ? 'split' : 'canvas'
-  );
   const [isHalfScreen, setIsHalfScreen] = useState(() =>
     typeof window !== 'undefined' ? window.matchMedia('(max-width: 980px)').matches : false
   );
@@ -89,26 +81,63 @@ export default function MusicListeningRoom({ onBack }: { onBack: () => void }) {
   const candidateVideoId = track?.catalogId?.startsWith('ytm:') ? track.catalogId.slice(4)
     : track?.source === 'youtube' ? extractYouTubeId(track.url || '') : null;
   const directVideoId = !a.settings.musicOffline && candidateVideoId && /^[\w-]{11}$/.test(candidateVideoId) ? candidateVideoId : null;
-  const [resolvedVideo, setResolvedVideo] = useState<{ trackId: string; id: string } | null>(null);
+
+  const [resolvedClipState, setResolvedClipState] = useState<{ trackId: string; result: CanvasClipResult } | null>(null);
+  const [canvasModeEnabled, setCanvasModeEnabled] = useState(false);
+  const [pendingIframeTrackId, setPendingIframeTrackId] = useState<string | null>(null);
+
+  const cachedClip = track && !a.settings.musicOffline
+    ? getCachedCanvasClip({
+        trackId: track.id,
+        title: track.title,
+        artist: track.artist,
+        duration: track.duration,
+        directVideoId,
+      })
+    : null;
+  const effectiveClip = cachedClip || (track && resolvedClipState && resolvedClipState.trackId === track.id ? resolvedClipState.result : null);
+
   useEffect(() => {
-    if (!track || directVideoId || a.settings.musicOffline) return;
-    if (resolvedVideo?.trackId === track.id) return;
+    if (!track || a.settings.musicOffline) return;
+    const hit = getCachedCanvasClip({
+      trackId: track.id,
+      title: track.title,
+      artist: track.artist,
+      duration: track.duration,
+      directVideoId,
+    });
+    if (hit) {
+      setResolvedClipState({ trackId: track.id, result: hit });
+      return;
+    }
     const controller = new AbortController();
-    void findOfficialMusicVideo(track.title, track.artist, track.duration, controller.signal)
-      .then(vid => {
-        if (vid && !controller.signal.aborted) setResolvedVideo({ trackId: track.id, id: vid });
+    void resolveTrackCanvasClip({
+      trackId: track.id,
+      title: track.title,
+      artist: track.artist,
+      duration: track.duration,
+      directVideoId,
+      offline: a.settings.musicOffline,
+      signal: controller.signal,
+    })
+      .then(result => {
+        if (!controller.signal.aborted) {
+          setResolvedClipState({ trackId: track.id, result });
+        }
       })
       .catch(() => {});
     return () => controller.abort();
-  }, [track?.id, track?.title, track?.artist, track?.duration, directVideoId, a.settings.musicOffline, resolvedVideo?.trackId]);
-  const videoId = directVideoId || (track && !a.settings.musicOffline && resolvedVideo?.trackId === track.id ? resolvedVideo.id : null);
+  }, [track?.id, track?.title, track?.artist, track?.duration, directVideoId, a.settings.musicOffline]);
+
   const [video, setVideo] = useState<VideoSession | null>(null);
   const videoSession = useRef<VideoSession | null>(null);
   const videoPlayer = useRef<RoomVideoPlayer | null>(null);
   const videoEverPlayed = useRef(false);
   const videoPlaying = useRef(false);
   const [videoStatus, setVideoStatus] = useState({ playing: false, duration: 0, revision: 0 });
-  const videoMode = Boolean(video && video.trackId === track?.id);
+  const iframeVideoMode = Boolean(video && video.trackId === track?.id);
+  const canvasVideoMode = Boolean(canvasModeEnabled && track && !a.settings.musicOffline && !iframeVideoMode);
+  const videoMode = iframeVideoMode || canvasVideoMode;
 
   const readVideoTime = useCallback(() => videoPlayer.current?.getCurrentTime() ?? NaN, []);
   const seekVideo = useCallback((seconds: number) => {
@@ -127,6 +156,8 @@ export default function MusicListeningRoom({ onBack }: { onBack: () => void }) {
   }, []);
 
   const closeVideo = useCallback(() => {
+    setCanvasModeEnabled(false);
+    setPendingIframeTrackId(null);
     const session = videoSession.current;
     if (!session) return;
     videoSession.current = null;
@@ -142,25 +173,58 @@ export default function MusicListeningRoom({ onBack }: { onBack: () => void }) {
     if (shouldResume && !state.settings.musicOffline) state.toggleMusicPlayback();
   }, [readState]);
 
-  const openVideo = () => {
-    if (!videoId || !track) return;
+  const startIframeSession = useCallback((targetId: string, trackId: string, fallbackDuration: number) => {
     const state = readState();
-    const useEmbeddedClock = state.youtubeVideoUrl && generalYtControl.directAudioTrackId !== track.id;
+    const useEmbeddedClock = state.youtubeVideoUrl && generalYtControl.directAudioTrackId !== trackId;
     const currentTime = useEmbeddedClock ? generalYtControl.getTime?.() : globalAudio.currentTime;
-    const start = Number.isFinite(currentTime) ? Math.max(0, currentTime!) : Math.max(0, state.musicProgress * (state.musicDuration || track.duration || 0));
-    const session = { id: videoId, trackId: track.id, start, resumeAudio: state.isPlayingMusic };
+    const start = Number.isFinite(currentTime)
+      ? Math.max(0, currentTime!)
+      : Math.max(0, state.musicProgress * (state.musicDuration || fallbackDuration || 0));
+    const session = { id: targetId, trackId, start, resumeAudio: state.isPlayingMusic };
     videoEverPlayed.current = false;
     videoPlaying.current = false;
     setVideoStatus({ playing: false, duration: 0, revision: 0 });
+    setCanvasModeEnabled(false);
+    setPendingIframeTrackId(null);
     if (state.isPlayingMusic) state.toggleMusicPlayback();
     videoSession.current = session;
     setVideo(session);
-  };
+  }, [readState]);
+
+  useEffect(() => {
+    if (!pendingIframeTrackId || !track || pendingIframeTrackId !== track.id) return;
+    if (!effectiveClip) return;
+    if (effectiveClip.kind === 'iframe') {
+      startIframeSession(effectiveClip.videoId, track.id, track.duration || 0);
+    } else {
+      setPendingIframeTrackId(null);
+      setCanvasModeEnabled(true);
+    }
+  }, [pendingIframeTrackId, track, effectiveClip, startIframeSession]);
+
+  const openVideo = useCallback(() => {
+    if (!track || a.settings.musicOffline) return;
+    if (effectiveClip?.kind === 'iframe') {
+      startIframeSession(effectiveClip.videoId, track.id, track.duration || 0);
+      return;
+    }
+    if (effectiveClip?.kind === 'clip' || effectiveClip?.kind === 'artwork-motion') {
+      setPendingIframeTrackId(null);
+      setCanvasModeEnabled(true);
+      return;
+    }
+    // Still resolving in background: stay in smooth Canvas motion if clip arrives, or hand off to iframe if needed
+    setCanvasModeEnabled(true);
+    setPendingIframeTrackId(track.id);
+  }, [track, a.settings.musicOffline, effectiveClip, startIframeSession]);
 
   useEffect(() => () => closeVideo(), [closeVideo]);
   useEffect(() => {
-    if (video && (!videoMode || a.settings.musicOffline)) closeVideo();
-  }, [a.settings.musicOffline, closeVideo, video, videoMode]);
+    if (video && (!iframeVideoMode || a.settings.musicOffline)) closeVideo();
+  }, [a.settings.musicOffline, closeVideo, video, iframeVideoMode]);
+  useEffect(() => {
+    if (canvasModeEnabled && a.settings.musicOffline) setCanvasModeEnabled(false);
+  }, [a.settings.musicOffline, canvasModeEnabled]);
   useEffect(() => {
     if (a.isPlayingMusic && videoSession.current) closeVideo();
   }, [a.isPlayingMusic, closeVideo]);
@@ -188,8 +252,8 @@ export default function MusicListeningRoom({ onBack }: { onBack: () => void }) {
   const openContextMenu = useCallback((e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    const x = Math.max(12, Math.min(e.clientX, window.innerWidth - 238));
-    const y = Math.max(12, Math.min(e.clientY, window.innerHeight - 310));
+    const x = Math.max(12, Math.min(e.clientX, window.innerWidth - 228));
+    const y = Math.max(12, Math.min(e.clientY, window.innerHeight - 68));
     setCtxMenu({ x, y });
   }, []);
 
@@ -252,6 +316,9 @@ export default function MusicListeningRoom({ onBack }: { onBack: () => void }) {
 
   const halfLyricsOnly = isHalfScreen && !videoMode;
   const effectiveLyricsVisible = halfLyricsOnly || lyrics || videoMode;
+  const videoIsPlaying = iframeVideoMode ? videoStatus.playing : a.isPlayingMusic;
+  const roomPlaying = a.isPlayingMusic || videoStatus.playing;
+  const canToggleVideo = Boolean(track && !a.settings.musicOffline);
 
   return createPortal(
     <section
@@ -263,9 +330,15 @@ export default function MusicListeningRoom({ onBack }: { onBack: () => void }) {
       data-lyrics={effectiveLyricsVisible}
       data-half-screen={halfLyricsOnly}
       data-video={videoMode}
-      data-video-style={videoMode ? videoStyle : undefined}
+      data-video-style={videoMode ? 'canvas' : undefined}
       data-translated={effectiveLyricsVisible && splitTranslation}
-      data-ambient={effect !== 'clear' && visible && (a.isPlayingMusic || videoStatus.playing)}
+      data-ambient={effect !== 'clear' && visible && roomPlaying}
+      onContextMenu={e => {
+        if ((e.target as HTMLElement | null)?.closest('button, input, a, .quiet-room-ctx-menu, .lyrics-hover-dock-zone')) {
+          return;
+        }
+        openContextMenu(e);
+      }}
       style={
         {
           '--album-surface': palette?.surfaceColor || '#0c0f14',
@@ -280,7 +353,7 @@ export default function MusicListeningRoom({ onBack }: { onBack: () => void }) {
         coverUrl={cover}
         colors={palette?.symbioteColors}
         surfaceColor={palette?.surfaceColor}
-        isPlaying={a.isPlayingMusic || videoStatus.playing}
+        isPlaying={roomPlaying}
         visible={visible}
         mode={effect}
       />}
@@ -299,69 +372,94 @@ export default function MusicListeningRoom({ onBack }: { onBack: () => void }) {
       )}
 
       <div className="quiet-room-body">
-        {videoMode && video ? <div className="quiet-room-video">
-          <MusicRoomVideo
-            key={video.id}
-            id={video.id}
-            start={video.start}
-            autoplay={video.resumeAudio}
-            volume={a.musicVolume}
-            player={videoPlayer}
-            loop={a.repeatMode === 'one'}
-            onState={handleVideoState}
-            onStageClick={toggleVideoPlayback}
-            onStageContextMenu={openContextMenu}
-            onEnded={() => {
-              if (transport.hasNext) {
-                closeVideo();
-                transport.next();
-              } else {
-                closeVideo();
+        {videoMode && track ? <div className="quiet-room-video">
+          {iframeVideoMode && video ? (
+            <MusicRoomVideo
+              key={video.id}
+              id={video.id}
+              start={video.start}
+              autoplay={video.resumeAudio}
+              volume={a.musicVolume}
+              player={videoPlayer}
+              loop={a.repeatMode === 'one'}
+              onState={handleVideoState}
+              onStageClick={toggleVideoPlayback}
+              onStageContextMenu={openContextMenu}
+              onEnded={() => {
+                if (transport.hasNext) {
+                  closeVideo();
+                  transport.next();
+                } else {
+                  closeVideo();
+                }
+              }}
+              onAudio={closeVideo}
+            />
+          ) : (
+            <MusicRoomCanvasClip
+              clip={
+                effectiveClip?.kind === 'clip'
+                  ? effectiveClip
+                  : { kind: 'artwork-motion' }
               }
-            }}
-            onAudio={closeVideo}
-          />
-          <div className="quiet-room-video-hover-zone" data-paused={!videoStatus.playing}>
+              coverUrl={cover}
+              playing={a.isPlayingMusic}
+              onStageClick={a.toggleMusicPlayback}
+              onStageContextMenu={openContextMenu}
+              onFallback={() => {
+                setResolvedClipState({ trackId: track.id, result: { kind: 'artwork-motion' } });
+              }}
+            />
+          )}
+          <div className="quiet-room-video-hover-zone" data-paused={!videoIsPlaying}>
             <div className="quiet-room-video-bar">
               <div className="quiet-room-video-title-bare">
                 <h2>{cleanMusicDisplayText(track?.title)}</h2>
                 <p>{cleanMusicDisplayText(track?.artist)}</p>
               </div>
               <div className="quiet-room-video-nav">
-                {track && (
-                  <button
-                    type="button"
-                    className={`room-half-btn ${track.isFavorite ? 'is-fav' : ''}`}
-                    aria-label="Favorita en video"
-                    aria-pressed={track.isFavorite}
-                    onClick={() => a.toggleTrackFavorite(track.id)}
-                  >
-                    <Heart size={16} fill={track.isFavorite ? 'currentColor' : 'none'} />
-                  </button>
-                )}
+                <button
+                  type="button"
+                  className={`room-half-btn ${track.isFavorite ? 'is-fav' : ''}`}
+                  aria-label="Favorita en video"
+                  aria-pressed={track.isFavorite}
+                  title={track.isFavorite ? 'Quitar de favoritas' : 'Guardar en favoritas'}
+                  onClick={() => a.toggleTrackFavorite(track.id)}
+                >
+                  <Heart size={16} fill={track.isFavorite ? 'currentColor' : 'none'} />
+                </button>
                 <button
                   type="button"
                   className="room-half-btn"
                   aria-label="Anterior en video"
+                  title="Anterior"
                   disabled={!transport.hasPrevious}
-                  onClick={() => { closeVideo(); transport.previous(); }}
+                  onClick={() => {
+                    if (iframeVideoMode) closeVideo();
+                    transport.previous();
+                  }}
                 >
                   <SkipBack size={16} />
                 </button>
                 <button
                   type="button"
                   className="room-half-play is-compact"
-                  aria-label={videoStatus.playing ? 'Pausar video' : 'Reproducir video'}
-                  onClick={toggleVideoPlayback}
+                  aria-label={videoIsPlaying ? 'Pausar video' : 'Reproducir video'}
+                  title={videoIsPlaying ? 'Pausar' : 'Reproducir'}
+                  onClick={iframeVideoMode ? toggleVideoPlayback : a.toggleMusicPlayback}
                 >
-                  {videoStatus.playing ? <Pause size={17} /> : <Play size={17} style={{ marginLeft: 2 }} />}
+                  {videoIsPlaying ? <Pause size={17} /> : <Play size={17} style={{ marginLeft: 2 }} />}
                 </button>
                 <button
                   type="button"
                   className="room-half-btn"
                   aria-label="Siguiente en video"
+                  title="Siguiente"
                   disabled={!transport.hasNext}
-                  onClick={() => { closeVideo(); transport.next(); }}
+                  onClick={() => {
+                    if (iframeVideoMode) closeVideo();
+                    transport.next();
+                  }}
                 >
                   <SkipForward size={16} />
                 </button>
@@ -369,6 +467,7 @@ export default function MusicListeningRoom({ onBack }: { onBack: () => void }) {
                   type="button"
                   className="room-half-btn"
                   aria-label={a.musicVolume ? 'Silenciar video' : 'Activar sonido del video'}
+                  title={a.musicVolume ? 'Silenciar' : 'Activar sonido'}
                   onClick={() => a.setMusicVolume(a.musicVolume ? 0 : 0.5)}
                 >
                   {a.musicVolume ? <Volume2 size={16} /> : <VolumeX size={16} />}
@@ -495,7 +594,7 @@ export default function MusicListeningRoom({ onBack }: { onBack: () => void }) {
               fullscreen
               onTranslationActiveChange={setSplitTranslation}
               onHide={halfLyricsOnly || videoMode ? undefined : () => setLyrics(false)}
-              videoPlayback={videoMode ? { ...videoStatus, time: readVideoTime, seek: seekVideo } : undefined}
+              videoPlayback={iframeVideoMode ? { ...videoStatus, time: readVideoTime, seek: seekVideo } : undefined}
             />
           </div>
         )}
@@ -564,90 +663,26 @@ export default function MusicListeningRoom({ onBack }: { onBack: () => void }) {
         </div>
       )}
 
-      {ctxMenu && (
+      {ctxMenu && canToggleVideo && (
         <div
           className="quiet-room-ctx-menu"
           role="menu"
-          aria-label="Opciones de visualización de la sala"
+          aria-label="Cambiar vista de la sala"
           style={{ left: ctxMenu.x, top: ctxMenu.y }}
         >
-          {videoId && (
-            <button
-              type="button"
-              role="menuitem"
-              className="quiet-room-ctx-item is-primary"
-              onClick={() => {
-                setCtxMenu(null);
-                if (videoMode) closeVideo();
-                else openVideo();
-              }}
-            >
-              {videoMode ? <ImageIcon size={14} /> : <Film size={14} />}
-              <span>{videoMode ? 'Volver a la portada' : 'Ver videoclip y letra'}</span>
-            </button>
-          )}
-          {!videoMode && !halfLyricsOnly && (
-            <button
-              type="button"
-              role="menuitem"
-              className="quiet-room-ctx-item"
-              onClick={() => {
-                setCtxMenu(null);
-                toggleLyrics();
-              }}
-            >
-              <AlignLeft size={14} />
-              <span>{lyrics ? 'Ocultar letra' : 'Mostrar letra'}</span>
-            </button>
-          )}
-          {videoMode && (
-            <>
-              <div className="quiet-room-ctx-sep" role="separator" />
-              <div className="quiet-room-ctx-label">Encuadre del video</div>
-              {([
-                { id: 'canvas', label: 'Fondo pantalla completa' },
-                { id: 'split', label: 'Video enmarcado' },
-              ] as const).map(opt => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  role="menuitemradio"
-                  aria-checked={videoStyle === opt.id}
-                  className="quiet-room-ctx-item"
-                  onClick={() => {
-                    setVideoStyle(opt.id);
-                    localStorage.setItem('west_room_video_style', opt.id);
-                    setCtxMenu(null);
-                  }}
-                >
-                  <Film size={13} />
-                  <span>{opt.label}</span>
-                  {videoStyle === opt.id && <Check size={13} className="quiet-room-ctx-check" />}
-                </button>
-              ))}
-            </>
-          )}
-          <div className="quiet-room-ctx-sep" role="separator" />
-          <div className="quiet-room-ctx-label">
-            <Sparkles size={11} /> Efecto de fondo
-          </div>
-          {ROOM_EFFECTS.map(option => (
-            <button
-              key={option.id}
-              type="button"
-              role="menuitemradio"
-              aria-checked={effect === option.id}
-              className="quiet-room-ctx-item"
-              onClick={() => {
-                setEffect(option.id);
-                localStorage.setItem('west_room_effect', option.id);
-                setCtxMenu(null);
-              }}
-            >
-              <span>{option.label}</span>
-              {effect === option.id && <Check size={13} className="quiet-room-ctx-check" />}
-            </button>
-          ))}
+          <button
+            type="button"
+            role="menuitem"
+            className="quiet-room-ctx-item is-primary"
+            onClick={() => {
+              setCtxMenu(null);
+              if (videoMode) closeVideo();
+              else openVideo();
+            }}
+          >
+            {videoMode ? <ImageIcon size={14} /> : <Film size={14} />}
+            <span>{videoMode ? 'Volver a la portada' : 'Ver videoclip y letra'}</span>
+          </button>
         </div>
       )}
     </section>,

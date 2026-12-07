@@ -467,8 +467,9 @@
 .music-listening-room.quiet-room[role=dialog]{
   position:fixed!important;
   inset:0!important;
-  width:100vw!important;
-  height:100vh!important;
+  width:100%!important;
+  height:100%!important;
+  min-height:100dvh!important;
   border-radius:0!important;
   z-index:10000!important;
   background:#06070a!important;
@@ -477,6 +478,8 @@
 .symbiote-aura-stage{
   position:fixed!important;
   inset:0!important;
+  width:100%!important;
+  height:100%!important;
   z-index:-1!important;
   overflow:hidden!important;
   pointer-events:none!important;
@@ -757,9 +760,12 @@
 
 /* ── Fluid Character-by-Character Synced Lyrics in Listening Room ── */
 .music-listening-room.quiet-room[role=dialog] .lyrics-lines{
-  padding:28px clamp(18px, 2.4vw, 32px) 150px clamp(14px, 1.8vw, 24px)!important;
+  height:100%;
+  padding:32px clamp(20px, 2.8vw, 38px) 168px clamp(16px, 2vw, 28px)!important;
   overflow-x:hidden!important;
   box-sizing:border-box;
+  mask-image:linear-gradient(to bottom,transparent 0%,#000 12%,#000 82%,transparent 100%);
+  -webkit-mask-image:linear-gradient(to bottom,transparent 0%,#000 12%,#000 82%,transparent 100%);
 }
 .music-listening-room.quiet-room[role=dialog] .lyrics-lines button.lyrics-row{
   width:100%!important;
@@ -1291,7 +1297,7 @@
 }
 
 @media(max-width:960px), (max-height:680px){
-  .music-listening-room.quiet-room[role=dialog]{
+  .music-listening-room.quiet-room[role=dialog]:not([data-video=true]){
     overflow-y:auto!important;
     overflow-x:hidden!important;
     align-items:flex-start!important;
@@ -1299,7 +1305,7 @@
     padding:clamp(44px, 7vh, 64px) clamp(16px, 4vw, 32px) 44px!important;
     box-sizing:border-box!important;
   }
-  .music-listening-room.quiet-room[role=dialog] .quiet-room-body{
+  .music-listening-room.quiet-room[role=dialog]:not([data-video=true]) .quiet-room-body{
     width:100%!important;
     min-height:calc(100% - 12px)!important;
     align-content:start!important;
@@ -1628,29 +1634,108 @@
   flex: 1;
   min-width: 0;
   text-align: left;
+  cursor: default;
+  user-select: none;
 }
 .quiet-room-video-title-bare h2 {
-  margin: 0 0 3px;
-  font: 700 clamp(20px, 2.05vw, 29px)/1.18 var(--font-primary);
+  margin: 0 0 4px;
+  font: 720 clamp(21px, 2.15vw, 30px)/1.16 var(--font-primary);
   letter-spacing: -0.028em;
   color: #ffffff;
-  text-shadow: 0 2px 18px rgba(0, 0, 0, 0.82);
+  text-shadow: 0 2px 20px rgba(0, 0, 0, 0.72), 0 1px 4px rgba(0, 0, 0, 0.55);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  cursor: default;
 }
 .quiet-room-video-title-bare p {
   margin: 0;
   font: 500 14px/1.3 var(--font-primary);
-  color: rgba(255, 255, 255, 0.82);
-  text-shadow: 0 1px 12px rgba(0, 0, 0, 0.78);
+  color: rgba(255, 255, 255, 0.84);
+  text-shadow: 0 1px 14px rgba(0, 0, 0, 0.72);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  cursor: default;
+}
+.quiet-room-canvas-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.quiet-room-canvas-video.is-visible {
+  opacity: 1;
+}
+.quiet-room-canvas-art {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+  pointer-events: none;
+  transform: scale(1.04);
+  will-change: transform;
+  animation: west-canvas-kenburns 28s ease-in-out infinite alternate paused;
+}
+.quiet-room-canvas-art[data-playing=true] {
+  animation-play-state: running;
+}
+.quiet-room-canvas-art.is-backdrop {
+  animation: none;
+  opacity: 0.42;
+  filter: blur(18px) saturate(1.12);
+  transform: scale(1.08);
+}
+@keyframes west-canvas-kenburns {
+  0% { transform: scale(1.03) translate3d(0%, 0%, 0); }
+  50% { transform: scale(1.09) translate3d(-1.4%, -1%, 0); }
+  100% { transform: scale(1.05) translate3d(1.2%, 1%, 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .quiet-room-canvas-art { animation: none; transform: none; }
 }
 .music-listening-room.quiet-room[role=dialog] .room-half-play.is-compact {
-  width: 34px;
-  height: 34px;
+  width: 35px;
+  height: 35px;
+  background: rgba(255, 255, 255, 0.96) !important;
+  color: #090c12 !important;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.36);
+  transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1), background-color 150ms ease, box-shadow 150ms ease;
+}
+.music-listening-room.quiet-room[role=dialog] .room-half-play.is-compact:hover {
+  transform: scale(1.07);
+  background: #ffffff !important;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.46);
+}
+.music-listening-room.quiet-room[role=dialog] .room-half-play.is-compact:active {
+  transform: scale(0.94);
+}
+.music-listening-room.quiet-room[role=dialog] .quiet-room-video-nav .room-half-btn {
+  width: 33px;
+  height: 33px;
+  cursor: pointer;
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms ease, color 140ms ease;
+}
+.music-listening-room.quiet-room[role=dialog] .quiet-room-video-nav .room-half-btn:hover:not(:disabled) {
+  transform: scale(1.07);
+}
+.music-listening-room.quiet-room[role=dialog] .quiet-room-video-nav .room-half-btn:active:not(:disabled) {
+  transform: scale(0.93);
+}
+.music-listening-room.quiet-room[role=dialog] .quiet-room-video-nav .room-half-btn:disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
+}
+.music-listening-room.quiet-room[role=dialog] .quiet-room-video-nav button:focus-visible {
+  outline: 2px solid var(--album-accent, #ffffff);
+  outline-offset: 2px;
 }
 
 @media (min-width: 901px) {
@@ -1663,32 +1748,18 @@
     max-width: 100% !important;
     height: 100% !important;
     gap: 0 !important;
-    grid-template-columns: minmax(0, 1.04fr) minmax(0, 0.96fr) !important;
+    grid-template-columns: minmax(0, 1.02fr) minmax(0, 0.98fr) !important;
     align-items: stretch !important;
   }
   .music-listening-room.quiet-room[role=dialog][data-video=true][data-video-style=canvas] .quiet-room-video {
     position: absolute;
     inset: 0 auto 0 0;
-    width: 54%;
+    width: 66%;
     height: 100%;
     overflow: hidden;
     z-index: 1;
     gap: 0;
-  }
-  .music-listening-room.quiet-room[role=dialog][data-video=true][data-video-style=canvas] .quiet-room-video::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    z-index: 2;
-    background:
-      linear-gradient(
-        to right,
-        transparent 44%,
-        color-mix(in srgb, var(--album-surface, #0c0f14) 56%, transparent) 80%,
-        color-mix(in srgb, var(--album-surface, #0c0f14) 94%, transparent) 100%
-      ),
-      linear-gradient(to top, rgba(4, 6, 10, 0.76) 0%, rgba(4, 6, 10, 0.3) 20%, transparent 42%);
+    background: transparent;
   }
   .music-listening-room.quiet-room[role=dialog][data-video=true][data-video-style=canvas] .quiet-room-video-frame {
     position: relative;
@@ -1698,9 +1769,30 @@
     border: 0;
     border-radius: 0;
     box-shadow: none;
-    background: #05070b;
-    mask-image: linear-gradient(to right, #000 0%, #000 56%, rgba(0, 0, 0, 0.78) 72%, rgba(0, 0, 0, 0.28) 88%, transparent 100%);
-    -webkit-mask-image: linear-gradient(to right, #000 0%, #000 56%, rgba(0, 0, 0, 0.78) 72%, rgba(0, 0, 0, 0.28) 88%, transparent 100%);
+    background: transparent;
+    mask-image: linear-gradient(
+      to right,
+      #000 0%,
+      #000 34%,
+      rgba(0, 0, 0, 0.9) 46%,
+      rgba(0, 0, 0, 0.64) 58%,
+      rgba(0, 0, 0, 0.32) 72%,
+      rgba(0, 0, 0, 0.1) 86%,
+      transparent 100%
+    );
+    -webkit-mask-image: linear-gradient(
+      to right,
+      #000 0%,
+      #000 34%,
+      rgba(0, 0, 0, 0.9) 46%,
+      rgba(0, 0, 0, 0.64) 58%,
+      rgba(0, 0, 0, 0.32) 72%,
+      rgba(0, 0, 0, 0.1) 86%,
+      transparent 100%
+    );
+  }
+  .music-listening-room.quiet-room[role=dialog][data-video=true][data-video-style=canvas] .quiet-room-video-shield {
+    cursor: default;
   }
   .music-listening-room.quiet-room[role=dialog][data-video=true][data-video-style=canvas] .quiet-room-video-host {
     position: absolute;
@@ -1716,13 +1808,25 @@
     bottom: 0;
     width: min(46vw, 560px);
     max-width: calc(50vw - 28px);
-    padding: 48px 18px 26px 28px;
+    padding: 56px 20px 26px 28px;
     z-index: 6;
     box-sizing: border-box;
     pointer-events: auto;
+    cursor: default;
+    user-select: none;
+  }
+  .music-listening-room.quiet-room[role=dialog][data-video=true][data-video-style=canvas] .quiet-room-video-hover-zone::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background: radial-gradient(115% 110% at 14% 100%, rgba(4, 6, 10, 0.62) 0%, rgba(4, 6, 10, 0.24) 56%, transparent 100%);
+    mask-image: linear-gradient(to right, #000 0%, #000 68%, transparent 100%);
+    -webkit-mask-image: linear-gradient(to right, #000 0%, #000 68%, transparent 100%);
   }
   .music-listening-room.quiet-room[role=dialog][data-video=true][data-video-style=canvas] .quiet-room-video-bar {
-    position: static;
+    position: relative;
     width: 100%;
     padding: 0;
     border: none !important;
@@ -1736,17 +1840,25 @@
     justify-content: space-between;
     gap: 16px;
   }
+  .music-listening-room.quiet-room[role=dialog][data-video=true][data-video-style=canvas] .quiet-room-video-title-bare {
+    transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .music-listening-room.quiet-room[role=dialog][data-video=true][data-video-style=canvas] .quiet-room-video-hover-zone:is(:hover, :focus-within) .quiet-room-video-title-bare {
+    transform: translateY(-2px);
+  }
   .music-listening-room.quiet-room[role=dialog][data-video=true][data-video-style=canvas] .quiet-room-video-nav {
     opacity: 0;
     transform: translateY(6px);
     pointer-events: none;
     transition: opacity 200ms ease, transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
-    padding: 5px 8px;
+    padding: 5px 7px;
+    gap: 4px;
     border-radius: 999px;
-    background: rgba(10, 13, 20, 0.56);
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
+    background: rgba(12, 15, 22, 0.68);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.48);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
   }
   .music-listening-room.quiet-room[role=dialog][data-video=true][data-video-style=canvas] .quiet-room-video-hover-zone:is(:hover, :focus-within, [data-paused=true]) .quiet-room-video-nav {
     opacity: 1;
@@ -1759,7 +1871,7 @@
     grid-column: 2;
     height: 100%;
     max-height: 100%;
-    padding: clamp(58px, 8vh, 86px) clamp(24px, 3.8vw, 60px) clamp(24px, 4vh, 48px) clamp(12px, 2vw, 28px);
+    padding: clamp(50px, 6.5vh, 76px) clamp(32px, 4.4vw, 68px) clamp(44px, 6vh, 64px) clamp(36px, 4.6vw, 72px);
     box-sizing: border-box;
   }
 }

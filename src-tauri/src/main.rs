@@ -318,6 +318,15 @@ async fn warm_youtube_stream(proxy_mode: Option<String>, proxy_url: Option<Strin
     youtube_stream::warm_visitor_session(proxy_mode.as_deref(), proxy_url.as_deref()).await;
 }
 #[tauri::command]
+async fn get_youtube_video_canvas_stream(
+    url: String,
+    proxy_mode: Option<String>,
+    proxy_url: Option<String>,
+) -> Result<youtube_stream::CanvasVideoStream, String> {
+    youtube_source(&url)?;
+    youtube_stream::resolve_canvas_video_stream(&url, proxy_mode.as_deref(), proxy_url.as_deref()).await
+}
+#[tauri::command]
 async fn get_youtube_metadata(app_handle:tauri::AppHandle,url:String,proxy_mode:Option<String>,proxy_url:Option<String>)->Result<String,String>{media_query(app_handle,url,"metadata",proxy_mode,proxy_url).await}
 #[tauri::command]
 async fn search_youtube(app_handle:tauri::AppHandle,query:String,proxy_mode:Option<String>,proxy_url:Option<String>)->Result<String,String>{media_query(app_handle,query,"search",proxy_mode,proxy_url).await}
@@ -1252,6 +1261,7 @@ fn main() {
             release_notice::acknowledge_release,
             stream_youtube_audio,
             warm_youtube_stream,
+            get_youtube_video_canvas_stream,
             get_youtube_metadata,
             search_youtube,
             validate_url,

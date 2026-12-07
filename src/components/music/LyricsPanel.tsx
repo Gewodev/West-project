@@ -35,7 +35,8 @@ import {
   type Lyrics,
   type LyricsSearchCandidate,
 } from '../../lib/lyrics';
-import type { LyricGapState } from '../../lib/lyricsTiming';
+import type { LyricGapState, DirectWordTiming } from '../../lib/lyricsTiming';
+import { buildDirectWordTimings } from '../../lib/lyricsTiming';
 import {
   translateLyricsLines,
   type LyricsTranslateTarget,
@@ -47,6 +48,48 @@ const LYRICS_OVERRIDE_EVENT = 'west:lyrics-override-changed';
 const graphemes = new Intl.Segmenter('es', { granularity: 'grapheme' });
 
 type RenderToken = { text: string; isBg?: boolean };
+
+function alignRenderTokens(text: string, words?: LyricWord[]): RenderToken[] | null {
+  if (!words?.length) return null;
+  const joined = words.map(w => w.text).join('').replace(/\s+/g, '');
+  const raw = text.replace(/\s+/g, '');
+  const normA = joined.normalize('NFD').replace(/\p{M}/gu, '').replace(/[^\p{L}\p{N}]/gu, '').toLowerCase();
+  const normB = raw.normalize('NFD').replace(/\p{M}/gu, '').replace(/[^\p{L}\p{N}]/gu, '').toLowerCase();
+  const minLen = Math.min(normA.length, normB.length);
+  const maxLen = Math.max(normA.length, normB.length);
+  const similar = maxLen > 0 && (normA === normB || (words.length >= 2 && minLen / maxLen >= 0.75 && (normA.includes(normB) || normB.includes(normA))));
+  if (!similar) return null;
+  if (normA !== normB) {
+    return words.map((w, idx) => ({
+      text: idx < words.length - 1 && !/\s$/.test(w.text) ? w.text : w.text,
+      isBg: w.isBackground,
+    }));
+  }
+  const out: RenderToken[] = [];
+  let cursor = 0;
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    const core = w.text.trim() || w.text;
+    const at = core ? text.indexOf(core, cursor) : -1;
+    if (at < 0) {
+      return words.map(item => ({ text: item.text, isBg: item.isBackground }));
+    }
+    const after = at + core.length;
+    const nextCore = words[i + 1] ? (words[i + 1].text.trim() || words[i + 1].text) : '';
+    const nextAt = nextCore ? text.indexOf(nextCore, after) : -1;
+    if (i < words.length - 1 && nextAt >= 0 && !text.slice(after, nextAt).trim()) {
+      out.push({ text: text.slice(cursor, nextAt), isBg: w.isBackground });
+      cursor = nextAt;
+    } else if (i === words.length - 1) {
+      out.push({ text: text.slice(cursor), isBg: w.isBackground });
+      cursor = text.length;
+    } else {
+      out.push({ text: text.slice(cursor, after) + (/\s$/.test(w.text) ? ' ' : ''), isBg: w.isBackground });
+      cursor = after;
+    }
+  }
+  return out.length === words.length ? out : words.map(w => ({ text: w.text, isBg: w.isBackground }));
+}
 
 const LyricLine = memo(function LyricLine({
   index,
@@ -80,12 +123,7 @@ const LyricLine = memo(function LyricLine({
   const wordClusters = useMemo(() => {
     if (!isActive || highlightMode === 'phrase') return null;
     if (highlightMode === 'word') {
-      let pieces: RenderToken[];
-      if (words?.length && words.map(w => w.text).join('').replace(/\s+/g, ' ').trim() === text.replace(/\s+/g, ' ').trim()) {
-        pieces = words.map(w => ({ text: w.text, isBg: w.isBackground }));
-      } else {
-        pieces = (text.match(/\S+\s*/g) || [text]).map(t => ({ text: t }));
-      }
+      const pieces = alignRenderTokens(text, words) || (text.match(/\S+\s*/g) || [text]).map(t => ({ text: t }));
       // Keep multi-syllable words ("e" + "nough") together so lines never break mid-word.
       const clusters: RenderToken[][] = [];
       let current: RenderToken[] = [];
@@ -124,6 +162,7 @@ const LyricLine = memo(function LyricLine({
                 <span
                   key={ti}
                   className={`${highlightMode === 'word' ? 'lyric-char lyric-word' : 'lyric-char'}${tok.isBg ? ' is-bg' : ''}`}
+                  data-word-state={highlightMode === 'word' ? 'idle' : undefined}
                 >
                   {tok.text}
                 </span>
@@ -654,14 +693,18 @@ function LyricsPanel({
     index: number;
     nodes: HTMLElement[];
     values: Float32Array;
+    states: Int8Array;
     cumWeights: Float32Array;
     totalWeight: number;
+    wordTimings: DirectWordTiming[] | null;
   }>({
     index: -1,
     nodes: [],
     values: new Float32Array(0),
+    states: new Int8Array(0),
     cumWeights: new Float32Array(0),
     totalWeight: 1,
+    wordTimings: null,
   });
 
   // Reset cached active-line character nodes whenever active line or track/lyrics change
@@ -670,28 +713,28 @@ function LyricsPanel({
       index: -1,
       nodes: [],
       values: new Float32Array(0),
+      states: new Int8Array(0),
       cumWeights: new Float32Array(0),
       totalWeight: 1,
+      wordTimings: null,
     };
   }, [active, lyrics, track?.id, highlightMode]);
 
-  const lastCharPaintRef = useRef(0);
-  const pendingLinePaint = useRef<{ index: number; progress: number } | undefined>(undefined);
-  const handleLineProgress = useCallback((lineIdx: number, progress: number) => {
+  const lyricsLinesRef = useRef(lyrics?.lines);
+  lyricsLinesRef.current = lyrics?.lines;
+  const lyricsDurRef = useRef(duration);
+  lyricsDurRef.current = duration;
+
+  const pendingLinePaint = useRef<{ index: number; progress: number; adjustedSeconds?: number } | undefined>(undefined);
+  const handleLineProgress = useCallback((lineIdx: number, progress: number, adjustedSeconds?: number) => {
     const el = scroller.current;
     if (!el) return;
     let cache = charCacheRef.current;
     const lineSwitched = cache.index !== lineIdx || !cache.nodes.length;
-    const now = performance.now();
-    // Smooth 30fps character paint cadence (zero perceptible difference, half the DOM style mutations)
-    if (!lineSwitched && progress > 0.01 && progress < 0.99 && now - lastCharPaintRef.current < 32) {
-      return;
-    }
-    lastCharPaintRef.current = now;
     if (lineSwitched) {
       const row = el.querySelector<HTMLElement>(`button.lyrics-row[data-line-index="${lineIdx}"][data-active="true"]`);
       if (!row) {
-        pendingLinePaint.current = { index: lineIdx, progress };
+        pendingLinePaint.current = { index: lineIdx, progress, adjustedSeconds };
         return;
       }
       const nodes = Array.from(row.querySelectorAll<HTMLElement>('.lyric-word, .lyric-char'));
@@ -702,12 +745,20 @@ function LyricsPanel({
         cumWeights[i] = acc;
         acc += nodes[i].textContent?.length || 1;
       }
+      const lines = lyricsLinesRef.current;
+      const lineObj = lines?.[lineIdx];
+      const nextTime = lines?.[lineIdx + 1]?.time ?? lyricsDurRef.current;
+      const candidateTimings = highlightMode === 'word' && lineObj?.words?.length === nodes.length
+        ? buildDirectWordTimings(lineObj, nextTime)
+        : null;
       cache = {
         index: lineIdx,
         nodes,
         values: new Float32Array(nodes.length).fill(-1),
+        states: new Int8Array(nodes.length).fill(-1),
         cumWeights,
         totalWeight: Math.max(1, acc),
+        wordTimings: candidateTimings,
       };
       charCacheRef.current = cache;
     }
@@ -716,30 +767,47 @@ function LyricsPanel({
     if (!total) return;
     const clampedProgress = Math.max(0, Math.min(1, progress));
     const head = clampedProgress * cache.totalWeight;
+    const hasDirectTime = Boolean(cache.wordTimings && typeof adjustedSeconds === 'number' && Number.isFinite(adjustedSeconds));
     for (let i = 0; i < total; i++) {
-      const startW = cache.cumWeights[i];
-      const endW = i + 1 < total ? cache.cumWeights[i + 1] : cache.totalWeight;
-      const spanW = Math.max(1, endW - startW);
-      const raw = (head - startW) / spanW;
-      const clamped = Math.max(0, Math.min(1, raw));
+      let clamped: number;
+      if (hasDirectTime && cache.wordTimings) {
+        const { start, end } = cache.wordTimings[i];
+        clamped = Math.max(0, Math.min(1, ((adjustedSeconds as number) - start) / Math.max(0.06, end - start)));
+      } else {
+        const startW = cache.cumWeights[i];
+        const endW = i + 1 < total ? cache.cumWeights[i + 1] : cache.totalWeight;
+        const spanW = Math.max(1, endW - startW);
+        clamped = Math.max(0, Math.min(1, (head - startW) / spanW));
+      }
       const lit = highlightMode === 'word' ? clamped : (clamped <= 0 ? 0 : clamped >= 1 ? 1 : clamped * clamped * (3 - 2 * clamped));
-      if (Math.abs(lit - cache.values[i]) > 0.006) {
-        cache.values[i] = lit;
-        const node = cache.nodes[i];
-        if (highlightMode === 'word') {
-          node.style.setProperty('--w', lit.toFixed(3));
-          const lift = lit > 0.01 && lit < 0.99 ? Math.sin(lit * Math.PI) : 0;
-          node.style.setProperty('--w-lift', lift.toFixed(3));
-        } else {
-          node.style.setProperty('--c', lit.toFixed(3));
+      const node = cache.nodes[i];
+      if (highlightMode === 'word') {
+        const nextState = lit <= 0.002 ? 0 : lit >= 0.998 ? 2 : 1;
+        if (cache.states[i] !== nextState) {
+          cache.states[i] = nextState;
+          node.dataset.wordState = nextState === 0 ? 'idle' : nextState === 2 ? 'done' : 'live';
+          if (nextState !== 1) {
+            node.style.removeProperty('--w');
+            node.style.removeProperty('--w-lift');
+            cache.values[i] = nextState === 0 ? 0 : 1;
+          }
         }
+        if (nextState === 1 && Math.abs(lit - cache.values[i]) > 0.004) {
+          cache.values[i] = lit;
+          node.style.setProperty('--w', lit.toFixed(3));
+          const lift = Math.sin(lit * Math.PI);
+          node.style.setProperty('--w-lift', lift.toFixed(3));
+        }
+      } else if (Math.abs(lit - cache.values[i]) > 0.004) {
+        cache.values[i] = lit;
+        node.style.setProperty('--c', lit.toFixed(3));
       }
     }
   }, [highlightMode]);
 
   useLayoutEffect(() => {
     const pending = pendingLinePaint.current;
-    if (pending?.index === active) handleLineProgress(active, pending.progress);
+    if (pending?.index === active) handleLineProgress(active, pending.progress, pending.adjustedSeconds);
   }, [active, handleLineProgress]);
 
   const recenter = useCallback((smooth = false) => {

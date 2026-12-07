@@ -1,6 +1,6 @@
 [package]
 name = "owa-studio"
-version = "6.50.0"
+version = "6.51.0"
 description = "West - Tu espacio de estudio"
 authors = ["Gewodev"]
 edition = "2021"

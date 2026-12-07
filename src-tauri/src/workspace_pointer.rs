@@ -157,6 +157,23 @@ pub fn get_workspace_fullscreen(window: tauri::WebviewWindow) -> Result<bool, St
     window.is_fullscreen().map_err(|e| e.to_string())
 }
 
+#[cfg(windows)]
+fn sync_webview_client_bounds(window: &tauri::WebviewWindow, width: i32, height: i32) {
+    if width <= 0 || height <= 0 {
+        return;
+    }
+    let _ = window.with_webview(move |wv| unsafe {
+        let ctrl = wv.controller();
+        let _ = ctrl.SetBounds(windows::Win32::Foundation::RECT {
+            left: 0,
+            top: 0,
+            right: width,
+            bottom: height,
+        });
+        let _ = ctrl.NotifyParentWindowPositionChanged();
+    });
+}
+
 /// True monitor-wide fullscreen for frameless Windows windows (covers the taskbar via rcMonitor).
 #[tauri::command]
 pub fn set_workspace_fullscreen(window: tauri::WebviewWindow, active: bool) -> Result<bool, String> {
@@ -167,6 +184,7 @@ pub fn set_workspace_fullscreen(window: tauri::WebviewWindow, active: bool) -> R
     #[cfg(windows)]
     {
         let handle = window.hwnd().map_err(|e| e.to_string())?.0 as usize;
+        let win_sync = window.clone();
         let (tx, rx) = std::sync::mpsc::channel::<Result<bool, String>>();
         window.run_on_main_thread(move || unsafe {
             use windows_sys::Win32::Foundation::RECT;
@@ -174,12 +192,12 @@ pub fn set_workspace_fullscreen(window: tauri::WebviewWindow, active: bool) -> R
                 GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
             };
             use windows_sys::Win32::UI::WindowsAndMessaging::{
-                GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, IsZoomed, SetWindowLongPtrW, SetWindowPlacement,
-                SetWindowPos, ShowWindow, GWL_EXSTYLE, GWL_STYLE, HWND_TOP, SWP_FRAMECHANGED,
-                SWP_NOOWNERZORDER, SWP_SHOWWINDOW, SW_RESTORE, SW_SHOWMAXIMIZED, WINDOWPLACEMENT,
-                WS_CAPTION, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_EX_STATICEDGE,
-                WS_MAXIMIZE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
-                WS_VISIBLE,
+                GetClientRect, GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, IsZoomed,
+                SetWindowLongPtrW, SetWindowPlacement, SetWindowPos, ShowWindow, GWL_EXSTYLE,
+                GWL_STYLE, HWND_TOP, SWP_FRAMECHANGED, SWP_NOOWNERZORDER, SWP_SHOWWINDOW,
+                SW_RESTORE, SW_SHOWMAXIMIZED, WINDOWPLACEMENT, WS_CAPTION, WS_EX_CLIENTEDGE,
+                WS_EX_DLGMODALFRAME, WS_EX_STATICEDGE, WS_MAXIMIZE, WS_MAXIMIZEBOX,
+                WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME, WS_VISIBLE,
             };
 
             let hwnd = handle as *mut core::ffi::c_void;
@@ -235,6 +253,8 @@ pub fn set_workspace_fullscreen(window: tauri::WebviewWindow, active: bool) -> R
                 let fs_style = (saved.style & !strip_style) | ((WS_POPUP | WS_VISIBLE) as isize);
                 let strip_ex = (WS_EX_DLGMODALFRAME | WS_EX_CLIENTEDGE | WS_EX_STATICEDGE) as isize;
                 let fs_ex = saved.ex_style & !strip_ex;
+                let full_w = rc.right - rc.left;
+                let full_h = rc.bottom - rc.top;
 
                 WORKSPACE_FULLSCREEN_ACTIVE.store(true, Ordering::Release);
                 SetWindowLongPtrW(hwnd, GWL_STYLE, fs_style);
@@ -244,10 +264,11 @@ pub fn set_workspace_fullscreen(window: tauri::WebviewWindow, active: bool) -> R
                     HWND_TOP,
                     rc.left,
                     rc.top,
-                    rc.right - rc.left,
-                    rc.bottom - rc.top,
+                    full_w,
+                    full_h,
                     SWP_FRAMECHANGED | SWP_NOOWNERZORDER | SWP_SHOWWINDOW,
                 );
+                sync_webview_client_bounds(&win_sync, full_w, full_h);
                 let _ = tx.send(Ok(true));
             } else {
                 let saved = FULLSCREEN_SAVED.lock().ok().and_then(|mut g| g.take());
@@ -277,11 +298,39 @@ pub fn set_workspace_fullscreen(window: tauri::WebviewWindow, active: bool) -> R
                         SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOOWNERZORDER |
                             windows_sys::Win32::UI::WindowsAndMessaging::SWP_NOMOVE | windows_sys::Win32::UI::WindowsAndMessaging::SWP_NOSIZE);
                     }
+                    let mut cr: RECT = std::mem::zeroed();
+                    if GetClientRect(hwnd, &mut cr) != 0 {
+                        sync_webview_client_bounds(&win_sync, cr.right - cr.left, cr.bottom - cr.top);
+                    }
                 }
                 let _ = tx.send(Ok(false));
             }
         }).map_err(|e| e.to_string())?;
-        return rx.recv().map_err(|e| e.to_string())?;
+        let res = rx.recv().map_err(|e| e.to_string())?;
+        if matches!(res, Ok(true)) {
+            let win_deferred = window.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(65));
+                if !workspace_fullscreen_active() {
+                    return;
+                }
+                let Ok(raw_hwnd) = win_deferred.hwnd() else { return; };
+                let raw_handle = raw_hwnd.0 as usize;
+                let win_apply = win_deferred.clone();
+                let _ = win_deferred.run_on_main_thread(move || unsafe {
+                    use windows_sys::Win32::Foundation::RECT;
+                    use windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect;
+                    if !workspace_fullscreen_active() {
+                        return;
+                    }
+                    let mut cr: RECT = std::mem::zeroed();
+                    if GetClientRect(raw_handle as *mut core::ffi::c_void, &mut cr) != 0 {
+                        sync_webview_client_bounds(&win_apply, cr.right - cr.left, cr.bottom - cr.top);
+                    }
+                });
+            });
+        }
+        return res;
     }
     #[cfg(not(windows))]
     {
