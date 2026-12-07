@@ -561,7 +561,7 @@ async function fetchNeteaseCandidates(
    'https://music.163.com/api/cloudsearch/pc?'+new URLSearchParams({s:q,type:'1',limit:'8'}),
    {
     headers:{Referer:'https://music.163.com/',Accept:'application/json'},
-    signal:AbortSignal.any([signal,AbortSignal.timeout(7000)]),
+    signal:AbortSignal.any([signal,AbortSignal.timeout(5000)]),
    }
   );
   if(!res.ok)return [];
@@ -653,7 +653,7 @@ async function fetchKugouCandidates(
   if(duration>10)params.set('duration',String(Math.round(duration*1000)));
   const res=await catalogFetch(
    'https://krcs.kugou.com/search?'+params,
-   {signal:AbortSignal.any([signal,AbortSignal.timeout(7000)])}
+   {signal:AbortSignal.any([signal,AbortSignal.timeout(5000)])}
   );
   if(!res.ok)return [];
   const json=await res.json();
@@ -972,34 +972,39 @@ async function fetchLyrics(title:string,artist:string,duration:number,online:boo
  const hasExactSynced=(row:any)=>Boolean(row&&((Array.isArray(row.preparsedLines)&&row.preparsedLines.length>=3)||(typeof row.syncedLyrics==='string'&&parseLrc(row.syncedLyrics).length>=3)));
  const hasWordLevel=(row:any)=>Boolean(row&&(row.preparsedLines?.some((l:LyricLine)=>l.words&&l.words.length>=2)||(typeof row.syncedLyrics==='string'&&parseLrc(row.syncedLyrics).some(l=>l.words&&l.words.length>=2))));
 
- // Stage 1: Exact LyricsPlus (TTML word-by-word) & Exact LRCLIB in parallel
+ // Stage 1: Exact LyricsPlus (TTML word-by-word), Exact LRCLIB, and LRCLIB search in parallel
  let data:any=null;
  let dataSource:Lyrics['source']='LRCLIB';
  if(track&&performer){
   const params=new URLSearchParams({track_name:track,artist_name:performer});
   if(duration>0)params.set('duration',String(Math.round(duration)));
-  const [lpSettled,exactSettled]=await Promise.allSettled([
+  const q=[track,performer].filter(Boolean).join(' ').trim();
+  const [lpSettled,exactSettled,searchSettled]=await Promise.allSettled([
    fetchLyricsPlusCandidate(track,performer,duration,overall),
    lookup('https://lrclib.net/api/get?'+params),
+   q ? lookup('https://lrclib.net/api/search?'+new URLSearchParams({q})) : Promise.resolve(null),
   ]);
   const lpCand=lpSettled.status==='fulfilled'?lpSettled.value:null;
   if(lpCand)successful=true;
   const lpScore=lpCand?scoreLyricsCandidate(lpCand,track,performer,duration,false):0;
   const exact=exactSettled.status==='fulfilled'?exactSettled.value:null;
   const exactScore=exact?scoreLyricsCandidate(exact,track,performer,duration,false):0;
-  if(lpScore>0&&(!exactScore||lpScore>=exactScore||hasWordLevel(lpCand))){
+  const searchBest=searchSettled.status==='fulfilled'?pickBest(searchSettled.value,false):null;
+  const searchScore=searchBest?scoreLyricsCandidate(searchBest,track,performer,duration,false):0;
+  const bestLrc=searchScore>exactScore?searchBest:exact;
+  const bestLrcScore=Math.max(exactScore,searchScore);
+  if(lpScore>0&&(!bestLrcScore||lpScore>=bestLrcScore||hasWordLevel(lpCand))){
    data=lpCand;
    dataSource='LyricsPlus';
-  }else if(exactScore>0){
-   data=exact;
+  }else if(bestLrcScore>0){
+   data=bestLrc;
    dataSource='LRCLIB';
   }
  }
 
- // Stage 2: LRCLIB general search (compare if Stage 1 lacked exact word/line sync)
- const stage1DurDiff=data&&duration>0&&Number(data.duration)>0?Math.abs(Number(data.duration)-duration):99;
- if(!hasExactSynced(data)||(!hasWordLevel(data)&&stage1DurDiff>4)||lyricDefects(String(data?.syncedLyrics||data?.plainLyrics||''))>0){
-  const q=[track,performer].filter(Boolean).join(' ').trim();
+ // Stage 2: Broad LRCLIB query when performer was absent
+ if(!track||!performer){
+  const q=cleanTitle(track);
   if(q){
    const found=await lookup('https://lrclib.net/api/search?'+new URLSearchParams({q}));
    const candidate=pickBest(found,false);

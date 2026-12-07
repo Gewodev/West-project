@@ -407,17 +407,25 @@ export function AppContent() {
   const isPlayingMusicRef = useRef(isPlayingMusic);
   isPlayingMusicRef.current = isPlayingMusic;
 
-  // Pre-warm pooled YouTube InnerTube session once on opening Music or starting playback.
+  // Pre-warm pooled YouTube InnerTube session early so the first song plays without cold-start delay.
   const warmedYtStreamRef = useRef(false);
   useEffect(() => {
     if (!isTauri() || settings.musicOffline || warmedYtStreamRef.current) return;
-    if (activeView !== 'musica' && !youtubeVideoUrl) return;
-    warmedYtStreamRef.current = true;
-    const net = musicConnection.getTransportOptions();
-    void invoke('warm_youtube_stream', {
-      proxyMode: net.mode,
-      proxyUrl: net.mode === 'custom' && net.proxyUrl ? net.proxyUrl : null,
-    }).catch(() => {});
+    const warm = () => {
+      if (warmedYtStreamRef.current) return;
+      warmedYtStreamRef.current = true;
+      const net = musicConnection.getTransportOptions();
+      void invoke('warm_youtube_stream', {
+        proxyMode: net.mode,
+        proxyUrl: net.mode === 'custom' && net.proxyUrl ? net.proxyUrl : null,
+      }).catch(() => {});
+    };
+    if (activeView === 'musica' || youtubeVideoUrl) {
+      warm();
+      return;
+    }
+    const timer = window.setTimeout(warm, 1200);
+    return () => window.clearTimeout(timer);
   }, [activeView, youtubeVideoUrl, settings.musicOffline]);
 
   // Silently pre-warm the next 2 queued YouTube tracks so Next/auto-advance plays immediately.

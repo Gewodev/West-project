@@ -99,10 +99,10 @@
 .lyrics-pane.is-fullscreen .lyrics-lines button.lyrics-row[data-state=past][data-dist="2"] {opacity:0.24;filter:blur(0.9px)}
 .lyrics-pane.is-fullscreen .lyrics-lines button.lyrics-row[data-state=past][data-dist="3"],
 .lyrics-pane.is-fullscreen .lyrics-lines button.lyrics-row[data-state=past][data-dist="4"] {opacity:0.15;filter:blur(1.4px)}
-.lyrics-pane.is-fullscreen .lyrics-lines button.lyrics-row[data-state=upcoming][data-dist="1"] {opacity:0.64;filter:none}
-.lyrics-pane.is-fullscreen .lyrics-lines button.lyrics-row[data-state=upcoming][data-dist="2"] {opacity:0.44;filter:blur(0.6px)}
+.lyrics-pane.is-fullscreen .lyrics-lines button.lyrics-row[data-state=upcoming][data-dist="1"] {opacity:0.72;filter:none}
+.lyrics-pane.is-fullscreen .lyrics-lines button.lyrics-row[data-state=upcoming][data-dist="2"] {opacity:0.54;filter:blur(0.4px)}
 .lyrics-pane.is-fullscreen .lyrics-lines button.lyrics-row[data-state=upcoming][data-dist="3"],
-.lyrics-pane.is-fullscreen .lyrics-lines button.lyrics-row[data-state=upcoming][data-dist="4"] {opacity:0.28;filter:blur(1.2px)}
+.lyrics-pane.is-fullscreen .lyrics-lines button.lyrics-row[data-state=upcoming][data-dist="4"] {opacity:0.36;filter:blur(0.9px)}
 .lyrics-pane.is-fullscreen .lyrics-lines:hover button.lyrics-row {filter:none}
 .lyrics-pane.is-fullscreen .lyrics-lines button.lyrics-row[data-active=true] {
   filter:none!important;

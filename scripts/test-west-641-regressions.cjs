@@ -182,10 +182,12 @@ async function main() {
     await page.keyboard.down('Shift');
     assert.equal(await capture.count(), 1);
     await page.keyboard.down('J');
-    await capture.waitFor({ state: 'detached' });
+    assert.equal(await capture.getAttribute('data-captured-combo'), 'Ctrl+Shift+J');
+    assert.equal(await capture.count(), 1, 'La combinación debe confirmarse al soltar las teclas');
     await page.keyboard.up('J');
     await page.keyboard.up('Shift');
     await page.keyboard.up('Control');
+    await capture.waitFor({ state: 'detached' });
     assert.equal(await page.evaluate(() => localStorage.getItem('apheka_schedule_shortcut')), 'Ctrl+Shift+J');
 
     await page.evaluate(() => window.renderFixture('usage'));

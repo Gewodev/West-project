@@ -7,7 +7,7 @@ import { findOfficialMusicVideo } from './youtubeMusic';
 export type CanvasClipResult =
   | { kind: 'clip'; url: string; source: 'itunes-mv' | 'yt-direct'; loopStart: number; loopDuration: number }
   | { kind: 'iframe'; videoId: string }
-  | { kind: 'artwork-motion' };
+  | { kind: 'none' };
 
 type ResolveCanvasArgs = {
   trackId: string;
@@ -33,7 +33,7 @@ export function getCachedCanvasClip(args: ResolveCanvasArgs): CanvasClipResult |
 }
 
 function storeCache(key: string, value: CanvasClipResult): CanvasClipResult {
-  if (clipCache.size >= 80) {
+  if (clipCache.size >= 100) {
     const oldest = clipCache.keys().next().value;
     if (oldest) clipCache.delete(oldest);
   }
@@ -113,10 +113,12 @@ async function searchItunesMusicVideoPreview(
 }
 
 /**
- * Intelligent 3-tier Canvas clip resolver:
- * 1) Public iTunes HD music video preview (.m4v looping muted Canvas excerpt).
- * 2) Direct muted H.264 MP4 stream from an official music video (desktop Tauri, skipping Topic still covers).
- * 3) YouTube iframe fallback (for official music videos / browser mode) or cinematic artwork motion for Topic audio tracks.
+ * Intelligent real-video resolver (NEVER animates static covers as fake videoclips):
+ * 1) Queries public Official Music Video (YouTube InnerTube) and public iTunes HD MV preview in parallel.
+ * 2) In desktop Tauri: resolves crisp direct 1080p/720p H.264 MP4 stream via `get_youtube_video_canvas_stream`
+ *    (skipping square 1:1 cover tracks and Art Tracks) or iTunes HD `.m4v` Canvas loop.
+ * 3) Falls back to official MV iframe only if direct stream is unavailable; returns `{ kind: 'none' }` when
+ *    no genuine music video exists.
  */
 export async function resolveTrackCanvasClip(args: ResolveCanvasArgs): Promise<CanvasClipResult> {
   const key = makeKey(args);
@@ -124,37 +126,27 @@ export async function resolveTrackCanvasClip(args: ResolveCanvasArgs): Promise<C
   if (hit) return hit;
 
   if (args.offline || !args.title.trim()) {
-    return { kind: 'artwork-motion' };
+    return { kind: 'none' };
   }
 
-  // Tier 1: Official public iTunes Music Video excerpt (instant HD muted .m4v, no Topic static covers, no YouTube UI)
-  const itunesUrl = await searchItunesMusicVideoPreview(args.title, args.artist, args.duration, args.signal);
-  if (args.signal?.aborted) throw new DOMException('Cancelado', 'AbortError');
-  if (itunesUrl) {
-    return storeCache(key, {
-      kind: 'clip',
-      url: itunesUrl,
-      source: 'itunes-mv',
-      loopStart: 1.5,
-      loopDuration: 24,
-    });
-  }
-
-  // Search for an Official Music Video (distinct from any Topic art-track ID)
-  const omvId = await findOfficialMusicVideo(
-    args.title,
-    args.artist,
-    args.duration,
-    args.signal,
-    args.directVideoId || undefined
-  ).catch(() => null);
+  const [itunesSettled, omvSettled] = await Promise.allSettled([
+    searchItunesMusicVideoPreview(args.title, args.artist, args.duration, args.signal),
+    findOfficialMusicVideo(
+      args.title,
+      args.artist,
+      args.duration,
+      args.signal,
+      args.directVideoId || undefined
+    ),
+  ]);
   if (args.signal?.aborted) throw new DOMException('Cancelado', 'AbortError');
 
-  // Tier 2: Desktop native direct MP4 stream for real music videos (bypasses iframe UI overlays & keeps main audio uninterrupted)
+  const itunesUrl = itunesSettled.status === 'fulfilled' ? itunesSettled.value : null;
+  const omvId = omvSettled.status === 'fulfilled' ? omvSettled.value : null;
+
   if (isTauri()) {
-    const candidates = [omvId, args.directVideoId].filter((id): id is string => Boolean(id));
     const conn = musicConnection.getTransportOptions();
-    for (const vid of candidates) {
+    const tryDirectStream = async (vid: string): Promise<CanvasClipResult | null> => {
       try {
         const stream = await invoke<{ url: string; durationSeconds: number; width: number; height: number }>(
           'get_youtube_video_canvas_stream',
@@ -167,33 +159,61 @@ export async function resolveTrackCanvasClip(args: ResolveCanvasArgs): Promise<C
         if (args.signal?.aborted) throw new DOMException('Cancelado', 'AbortError');
         if (stream?.url) {
           const total = Number(stream.durationSeconds) || 0;
-          const loopStart = total >= 50 ? Math.round(total * 0.28) : 0;
-          const loopDuration = total >= 50 ? 16 : Math.max(8, total - 1);
-          return storeCache(key, {
+          const loopStart = total >= 50 ? Math.round(total * 0.26) : 0;
+          const loopDuration = total >= 50 ? 18 : Math.max(8, total - 1);
+          return {
             kind: 'clip',
             url: stream.url,
             source: 'yt-direct',
             loopStart,
             loopDuration,
-          });
+          };
         }
       } catch (error) {
         if (error instanceof DOMException && error.name === 'AbortError') throw error;
       }
+      return null;
+    };
+
+    if (omvId) {
+      const ytClip = await tryDirectStream(omvId);
+      if (ytClip) return storeCache(key, ytClip);
     }
 
-    // Tier 3 (desktop): If an official music video exists but direct stream wasn't available, fall back to OMV iframe;
-    // otherwise use subtle cinematic artwork motion rather than a frozen Topic shirt thumbnail with YouTube pause icons.
+    if (itunesUrl) {
+      return storeCache(key, {
+        kind: 'clip',
+        url: itunesUrl,
+        source: 'itunes-mv',
+        loopStart: 1.5,
+        loopDuration: 24,
+      });
+    }
+
+    if (!omvId && args.directVideoId) {
+      const directClip = await tryDirectStream(args.directVideoId);
+      if (directClip) return storeCache(key, directClip);
+    }
+
     if (omvId) {
       return storeCache(key, { kind: 'iframe', videoId: omvId });
     }
-    return storeCache(key, { kind: 'artwork-motion' });
+    return storeCache(key, { kind: 'none' });
   }
 
-  // Tier 3 (browser / Playwright QA runtime): Keep iframe fallback compatible with YT embed & simulated players
+  // Browser / Playwright QA runtime
+  if (itunesUrl) {
+    return storeCache(key, {
+      kind: 'clip',
+      url: itunesUrl,
+      source: 'itunes-mv',
+      loopStart: 1.5,
+      loopDuration: 24,
+    });
+  }
   const chosenId = omvId || args.directVideoId;
   if (chosenId) {
     return storeCache(key, { kind: 'iframe', videoId: chosenId });
   }
-  return storeCache(key, { kind: 'artwork-motion' });
+  return storeCache(key, { kind: 'none' });
 }

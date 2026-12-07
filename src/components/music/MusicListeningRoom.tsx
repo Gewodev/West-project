@@ -1,6 +1,7 @@
 import { createPortal } from 'react-dom';
 import { useDialogFocus } from '../../hooks/useDialogFocus';
 import React, { useRef, useState, useEffect, useCallback } from 'react';
+import toast from 'react-hot-toast';
 import {
   Music,
   Play,
@@ -136,8 +137,15 @@ export default function MusicListeningRoom({ onBack }: { onBack: () => void }) {
   const videoPlaying = useRef(false);
   const [videoStatus, setVideoStatus] = useState({ playing: false, duration: 0, revision: 0 });
   const iframeVideoMode = Boolean(video && video.trackId === track?.id);
-  const canvasVideoMode = Boolean(canvasModeEnabled && track && !a.settings.musicOffline && !iframeVideoMode);
+  const canvasVideoMode = Boolean(
+    canvasModeEnabled &&
+      track &&
+      !a.settings.musicOffline &&
+      !iframeVideoMode &&
+      effectiveClip?.kind === 'clip'
+  );
   const videoMode = iframeVideoMode || canvasVideoMode;
+  const hasRealVideo = Boolean(effectiveClip && effectiveClip.kind !== 'none');
 
   const readVideoTime = useCallback(() => videoPlayer.current?.getCurrentTime() ?? NaN, []);
   const seekVideo = useCallback((seconds: number) => {
@@ -196,9 +204,13 @@ export default function MusicListeningRoom({ onBack }: { onBack: () => void }) {
     if (!effectiveClip) return;
     if (effectiveClip.kind === 'iframe') {
       startIframeSession(effectiveClip.videoId, track.id, track.duration || 0);
-    } else {
+    } else if (effectiveClip.kind === 'clip') {
       setPendingIframeTrackId(null);
       setCanvasModeEnabled(true);
+    } else {
+      setPendingIframeTrackId(null);
+      setCanvasModeEnabled(false);
+      toast('No se encontró un videoclip oficial para esta canción');
     }
   }, [pendingIframeTrackId, track, effectiveClip, startIframeSession]);
 
@@ -208,13 +220,18 @@ export default function MusicListeningRoom({ onBack }: { onBack: () => void }) {
       startIframeSession(effectiveClip.videoId, track.id, track.duration || 0);
       return;
     }
-    if (effectiveClip?.kind === 'clip' || effectiveClip?.kind === 'artwork-motion') {
+    if (effectiveClip?.kind === 'clip') {
       setPendingIframeTrackId(null);
       setCanvasModeEnabled(true);
       return;
     }
-    // Still resolving in background: stay in smooth Canvas motion if clip arrives, or hand off to iframe if needed
-    setCanvasModeEnabled(true);
+    if (effectiveClip?.kind === 'none') {
+      setPendingIframeTrackId(null);
+      setCanvasModeEnabled(false);
+      toast('No se encontró un videoclip oficial para esta canción');
+      return;
+    }
+    // Still resolving in background: wait for genuine video without animating static cover
     setPendingIframeTrackId(track.id);
   }, [track, a.settings.musicOffline, effectiveClip, startIframeSession]);
 
@@ -395,22 +412,19 @@ export default function MusicListeningRoom({ onBack }: { onBack: () => void }) {
               }}
               onAudio={closeVideo}
             />
-          ) : (
+          ) : effectiveClip?.kind === 'clip' ? (
             <MusicRoomCanvasClip
-              clip={
-                effectiveClip?.kind === 'clip'
-                  ? effectiveClip
-                  : { kind: 'artwork-motion' }
-              }
+              clip={effectiveClip}
               coverUrl={cover}
               playing={a.isPlayingMusic}
               onStageClick={a.toggleMusicPlayback}
               onStageContextMenu={openContextMenu}
               onFallback={() => {
-                setResolvedClipState({ trackId: track.id, result: { kind: 'artwork-motion' } });
+                setResolvedClipState({ trackId: track.id, result: { kind: 'none' } });
+                setCanvasModeEnabled(false);
               }}
             />
-          )}
+          ) : null}
           <div className="quiet-room-video-hover-zone" data-paused={!videoIsPlaying}>
             <div className="quiet-room-video-bar">
               <div className="quiet-room-video-title-bare">
@@ -471,6 +485,15 @@ export default function MusicListeningRoom({ onBack }: { onBack: () => void }) {
                   onClick={() => a.setMusicVolume(a.musicVolume ? 0 : 0.5)}
                 >
                   {a.musicVolume ? <Volume2 size={16} /> : <VolumeX size={16} />}
+                </button>
+                <button
+                  type="button"
+                  className="room-half-btn"
+                  aria-label="Cambiar a portada"
+                  title="Volver a la portada"
+                  onClick={closeVideo}
+                >
+                  <ImageIcon size={15} />
                 </button>
               </div>
             </div>
@@ -578,6 +601,19 @@ export default function MusicListeningRoom({ onBack }: { onBack: () => void }) {
               )}
             </div>
 
+            {hasRealVideo && !a.settings.musicOffline && (
+              <div className="quiet-room-cover-actions">
+                <button
+                  type="button"
+                  className="quiet-room-switch-video-btn"
+                  onClick={openVideo}
+                >
+                  <Film size={14} />
+                  <span>Cambiar a video</span>
+                </button>
+              </div>
+            )}
+
             <div className="quiet-room-details">
               <h2>{cleanMusicDisplayText(track?.title) || 'Elige una canción'}</h2>
               <p>{cleanMusicDisplayText(track?.artist)}</p>
@@ -674,6 +710,7 @@ export default function MusicListeningRoom({ onBack }: { onBack: () => void }) {
             type="button"
             role="menuitem"
             className="quiet-room-ctx-item is-primary"
+            disabled={!videoMode && effectiveClip?.kind === 'none'}
             onClick={() => {
               setCtxMenu(null);
               if (videoMode) closeVideo();
@@ -681,7 +718,13 @@ export default function MusicListeningRoom({ onBack }: { onBack: () => void }) {
             }}
           >
             {videoMode ? <ImageIcon size={14} /> : <Film size={14} />}
-            <span>{videoMode ? 'Volver a la portada' : 'Ver videoclip y letra'}</span>
+            <span>
+              {videoMode
+                ? 'Volver a la portada'
+                : effectiveClip?.kind === 'none'
+                  ? 'Sin videoclip disponible'
+                  : 'Ver videoclip y letra'}
+            </span>
           </button>
         </div>
       )}
