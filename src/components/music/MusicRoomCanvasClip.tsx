@@ -77,7 +77,8 @@ export default function MusicRoomCanvasClip({
           if (!v) return;
           if (v.videoWidth > 0 && v.videoHeight > 0) {
             const ratio = v.videoWidth / v.videoHeight;
-            setCropScale(ratio >= 1.65 ? 1.16 : ratio >= 1.25 ? 1.08 : 1.04);
+            const shortEdge = Math.min(v.videoWidth, v.videoHeight);
+            setCropScale(shortEdge >= 720 && ratio >= 1.65 ? 1.10 : shortEdge >= 720 && ratio >= 1.25 ? 1.05 : 1.02);
           }
           const dur = Number.isFinite(v.duration) ? v.duration : 0;
           const safeStart = dur > 4 ? Math.min(clipStart, Math.max(0, dur - 6)) : 0;

@@ -81,8 +81,13 @@ fn api_spotify_track(track: &Value) -> Option<Value> {
  let title = track["name"].as_str().filter(|s| !s.is_empty())?;
  let artists = spotify_artist_names(track);
  if artists.is_empty() { return None; }
- Some(spotify_track(id, title, &artists, track["duration_ms"].as_f64().unwrap_or_default(),
-   track["album"]["images"][0]["url"].as_str().unwrap_or_default(), track["popularity"].as_u64()))
+ let isrc = track["external_ids"]["isrc"].as_str().unwrap_or_default();
+ let album = track["album"]["name"].as_str().unwrap_or_default();
+ let mut item = spotify_track(id, title, &artists, track["duration_ms"].as_f64().unwrap_or_default(),
+   track["album"]["images"][0]["url"].as_str().unwrap_or_default(), track["popularity"].as_u64());
+ item["isrc"] = json!(isrc);
+ item["album"] = json!(album);
+ Some(item)
 }
 
 fn spotify_client(proxy_mode: Option<&str>, proxy_url: Option<&str>) -> Result<reqwest::Client, String> {
@@ -92,17 +97,23 @@ fn spotify_client(proxy_mode: Option<&str>, proxy_url: Option<&str>) -> Result<r
 }
 
 #[tauri::command]
-pub async fn search_spotify_tracks(window: tauri::WebviewWindow, query: String, access_token: String,
+pub async fn search_spotify_tracks(window: tauri::WebviewWindow, query: String, access_token: Option<String>,
  proxy_mode: Option<String>, proxy_url: Option<String>) -> Result<Vec<Value>, String> {
  if window.label() != "main" { return Err("Ventana no permitida".into()); }
  let query = query.trim();
- let token = access_token.trim();
+ let manual = access_token.as_deref().map(str::trim).filter(|t| !t.is_empty()).map(str::to_owned);
+ let token = if let Some(t) = manual {
+  t
+ } else {
+  crate::spotify_account::active_access_token(&window, proxy_mode.as_deref(), proxy_url.as_deref()).await
+   .ok_or("Conecta Spotify con OAuth o introduce un token de acceso válido")?
+ };
  if !(2..=200).contains(&query.chars().count()) { return Err("Escribe entre 2 y 200 caracteres".into()); }
  if token.is_empty() || token.len() > 4096 || token.chars().any(char::is_whitespace) { return Err("Introduce un token de acceso válido de Spotify".into()); }
  let client = spotify_client(proxy_mode.as_deref(), proxy_url.as_deref())?;
  let url = reqwest::Url::parse_with_params("https://api.spotify.com/v1/search", &[("q", query), ("type", "track"), ("limit", "10")])
   .map_err(|_| "Búsqueda de Spotify no válida")?;
- let result = get(&client, url.to_string(), Some(token)).await?;
+ let result = get(&client, url.to_string(), Some(&token)).await?;
  Ok(result["tracks"]["items"].as_array().into_iter().flatten().filter_map(api_spotify_track).collect())
 }
 
@@ -140,7 +151,15 @@ fn deezer_entry(row:&Value,fallback_cover:&str)->Option<Value>{
 #[tauri::command]
 pub async fn read_external_playlist(window:tauri::WebviewWindow,url:String,access_token:Option<String>,proxy_mode:Option<String>,proxy_url:Option<String>)->Result<Value,String>{
  if window.label()!="main"{return Err("Ventana no permitida".into());}
- read_playlist(url,access_token,proxy_mode,proxy_url).await
+ let manual = access_token.filter(|v| !v.trim().is_empty());
+ let resolved_token = if manual.is_some() {
+  manual
+ } else if url.contains("spotify") {
+  crate::spotify_account::active_access_token(&window, proxy_mode.as_deref(), proxy_url.as_deref()).await
+ } else {
+  None
+ };
+ read_playlist(url,resolved_token,proxy_mode,proxy_url).await
 }
 async fn read_playlist(url:String,access_token:Option<String>,proxy_mode:Option<String>,proxy_url:Option<String>)->Result<Value,String>{
  let token=access_token.as_deref().filter(|v|!v.is_empty());

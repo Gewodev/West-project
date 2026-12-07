@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { globalAudio, useAppSlice, useAppSnapshot } from '../../store/AppContext';
 import { useCoverPalette } from '../../hooks/useCoverPalette';
+import { useLiveAudioQuality } from '../../lib/audioQualityState';
 import { extractVideoScenePalettes } from '../../lib/imagePalette';
 import { useMusicTransport } from '../../lib/musicTransport';
 import { cleanMusicDisplayText } from '../../lib/textSanitize';
@@ -384,6 +385,10 @@ export default function MusicListeningRoom({ onBack }: { onBack: () => void }) {
   const videoIsPlaying = iframeVideoMode ? videoStatus.playing : a.isPlayingMusic;
   const roomPlaying = a.isPlayingMusic || videoStatus.playing;
   const canToggleVideo = Boolean(track && !a.settings.musicOffline);
+  const liveQuality = useLiveAudioQuality();
+  const audioBadge = liveQuality && liveQuality.trackId === track?.id && liveQuality.qualityLabel ? liveQuality.qualityLabel : '';
+  const videoBadge = videoMode && effectiveClip?.kind === 'clip' && effectiveClip.qualityLabel ? effectiveClip.qualityLabel : '';
+  const qualitySummary = [audioBadge, videoBadge].filter(Boolean).join(' · ');
 
   return createPortal(
     <section
@@ -478,7 +483,10 @@ export default function MusicListeningRoom({ onBack }: { onBack: () => void }) {
             <div className="quiet-room-video-bar">
               <div className="quiet-room-video-title-bare">
                 <h2>{cleanMusicDisplayText(track?.title)}</h2>
-                <p>{cleanMusicDisplayText(track?.artist)}</p>
+                <p>
+                  <span>{cleanMusicDisplayText(track?.artist)}</span>
+                  {qualitySummary && <span className="quiet-room-quality-badge">{qualitySummary}</span>}
+                </p>
               </div>
               <div className="quiet-room-video-nav">
                 <button

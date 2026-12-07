@@ -1,7 +1,7 @@
 {
     "identifier":  "com.west.studio",
     "productName":  "West",
-    "version":  "6.53.0",
+    "version":  "6.54.0",
     "bundle":  {
                    "resources":  {
                                      "resources/asr/ONNX-LICENSE.txt":  "asr/ONNX-LICENSE.txt"

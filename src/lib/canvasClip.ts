@@ -1,11 +1,23 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
+import { getCanvasQuality } from './audioQualityState';
 import { catalogFetch, musicConnection } from './musicNetwork';
 import { cleanMusicQuery, musicText } from './musicSearch';
 import { cleanArtistName } from './trackMetadataEnrich';
 import { findOfficialMusicVideos } from './youtubeMusic';
 
 export type CanvasClipResult =
-  | { kind: 'clip'; url: string; source: 'itunes-mv' | 'yt-direct'; loopStart: number; loopDuration: number; paletteVideoId?: string }
+  | {
+      kind: 'clip';
+      url: string;
+      source: 'itunes-mv' | 'yt-direct';
+      loopStart: number;
+      loopDuration: number;
+      paletteVideoId?: string;
+      width?: number;
+      height?: number;
+      codec?: string;
+      qualityLabel?: string;
+    }
   | { kind: 'iframe'; videoId: string }
   | { kind: 'none' };
 
@@ -24,7 +36,7 @@ const clipCache = new Map<string, CanvasClipResult>();
 function makeKey(args: ResolveCanvasArgs): string {
   const t = cleanMusicQuery(args.title);
   const a = cleanArtistName(args.artist);
-  return `${args.trackId}|${t}|${a}|${args.directVideoId || ''}|${isTauri() ? 'app' : 'web'}`;
+  return `${args.trackId}|${t}|${a}|${args.directVideoId || ''}|${getCanvasQuality()}|${isTauri() ? 'app' : 'web'}`;
 }
 
 export function getCachedCanvasClip(args: ResolveCanvasArgs): CanvasClipResult | null {
@@ -64,7 +76,7 @@ async function searchItunesMusicVideoPreview(
   artist: string,
   duration?: number,
   signal?: AbortSignal
-): Promise<string | null> {
+): Promise<{ url: string; width: number; height: number } | null> {
   const cleanT = cleanMusicQuery(title);
   const cleanA = cleanArtistName(artist);
   if (!cleanT) return null;
@@ -76,7 +88,7 @@ async function searchItunesMusicVideoPreview(
         new URLSearchParams({
           term,
           entity: 'musicVideo',
-          limit: '6',
+          limit: '8',
         }),
       { signal: sig }
     );
@@ -84,7 +96,7 @@ async function searchItunesMusicVideoPreview(
     const json = await res.json();
     const rows = Array.isArray(json?.results) ? json.results : [];
     const queryLower = musicText(`${title} ${artist}`);
-    let bestUrl: string | null = null;
+    let bestHit: { url: string; width: number; height: number } | null = null;
     let bestScore = 0;
     for (const row of rows) {
       const preview = typeof row?.previewUrl === 'string' ? row.previewUrl.trim() : '';
@@ -99,27 +111,25 @@ async function searchItunesMusicVideoPreview(
       if (tSim < 0.72 || (cleanA && aSim < 0.6)) continue;
       const candDur = Number(row?.trackTimeMillis || 0) / 1000;
       if (candDur > 15 && duration && duration > 15 && Math.abs(candDur - duration) > 55) continue;
-      const hdBonus = /(?:1920w|1080p|h264lc)/i.test(preview) ? 12 : /(?:1280w|720p)/i.test(preview) ? 6 : 0;
+      const is1080 = /(?:1920w|1080p|h264lc)/i.test(preview);
+      const is720 = /(?:1280w|720p)/i.test(preview);
+      const hdBonus = is1080 ? 18 : is720 ? 10 : 0;
       const score = tSim * 60 + aSim * 40 + hdBonus;
       if (score > bestScore) {
         bestScore = score;
-        bestUrl = preview;
+        bestHit = {
+          url: preview,
+          width: is1080 ? 1920 : is720 ? 1280 : 640,
+          height: is1080 ? 1080 : is720 ? 720 : 480,
+        };
       }
     }
-    return bestUrl;
+    return bestHit;
   } catch {
     return null;
   }
 }
 
-/**
- * Intelligent real-video resolver (NEVER animates static covers as fake videoclips):
- * 1) Queries public Official Music Video (YouTube InnerTube) and public iTunes HD MV preview in parallel.
- * 2) In desktop Tauri: resolves crisp direct 1080p/720p H.264 MP4 stream via `get_youtube_video_canvas_stream`
- *    (skipping square 1:1 cover tracks and Art Tracks) or iTunes HD `.m4v` Canvas loop.
- * 3) Falls back to official MV iframe only if direct stream is unavailable; returns `{ kind: 'none' }` when
- *    no genuine music video exists.
- */
 export async function resolveTrackCanvasClip(args: ResolveCanvasArgs): Promise<CanvasClipResult> {
   const key = makeKey(args);
   const hit = clipCache.get(key);
@@ -141,26 +151,29 @@ export async function resolveTrackCanvasClip(args: ResolveCanvasArgs): Promise<C
   ]);
   if (args.signal?.aborted) throw new DOMException('Cancelado', 'AbortError');
 
-  const itunesUrl = itunesSettled.status === 'fulfilled' ? itunesSettled.value : null;
+  const itunesHit = itunesSettled.status === 'fulfilled' ? itunesSettled.value : null;
   const omvIds = omvSettled.status === 'fulfilled' ? omvSettled.value : [];
 
   if (isTauri()) {
     const conn = musicConnection.getTransportOptions();
-    const tryDirectStream = async (vid: string): Promise<CanvasClipResult | null> => {
+    const desiredQuality = getCanvasQuality();
+    const tryDirectStream = async (vid: string): Promise<Extract<CanvasClipResult, { kind: 'clip' }> | null> => {
       try {
-        const stream = await invoke<{ url: string; durationSeconds: number; width: number; height: number }>(
+        const stream = await invoke<{ url: string; durationSeconds: number; width: number; height: number; codec?: string }>(
           'get_youtube_video_canvas_stream',
           {
             url: `https://www.youtube.com/watch?v=${vid}`,
             proxyMode: conn.mode,
             proxyUrl: conn.mode === 'custom' ? conn.proxyUrl : undefined,
+            quality: desiredQuality,
           }
         );
         if (args.signal?.aborted) throw new DOMException('Cancelado', 'AbortError');
         if (stream?.url) {
           const total = Number(stream.durationSeconds) || 0;
           const loopStart = total >= 50 ? Math.round(total * 0.26) : 0;
-          const loopDuration = total >= 50 ? 18 : Math.max(8, total - 1);
+          const loopDuration = total >= 50 ? 22 : Math.max(8, total - 1);
+          const h = Number(stream.height) || 0;
           return {
             kind: 'clip',
             url: stream.url,
@@ -168,6 +181,10 @@ export async function resolveTrackCanvasClip(args: ResolveCanvasArgs): Promise<C
             loopStart,
             loopDuration,
             paletteVideoId: vid,
+            width: Number(stream.width) || 0,
+            height: h,
+            codec: stream.codec || 'H.264',
+            qualityLabel: h >= 1080 ? 'HD 1080p' : h >= 720 ? 'HD 720p' : undefined,
           };
         }
       } catch (error) {
@@ -176,20 +193,40 @@ export async function resolveTrackCanvasClip(args: ResolveCanvasArgs): Promise<C
       return null;
     };
 
+    let bestYtClip: Extract<CanvasClipResult, { kind: 'clip' }> | null = null;
     for (const vid of omvIds.slice(0, 3)) {
       const ytClip = await tryDirectStream(vid);
-      if (ytClip) return storeCache(key, ytClip);
+      if (!ytClip) continue;
+      if (!bestYtClip || (ytClip.height || 0) > (bestYtClip.height || 0)) {
+        bestYtClip = ytClip;
+      }
+      if ((bestYtClip.height || 0) >= 1080) break;
     }
 
-    if (itunesUrl) {
+    const itunesHeight = itunesHit?.height || 0;
+    const ytHeight = bestYtClip?.height || 0;
+    // Pick official iTunes HD 1080p MV preview if YouTube only returned SD (<720p) or matched lower resolution
+    if (bestYtClip && (ytHeight >= 720 || ytHeight >= itunesHeight)) {
+      return storeCache(key, bestYtClip);
+    }
+
+    if (itunesHit) {
       return storeCache(key, {
         kind: 'clip',
-        url: itunesUrl,
+        url: itunesHit.url,
         source: 'itunes-mv',
         loopStart: 1.5,
         loopDuration: 24,
         paletteVideoId: omvIds[0],
+        width: itunesHit.width,
+        height: itunesHit.height,
+        codec: 'H.264',
+        qualityLabel: itunesHit.height >= 1080 ? 'Canvas 1080p' : itunesHit.height >= 720 ? 'Canvas 720p' : undefined,
       });
+    }
+
+    if (bestYtClip) {
+      return storeCache(key, bestYtClip);
     }
 
     if (!omvIds.length && args.directVideoId) {
@@ -197,19 +234,22 @@ export async function resolveTrackCanvasClip(args: ResolveCanvasArgs): Promise<C
       if (directClip) return storeCache(key, directClip);
     }
 
-    // Desktop app: never expose broken/blocked YouTube iframes as a fallback
     return storeCache(key, { kind: 'none' });
   }
 
   // Browser / Playwright QA runtime
-  if (itunesUrl) {
+  if (itunesHit) {
     return storeCache(key, {
       kind: 'clip',
-      url: itunesUrl,
+      url: itunesHit.url,
       source: 'itunes-mv',
       loopStart: 1.5,
       loopDuration: 24,
       paletteVideoId: omvIds[0],
+      width: itunesHit.width,
+      height: itunesHit.height,
+      codec: 'H.264',
+      qualityLabel: itunesHit.height >= 1080 ? 'Canvas 1080p' : undefined,
     });
   }
   const chosenId = omvIds[0] || args.directVideoId;

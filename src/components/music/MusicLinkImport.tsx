@@ -1,4 +1,6 @@
 import {musicConnection} from '../../lib/musicNetwork';
+import { resolveCrossPlatformLinks } from '../../lib/musicServers';
+import { useSpotifyAccount } from '../../lib/spotifyAccount';
 import { SmoothArtworkImage } from './SongArtwork';
 import {invoke} from '@tauri-apps/api/core';
 import {openUrl} from '@tauri-apps/plugin-opener';
@@ -24,6 +26,7 @@ const KIND_LABEL:Record<string,string>={playlist:'Lista',album:'Álbum',artist:'
 const KIND_ICON:Record<string,React.ReactNode>={playlist:<ListMusic size={18}/>,album:<Album size={18}/>,artist:<User size={18}/>};
 export default function MusicLinkImport(){
   const a=useAppSlice(['addToDownloadQueue','addTrack','updateTrack','addPlaylist','updatePlaylist','playlists','tracks','downloadQueue','playTrack','settings']),[collection,setCollection]=useState<YouTubePlaylist|null>(null),[listName,setListName]=useState(''),[token,setToken]=useState(''),[progress,setProgress]=useState(''),[previewPage,setPreviewPage]=useState(0),[query,setQuery]=useState(''),[busy,setBusy]=useState(false),[items,setItems]=useState<YouTubeMetadata[]>([]),[selected,setSelected]=useState<string[]>([]),[error,setError]=useState(''),request=useRef<AbortController|null>(null);
+  const spotifyAccount=useSpotifyAccount();
   const [catalog,setCatalog]=useState<'general'|'spotify'>('general');
   const [destination,setDestination]=useState('');
   const [autoSelectSearch,setAutoSelectSearch]=useState(()=>typeof localStorage!=='undefined'&&localStorage.getItem('west_downloads_auto_select')==='true');
@@ -41,14 +44,14 @@ export default function MusicLinkImport(){
     if(isVideoLink(value)){const link=mediaLink(value);if(!link)throw Error('El enlace no es válido.');if(!isTauri())throw Error('Los enlaces se revisan desde West de escritorio.');const data=isExternalPlaylist(link.href)?await invoke<YouTubePlaylist|YouTubeMetadata>('read_external_playlist',{url:link.href,accessToken:token.trim()||undefined,...transport}):await validateUrl(link.href);if(controller.signal.aborted)return;if('entries'in data){const col=data as YouTubePlaylist;const cleanTitle=cleanMusicDisplayText(col.title)||'Playlist';setCollection({...col,title:cleanTitle});setListName(cleanTitle);entries=col.entries;}else entries=[data as YouTubeMetadata];}
     else if(catalog==='spotify'){
       if(value.length<2)throw Error('Escribe al menos dos letras para buscar una canción.');
-      if(!token.trim()){
+      if(!token.trim()&&!spotifyAccount.connected){
         const url='https://open.spotify.com/search/'+encodeURIComponent(value);
         if(isTauri())await openUrl(url);
         else window.open(url,'_blank','noopener,noreferrer');
         return;
       }
       if(!isTauri())throw Error('El catálogo de Spotify se consulta desde West de escritorio.');
-      const songs=await invoke<YouTubeMetadata[]>('search_spotify_tracks',{query:value,accessToken:token.trim(),...transport});
+      const songs=await invoke<YouTubeMetadata[]>('search_spotify_tracks',{query:value,accessToken:token.trim()||undefined,...transport});
       entries=songs.filter(song=>spotifyTrackLink(target(song))&&requestedRecording(value,song.title)&&musicRelevance(value,song.title,song.channel)>0)
         .sort((left,right)=>musicRelevance(value,right.title,right.channel)-musicRelevance(value,left.title,left.channel)||Number(right.popularity||0)-Number(left.popularity||0));
     }
@@ -82,6 +85,15 @@ export default function MusicLinkImport(){
   };
   const resolveYoutube=async(item:YouTubeMetadata,signal:AbortSignal)=>{
    const url=target(item);if(url&&youtubeLink(url))return url;
+   const cross=await resolveCrossPlatformLinks({
+    url:url||undefined,
+    isrc:typeof item.isrc==='string'&&item.isrc?item.isrc:undefined,
+    title:item.title,
+    artist:item.channel,
+    duration:item.duration||undefined,
+    signal,
+   }).catch(()=>null);
+   if(cross?.youtubeId)return 'https://www.youtube.com/watch?v='+cross.youtubeId;
    const result=await searchMusicCatalog((item.title||'')+' '+(item.channel||''),'song',signal);
    const song=result.songs.find(candidate=>matchesPlaylistSong(item,candidate))
     || (!spotifyTrackLink(url) && pickAlternative(result.songs,{title:item.title||'',artist:item.channel||'',duration:item.duration||undefined}));
@@ -185,11 +197,11 @@ export default function MusicLinkImport(){
      <input aria-label="Buscar canción o pegar enlace" placeholder="Busca una canción, artista o pega un enlace (YouTube, Spotify, Deezer)..." value={query} onChange={e=>{reset();setQuery(e.target.value);}} maxLength={2000}/>
      {query&&<button type="button" className="music-import-clear" aria-label="Limpiar búsqueda" onClick={clear}><X size={15}/></button>}
     </div>
-    <button type="submit" className="btn-primary music-import-submit" disabled={busy||!query.trim()}>{busy?'Buscando…':isVideoLink(query.trim())?'Analizar enlace':catalog==='spotify'&&!token.trim()?'Abrir búsqueda en Spotify':'Buscar'}</button>
+    <button type="submit" className="btn-primary music-import-submit" disabled={busy||!query.trim()}>{busy?'Buscando…':isVideoLink(query.trim())?'Analizar enlace':catalog==='spotify'&&!token.trim()&&!spotifyAccount.connected?'Abrir búsqueda en Spotify':'Buscar'}</button>
    </form>
    <div className="music-import-catalog">
     <WestSelect compact ariaLabel="Catálogo de búsqueda" value={catalog} options={[{value:'general',label:'Catálogo general'},{value:'spotify',label:'Spotify'}]} onChange={value=>{reset();setCatalog(value==='spotify'?'spotify':'general');if(value!=='spotify')setToken('');}}/>
-    {catalog==='spotify'&&<label className="music-import-token"><span>Token de acceso de Spotify</span><input className="input-base" type="password" autoComplete="off" maxLength={4096} value={token} onChange={event=>setToken(event.target.value)} placeholder="Solo para esta sesión"/></label>}
+    {catalog==='spotify'&&<label className="music-import-token"><span>{spotifyAccount.connected?'Token opcional (sesión OAuth conectada)':'Token de acceso de Spotify'}</span><input className="input-base" type="password" autoComplete="off" maxLength={4096} value={token} onChange={event=>setToken(event.target.value)} placeholder={spotifyAccount.connected?`Conectado como ${spotifyAccount.displayName || 'Spotify'}`:'Solo para esta sesión'}/></label>}
    </div>
    {busy&&<div className="music-import-progress" role="status"><span className="music-import-spinner" aria-hidden="true"/>{progress||'Consultando catálogo descargable…'}<button className="btn-ghost" onClick={reset}>Cancelar</button></div>}
    {error&&<p role="alert" className="music-import-error">{error}</p>}
