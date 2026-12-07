@@ -47,7 +47,7 @@ export default function SymbioteAuraBackground({
       const scale = Math.max((width + overscan * 2) / image.naturalWidth, (height + overscan * 2) / image.naturalHeight);
       const imageWidth = image.naturalWidth * scale;
       const imageHeight = image.naturalHeight * scale;
-      context.filter = 'blur(14px)';
+      context.filter = 'blur(20px) saturate(1.42)';
       context.drawImage(image, (width - imageWidth) / 2, (height - imageHeight) / 2, imageWidth, imageHeight);
     };
     image.src = resolvedCover;

@@ -73,7 +73,8 @@ function KbdCombo({ combo, accent = false }: { combo: string | string[]; accent?
  * Interactive chord recorder:
  * - Click to begin capturing.
  * - Hold modifiers + key on the keyboard OR click Ctrl/Mayús/Alt pills and press a letter/number (or F1–F12).
- * - Saves automatically as soon as a valid, non-conflicting combination is pressed.
+ * - Stages the peak valid combination while held and saves automatically as soon as all keys are released
+ *   (or immediately on Enter / clicking "Guardar").
  * - Shows validation or conflict reasons inline immediately below the row.
  */
 function ShortcutCaptureBox({
@@ -103,9 +104,13 @@ function ShortcutCaptureBox({
   onInvalidRef.current = onInvalid;
   onPreviewRef.current = onPreviewChange;
   const [liveMods, setLiveMods] = useState<string[]>([]);
+  const [stagedCombo, setStagedCombo] = useState<string | null>(null);
   const [armedMods, setArmedMods] = useState({ ctrl: false, shift: false, alt: false });
   const armedRef = useRef(armedMods);
   armedRef.current = armedMods;
+  const pressedCodesRef = useRef<Set<string>>(new Set());
+  const heldKeyRef = useRef<{ code: string; token: string } | null>(null);
+  const stagedRef = useRef<{ combo: string; lastCode: string } | null>(null);
 
   const modsFromFlags = (flags: { ctrl: boolean; shift: boolean; alt: boolean; meta?: boolean }) => {
     const parts: string[] = [];
@@ -116,81 +121,162 @@ function ShortcutCaptureBox({
     return parts;
   };
 
+  const commitStaged = (sourceCode = '') => {
+    const staged = stagedRef.current;
+    if (!staged) return false;
+    stagedRef.current = null;
+    setStagedCombo(null);
+    setLiveMods([]);
+    heldKeyRef.current = null;
+    pressedCodesRef.current.clear();
+    markShortcutCommitted(sourceCode || staged.lastCode);
+    onInvalidRef.current('');
+    onPreviewRef.current?.(staged.combo);
+    onSaveRef.current(staged.combo);
+    return true;
+  };
+
   useEffect(() => {
     boxRef.current?.focus();
     document.body.dataset.capturingShortcut = 'true';
 
-    const onKeyDown = (event: KeyboardEvent) => {
-      event.preventDefault();
-      event.stopPropagation();
-      event.stopImmediatePropagation?.();
-
-      // Bare Escape cancels capture immediately
-      if (event.key === 'Escape' && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey) {
-        setLiveMods([]);
-        onPreviewRef.current?.(null);
-        onCancelRef.current();
-        return;
-      }
-
-      if (event.repeat) return;
-
-      const armed = armedRef.current;
-      const effMods = {
-        ctrl: event.ctrlKey || armed.ctrl,
-        shift: event.shiftKey || armed.shift,
-        alt: event.altKey || armed.alt,
-        meta: event.metaKey,
-      };
-
-      if (isModifierKey(event)) {
-        setLiveMods(modsFromFlags(effMods));
-        return;
-      }
-
-      const token = keyTokenFromEvent(event);
-      if (!token) {
-        onPreviewRef.current?.(null);
-        onInvalidRef.current('Esa tecla no es compatible como atajo. Prueba Ctrl/Alt + letra, número o F1–F12.');
-        return;
-      }
-
+    const evaluateCandidate = (
+      effMods: { ctrl: boolean; shift: boolean; alt: boolean; meta: boolean },
+      token: string,
+      code: string
+    ) => {
       const candidate = buildShortcutString(effMods, token);
       const check = validateShortcut(candidate);
-      setLiveMods([]);
       if (!check.ok) {
+        stagedRef.current = null;
+        setStagedCombo(null);
         onPreviewRef.current?.(null);
         onInvalidRef.current(check.error);
         return;
       }
       const conflictId = findShortcutConflict(check.normalized, commandId, scheduleShortcut);
       if (conflictId) {
-        const conflictLabel = APP_COMMANDS.find(([cId]) => cId === conflictId)?.[1] || 'otro comando';
+        const conflictLabel =
+          conflictId === 'schedule'
+            ? 'Horario rápido'
+            : APP_COMMANDS.find(([cId]) => cId === conflictId)?.[1] || 'otro comando';
+        stagedRef.current = null;
+        setStagedCombo(null);
         onPreviewRef.current?.(null);
         onInvalidRef.current(`Ese atajo ya lo usa «${conflictLabel}». Elige otra combinación.`);
         return;
       }
-      markShortcutCommitted(event.code || '');
+      stagedRef.current = { combo: check.normalized, lastCode: code };
+      setStagedCombo(check.normalized);
       onInvalidRef.current('');
       onPreviewRef.current?.(check.normalized);
-      onSaveRef.current(check.normalized);
+    };
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation?.();
+
+      if (event.key === 'Escape' && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey) {
+        stagedRef.current = null;
+        heldKeyRef.current = null;
+        pressedCodesRef.current.clear();
+        setLiveMods([]);
+        setStagedCombo(null);
+        onPreviewRef.current?.(null);
+        onCancelRef.current();
+        return;
+      }
+
+      if (event.key === 'Enter' && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey && stagedRef.current) {
+        commitStaged(event.code || '');
+        return;
+      }
+
+      if (event.repeat) return;
+
+      const physicalCode = event.code || event.key;
+      if (physicalCode) pressedCodesRef.current.add(physicalCode);
+
+      const armed = armedRef.current;
+      const effMods = {
+        ctrl: event.ctrlKey || armed.ctrl || pressedCodesRef.current.has('ControlLeft') || pressedCodesRef.current.has('ControlRight'),
+        shift: event.shiftKey || armed.shift || pressedCodesRef.current.has('ShiftLeft') || pressedCodesRef.current.has('ShiftRight'),
+        alt: event.altKey || armed.alt || pressedCodesRef.current.has('AltLeft') || pressedCodesRef.current.has('AltRight'),
+        meta: event.metaKey || pressedCodesRef.current.has('MetaLeft') || pressedCodesRef.current.has('MetaRight'),
+      };
+
+      if (isModifierKey(event)) {
+        setLiveMods(modsFromFlags(effMods));
+        // Support key-first chords if user pressed the letter slightly before Ctrl/Alt
+        if (heldKeyRef.current && pressedCodesRef.current.has(heldKeyRef.current.code)) {
+          evaluateCandidate(effMods, heldKeyRef.current.token, heldKeyRef.current.code);
+        }
+        return;
+      }
+
+      const token = keyTokenFromEvent(event);
+      if (!token) {
+        stagedRef.current = null;
+        setStagedCombo(null);
+        onPreviewRef.current?.(null);
+        onInvalidRef.current('Esa tecla no es compatible como atajo. Prueba Ctrl/Alt + letra, número o F1–F12.');
+        return;
+      }
+
+      heldKeyRef.current = { code: physicalCode, token };
+      setLiveMods(modsFromFlags(effMods));
+      evaluateCandidate(effMods, token, physicalCode);
     };
 
     const onKeyUp = (event: KeyboardEvent) => {
       event.preventDefault();
       event.stopPropagation();
       event.stopImmediatePropagation?.();
+      const physicalCode = event.code || event.key;
+      if (physicalCode) pressedCodesRef.current.delete(physicalCode);
+      if (heldKeyRef.current?.code === physicalCode) heldKeyRef.current = null;
+
+      if (!event.ctrlKey) {
+        pressedCodesRef.current.delete('ControlLeft');
+        pressedCodesRef.current.delete('ControlRight');
+      }
+      if (!event.shiftKey) {
+        pressedCodesRef.current.delete('ShiftLeft');
+        pressedCodesRef.current.delete('ShiftRight');
+      }
+      if (!event.altKey) {
+        pressedCodesRef.current.delete('AltLeft');
+        pressedCodesRef.current.delete('AltRight');
+      }
+      if (!event.metaKey) {
+        pressedCodesRef.current.delete('MetaLeft');
+        pressedCodesRef.current.delete('MetaRight');
+      }
+
       const armed = armedRef.current;
+      const anyModDown = event.ctrlKey || event.shiftKey || event.altKey || event.metaKey;
       setLiveMods(modsFromFlags({
         ctrl: event.ctrlKey || armed.ctrl,
         shift: event.shiftKey || armed.shift,
         alt: event.altKey || armed.alt,
         meta: event.metaKey,
       }));
+
+      // Save cleanly once both/all pressed physical keys are released
+      if (stagedRef.current && pressedCodesRef.current.size === 0 && !anyModDown) {
+        commitStaged(physicalCode);
+      }
     };
 
     const onBlur = () => {
-      setLiveMods([]);
+      pressedCodesRef.current.clear();
+      heldKeyRef.current = null;
+      if (stagedRef.current) {
+        commitStaged();
+      } else {
+        setLiveMods([]);
+      }
     };
 
     window.addEventListener('keydown', onKeyDown, true);
@@ -257,15 +343,20 @@ function ShortcutCaptureBox({
         role="textbox"
         aria-label={ariaLabel}
         data-editing="true"
+        data-captured-combo={stagedCombo || undefined}
         onClick={() => boxRef.current?.focus()}
         style={{
           minHeight: 28,
-          minWidth: 158,
+          minWidth: 162,
           padding: '3px 9px',
           borderRadius: 7,
-          border: '1px solid var(--accent)',
-          background: 'color-mix(in srgb, var(--accent) 8%, var(--canvas))',
-          boxShadow: '0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent)',
+          border: stagedCombo ? '1px solid #10b981' : '1px solid var(--accent)',
+          background: stagedCombo
+            ? 'color-mix(in srgb, #10b981 12%, var(--canvas))'
+            : 'color-mix(in srgb, var(--accent) 8%, var(--canvas))',
+          boxShadow: stagedCombo
+            ? '0 0 0 2px color-mix(in srgb, #10b981 22%, transparent)'
+            : '0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent)',
           display: 'inline-flex',
           alignItems: 'center',
           justifyContent: 'center',
@@ -274,7 +365,9 @@ function ShortcutCaptureBox({
           cursor: 'pointer',
         }}
       >
-        {displayedMods.length > 0 ? (
+        {stagedCombo ? (
+          <KbdCombo combo={stagedCombo} accent />
+        ) : displayedMods.length > 0 ? (
           <>
             <KbdCombo combo={displayedMods} accent />
             <span style={{ fontSize: 10, color: 'var(--ink-3)', whiteSpace: 'nowrap' }}>
@@ -287,6 +380,28 @@ function ShortcutCaptureBox({
           </span>
         )}
       </div>
+
+      {stagedCombo && (
+        <button
+          type="button"
+          className="btn-primary"
+          aria-label="Guardar atajo"
+          title="Guardar atajo"
+          onClick={() => commitStaged()}
+          style={{
+            height: 26,
+            minHeight: 26,
+            padding: '0 9px',
+            fontSize: 11,
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 4,
+          }}
+        >
+          <Check size={11.5} />
+          <span>Guardar</span>
+        </button>
+      )}
 
       <button
         type="button"
@@ -498,7 +613,7 @@ export default function CommandsSettings() {
                 Horario rápido
               </h3>
               <p style={{ margin: '2px 0 0', fontSize: 11.5, color: 'var(--ink-3)' }}>
-                Consulta tu horario flotante desde cualquier vista. Haz clic en el atajo, combina teclas o activa Ctrl/Alt y se guarda al instante.
+                Consulta tu horario flotante desde cualquier vista. Haz clic en el atajo, combina tus teclas y suéltalas para guardar.
               </p>
             </div>
           </div>
@@ -569,10 +684,10 @@ export default function CommandsSettings() {
               {error}
             </p>
           ) : (
-            <p role="status" style={{ margin: 0, fontSize: 11.5, color: pendingPreview ? 'var(--accent)' : 'var(--ink-3)' }}>
+            <p role="status" style={{ margin: 0, fontSize: 11.5, color: pendingPreview ? '#10b981' : 'var(--ink-3)' }}>
               {pendingPreview
-                ? `Guardado: ${formatShortcutDisplay(pendingPreview).join(' + ')}`
-                : 'Activa Ctrl/Alt arriba o mantén tus teclas + una letra, número o F1–F12; se guarda al instante.'}
+                ? `Listo (${formatShortcutDisplay(pendingPreview).join(' + ')}) · Suelta las teclas para guardar o pulsa Guardar`
+                : 'Pulsa tu combinación (Ctrl/Alt + letra, número o F1–F12) y suelta ambas teclas para guardar.'}
             </p>
           )
         )}
@@ -615,7 +730,7 @@ export default function CommandsSettings() {
                 Acciones y atajos personalizados
               </h3>
               <p style={{ margin: '2px 0 0', fontSize: 11.5, color: 'var(--ink-3)' }}>
-                Haz clic en un atajo, activa Ctrl/Alt o mantén tus teclas + una letra, número o F1–F12; se guarda al instante.
+                Haz clic en un atajo, mantén tus teclas (o activa Ctrl/Alt) y suéltalas para guardar al instante.
               </p>
             </div>
           </div>
@@ -824,10 +939,10 @@ export default function CommandsSettings() {
                       {error}
                     </p>
                   ) : (
-                    <p role="status" style={{ margin: 0, fontSize: 11.5, color: pendingPreview ? 'var(--accent)' : 'var(--ink-3)', paddingLeft: 38 }}>
+                    <p role="status" style={{ margin: 0, fontSize: 11.5, color: pendingPreview ? '#10b981' : 'var(--ink-3)', paddingLeft: 38 }}>
                       {pendingPreview
-                        ? `Guardado: ${formatShortcutDisplay(pendingPreview).join(' + ')}`
-                        : 'Activa Ctrl/Alt arriba o mantén tus teclas + una letra, número o F1–F12; se guarda al instante.'}
+                        ? `Listo (${formatShortcutDisplay(pendingPreview).join(' + ')}) · Suelta las teclas para guardar o pulsa Guardar`
+                        : 'Pulsa tu combinación (Ctrl/Alt + letra, número o F1–F12) y suelta ambas teclas para guardar.'}
                     </p>
                   )
                 )}

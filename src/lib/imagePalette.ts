@@ -91,25 +91,25 @@ export function paletteFromPixels(pixels: Uint8ClampedArray, dark = true) {
     while (pickedHsl.length < 5) {
         const shift = fallbackOffsets[offsetIdx++ % fallbackOffsets.length];
         const nh = (h + shift + 1) % 1;
-        const ns = Math.min(0.74, Math.max(0.22, s * (0.78 + offsetIdx * 0.08)));
-        const nl = Math.min(0.46, Math.max(0.18, l * 0.62 + 0.12));
+        const ns = Math.min(0.84, Math.max(0.32, s * (0.86 + offsetIdx * 0.08)));
+        const nl = Math.min(0.52, Math.max(0.24, l * 0.68 + 0.16));
         pickedHsl.push([nh, ns, nl]);
     }
     const symbioteColors = pickedHsl.map(([sh, ss, sl], idx) => {
-        const tunedS = Math.min(0.76, Math.max(0.26, ss * 0.96));
+        const tunedS = Math.min(0.92, Math.max(0.38, ss * 1.18));
         const tunedL = idx === 0
-            ? Math.min(0.36, Math.max(0.18, sl * 0.56 + 0.11))
-            : Math.min(0.42, Math.max(0.20, sl * 0.62 + 0.12));
+            ? Math.min(0.46, Math.max(0.24, sl * 0.66 + 0.16))
+            : Math.min(0.56, Math.max(0.28, sl * 0.74 + 0.18));
         return hex(hslToRgb(sh, tunedS, tunedL));
     });
 
-    // Perceptual monochromatic scale: deep rich cover wash + harmonious mid-tone + luminous readable lyrics tint
-    const monoSat = s < 0.08 ? 0.06 : Math.min(0.58, Math.max(0.24, s * 0.78));
+    // Perceptual monochromatic scale: luminous cover-derived wash + rich mid-tone + high-contrast lyrics ink
+    const monoSat = s < 0.08 ? 0.08 : Math.min(0.68, Math.max(0.28, s * 0.88));
     const surfaceRgb = dark
-        ? hslToRgb(h, Math.min(0.48, monoSat * 0.92), Math.min(0.18, Math.max(0.10, l * 0.24 + 0.06)))
+        ? hslToRgb(h, Math.min(0.58, monoSat), Math.min(0.22, Math.max(0.12, l * 0.28 + 0.08)))
         : hslToRgb(h, Math.min(0.22, monoSat * 0.5), 0.94);
     const secondaryRgb = dark
-        ? hslToRgb(h, Math.min(0.54, monoSat), Math.min(0.29, Math.max(0.17, l * 0.34 + 0.11)))
+        ? hslToRgb(h, Math.min(0.64, monoSat * 1.08), Math.min(0.34, Math.max(0.20, l * 0.38 + 0.14)))
         : hslToRgb(h, Math.min(0.32, monoSat * 0.65), 0.86);
     const accentRgb = dark
         ? hslToRgb(h, Math.min(0.68, monoSat * 1.15), 0.76)

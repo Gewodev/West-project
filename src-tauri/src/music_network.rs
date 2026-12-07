@@ -6,7 +6,7 @@ pub struct MusicNetwork {
     permits:tokio::sync::Semaphore,
     lyric_permits:tokio::sync::Semaphore,
 }
-impl Default for MusicNetwork {fn default()->Self{Self{clients:Mutex::new(HashMap::new()),requests:Mutex::new(HashMap::new()),permits:tokio::sync::Semaphore::new(4),lyric_permits:tokio::sync::Semaphore::new(4)}}}
+impl Default for MusicNetwork {fn default()->Self{Self{clients:Mutex::new(HashMap::new()),requests:Mutex::new(HashMap::new()),permits:tokio::sync::Semaphore::new(10),lyric_permits:tokio::sync::Semaphore::new(8)}}}
 #[derive(Serialize)]
 #[serde(rename_all="camelCase")]
 pub struct CatalogResponse {status:u16,body:String,content_type:String}
@@ -47,7 +47,7 @@ async fn request(state:&MusicNetwork,url:String,method:String,headers:HashMap<St
     let normalized=proxy_value(mode.as_deref(),proxy.as_deref())?;let key=format!("{}:{}",mode.as_deref().unwrap_or("system"),normalized.as_deref().unwrap_or_default());
     let client={let mut clients=state.clients.lock().map_err(|_|"No se pudo preparar la conexión")?;
         if let Some((time,client))=clients.get_mut(&key).filter(|(time,_)|time.elapsed()<Duration::from_secs(900)){*time=Instant::now();client.clone()}else{
-            let builder=reqwest::Client::builder().https_only(true).timeout(Duration::from_secs(20)).connect_timeout(Duration::from_secs(8)).pool_idle_timeout(Duration::from_secs(30)).redirect(reqwest::redirect::Policy::custom(|attempt|{if attempt.previous().len()>=3||catalog_target(attempt.url().as_str()).is_err(){attempt.stop()}else{attempt.follow()}}));
+            let builder=reqwest::Client::builder().https_only(true).timeout(Duration::from_secs(20)).connect_timeout(Duration::from_secs(5)).pool_idle_timeout(Duration::from_secs(90)).redirect(reqwest::redirect::Policy::custom(|attempt|{if attempt.previous().len()>=3||catalog_target(attempt.url().as_str()).is_err(){attempt.stop()}else{attempt.follow()}}));
             let client=apply_proxy(builder,mode.as_deref(),proxy.as_deref())?.build().map_err(|_|"No se pudo preparar la conexión HTTPS")?;
             if clients.len()>=3{clients.clear();}clients.insert(key,(Instant::now(),client.clone()));client
         }
@@ -69,7 +69,7 @@ pub async fn music_catalog_request(window:tauri::WebviewWindow,state:tauri::Stat
     if window.label()!="main"{return Err("La conexión musical solo está disponible en la ventana principal".into());}
     let is_lyric=is_lyric_host(catalog_target(&url)?.host_str());
     let id=request_id.unwrap_or_else(||uuid::Uuid::new_v4().to_string());if id.is_empty()||id.len()>64||!id.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-'){return Err("Consulta no válida".into());}
-    let (sender,cancelled)=tokio::sync::oneshot::channel();{let mut requests=state.requests.lock().map_err(|_|"Conexión ocupada")?;if requests.len()>=24||requests.contains_key(&id){return Err("Hay varias consultas en curso. Vuelve a intentarlo en un instante.".into());}requests.insert(id.clone(),sender);}
+    let (sender,cancelled)=tokio::sync::oneshot::channel();{let mut requests=state.requests.lock().map_err(|_|"Conexión ocupada")?;if requests.len()>=40||requests.contains_key(&id){return Err("Hay varias consultas en curso. Vuelve a intentarlo en un instante.".into());}requests.insert(id.clone(),sender);}
     let result=tokio::select!{_ = cancelled=>Err("Consulta cancelada".into()),value=tokio::time::timeout(Duration::from_secs(if is_lyric{14}else{24}),async{let slots=if is_lyric{&state.lyric_permits}else{&state.permits};let _permit=slots.acquire().await.map_err(|_|"Conexión cerrada")?;request(&state,url,method,headers,body,proxy_mode,proxy_url).await})=>value.unwrap_or_else(|_|Err("El catálogo agotó el tiempo de espera de esta consulta.".into()))};
     if let Ok(mut requests)=state.requests.lock(){requests.remove(&id);}result
 }

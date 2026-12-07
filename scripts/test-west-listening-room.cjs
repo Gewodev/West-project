@@ -74,17 +74,22 @@ async function main() {
       const frame = document.querySelector('.quiet-room-video-frame');
       const titleEl = document.querySelector('.quiet-room-video-title-bare');
       const afterBg = vid ? getComputedStyle(vid, '::after').content : 'none';
+      const dlgRect = dlg.getBoundingClientRect();
+      const vidRect = vid.getBoundingClientRect();
+      const frameRect = frame.getBoundingClientRect();
       return {
-        dlgBottom: dlg.getBoundingClientRect().bottom,
-        frameBottom: frame.getBoundingClientRect().bottom,
-        vidWidthRatio: vid.getBoundingClientRect().width / dlg.getBoundingClientRect().width,
+        dlgBottom: dlgRect.bottom,
+        frameBottom: frameRect.bottom,
+        vidLeft: Math.abs(vidRect.left - dlgRect.left),
+        vidWidthRatio: vidRect.width / dlgRect.width,
         titleCursor: getComputedStyle(titleEl).cursor,
         afterContent: afterBg,
         hostEvents: getComputedStyle(document.querySelector('.quiet-room-video-host')).pointerEvents,
       };
     });
     assert.equal(layoutGeom.hostEvents, 'none');
-    assert.ok(layoutGeom.vidWidthRatio >= 0.6, 'Video debe difundirse más allá del 50% para eliminar corte visual');
+    assert.ok(layoutGeom.vidLeft <= 1, `Sin margen vacío izquierdo en vista de video (left=${layoutGeom.vidLeft})`);
+    assert.ok(layoutGeom.vidWidthRatio >= 0.50 && layoutGeom.vidWidthRatio <= 0.58, `Video proporcionado en columna izquierda (${layoutGeom.vidWidthRatio})`);
     assert.ok(Math.abs(layoutGeom.frameBottom - layoutGeom.dlgBottom) <= 2, 'Sin franja negra debajo del video');
     assert.equal(layoutGeom.titleCursor, 'default');
     assert.equal(layoutGeom.afterContent, 'none');
@@ -161,10 +166,13 @@ async function main() {
     await canvasPage.getByRole('heading', { name: 'Biblioteca' }).waitFor();
     await canvasPage.evaluate(() => window.dispatchEvent(new Event('apheka:music-room')));
     const canvasRoom = canvasPage.getByRole('dialog', { name: 'Sala de escucha' });
-    await canvasRoom.locator('.quiet-room-cover-stage').click({ button: 'right' });
-    await canvasPage.getByRole('menuitem', { name: 'Ver videoclip y letra' }).click();
+    const switchBtn = canvasRoom.getByRole('button', { name: 'Cambiar a video', exact: true });
+    await switchBtn.waitFor();
+    await switchBtn.click();
     const canvasVideo = canvasRoom.locator('video.quiet-room-canvas-video[src*="qa-canvas.1920w.h264lc"]');
     await canvasVideo.waitFor({ state: 'attached' });
+    const backdropAnim = await canvasRoom.locator('.quiet-room-canvas-art').evaluate(el => getComputedStyle(el).animationName).catch(() => 'none');
+    assert.equal(backdropAnim, 'none', 'La portada de respaldo no debe animarse como falso videoclip');
     assert.equal(await canvasVideo.evaluate(v => v.muted), true);
     assert.equal(await canvasRoom.locator('iframe[title="Video de YouTube"]').count(), 0);
     await canvasPage.close();
