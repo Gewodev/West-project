@@ -3,6 +3,7 @@ import {type CSSProperties, memo, useEffect, useRef, useState} from 'react';
 import {Play, Pause, SkipBack, SkipForward, Volume2, VolumeX, Heart, ChevronUp, ChevronDown, Music, Shuffle, Repeat1, Repeat2, Headphones} from 'lucide-react';
 import {useAppSlice, useAppSnapshot} from '../store/AppContext';
 import {useMusicTransport} from '../lib/musicTransport';
+import {useLiveAudioQuality} from '../lib/audioQualityState';
 import {syncNativeMedia, subscribeNativeMediaButtons} from '../lib/nativeMedia';
 import {extractYouTubeId} from '../lib/ytEngine';
 import MusicTimeline from './music/MusicTimeline';
@@ -140,6 +141,8 @@ export default memo(function GlobalPlayer({sidebarCollapsed: _collapsed}: {sideb
   };
   const repeatLabel = MUSIC_REPEAT_LABELS[a.repeatMode];
   const visible = expanded && !inRoom;
+  const liveQuality = useLiveAudioQuality();
+  const activeQualityLabel = liveQuality && track && liveQuality.trackId === track.id ? liveQuality.qualityLabel : '';
   return <>
     <NativeMediaSync
       track={track ? { id: track.id, title: track.title, artist: track.artist } : undefined}
@@ -160,7 +163,7 @@ export default memo(function GlobalPlayer({sidebarCollapsed: _collapsed}: {sideb
           </button>
           <div className="integrated-player-caption">
             <button className="integrated-player-name" disabled={!track} title={track ? track.title + ' · ' + track.artist : 'Elige una canción'} onClick={() => openRoom(true)}>
-              <strong>{track?.title || 'Tu música'}</strong><span>{track?.artist || 'Elige una canción'}</span>
+              <strong>{track?.title || 'Tu música'}</strong><span>{track?.artist || 'Elige una canción'}{activeQualityLabel ? ` · ${activeQualityLabel}` : ''}</span>
             </button>
             <button className="integrated-player-like" aria-label="Favorita" title={track?.isFavorite ? 'Quitar de favoritas' : 'Añadir a favoritas'} disabled={!track} aria-pressed={!!track?.isFavorite} onClick={() => track && a.toggleTrackFavorite(track.id)}><Heart size={16} fill={track?.isFavorite ? 'currentColor' : 'none'}/></button>
           </div>

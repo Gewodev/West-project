@@ -5,43 +5,71 @@ import type {Track} from '../store/AppContext';
 import {extractYouTubeId} from '../lib/ytEngine';
 import {recoverYouTubeRecording,rememberDirectStream} from '../lib/youtubePlayback';
 import {musicConnection} from '../lib/musicNetwork';
+import {clearLiveAudioQuality,getStreamAudioQuality,setLiveAudioQuality} from '../lib/audioQualityState';
+type StreamAudioResult={url:string;codec?:string;bitrateKbps?:number;sampleRateHz?:number;itag?:number;qualityLabel?:string};
 type Options={track?:Track;getTrack?:()=>Track|undefined;url:string|null;onUrl:(url:string)=>void;onDirectStream?:(streamUrl:string,track:Track)=>Promise<boolean>|boolean|void;onStop:()=>void;onNotice:(text:string)=>void;onFallback?:()=>boolean};
 export function useYouTubeRecovery(options:Options){
  const current=useRef(options);current.current=options;const trackId=options.getTrack?.()?.id ?? options.track?.id;
  const [generation,setGeneration]=useState(0),failed=useRef(new Set<string>()),retried=useRef(new Set<string>()),directTried=useRef(new Set<string>()),activeDirectUrl=useRef<string|null>(null),job=useRef<AbortController|null>(null),timer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
  useEffect(()=>{failed.current.clear();retried.current.clear();directTried.current.clear();},[trackId]);
- useEffect(()=>()=>{job.current?.abort();job.current=null;activeDirectUrl.current=null;clearTimeout(timer.current);timer.current=undefined;},[trackId,options.url]);
+ useEffect(()=>()=>{job.current?.abort();job.current=null;activeDirectUrl.current=null;clearTimeout(timer.current);timer.current=undefined;clearLiveAudioQuality(trackId);},[trackId,options.url]);
+
+ const resolveStreamInfo=useCallback(async(url:string,forceRefresh:boolean):Promise<StreamAudioResult|null>=>{
+  const net=musicConnection.getTransportOptions();
+  const payload={
+   url,
+   proxyMode:net.mode,
+   proxyUrl:net.mode==='custom'&&net.proxyUrl?net.proxyUrl:null,
+   forceRefresh,
+   quality:getStreamAudioQuality(),
+  };
+  try{
+   const info=await invoke<StreamAudioResult>('stream_youtube_audio_info',payload);
+   if(info?.url)return info;
+  }catch{/* fallback to plain stream command or mocked IPC */}
+  const fallbackUrl=await invoke<string>('stream_youtube_audio',payload).catch(()=>'');
+  return fallbackUrl?{url:fallbackUrl,codec:'Directo',bitrateKbps:0,sampleRateHz:48000,itag:0,qualityLabel:'Audio directo'}:null;
+ },[]);
 
  const resolveDirectStream=useCallback(async(url:string,videoId:string,liveTrack:Track,controller:AbortController,stillCurrent:()=>boolean,forceRefresh=false)=>{
   if(!isTauri()||!current.current.onDirectStream)return false;
   try{
-   const net=musicConnection.getTransportOptions();
-   const streamUrl=await invoke<string>('stream_youtube_audio',{
-    url,
-    proxyMode:net.mode,
-    proxyUrl:net.mode==='custom'&&net.proxyUrl?net.proxyUrl:null,
-    forceRefresh,
-   });
+   const info=await resolveStreamInfo(url,forceRefresh);
    if(controller.signal.aborted||!stillCurrent())return true;
-   if(streamUrl&&/^https?:\/\//i.test(streamUrl)){
-    const played=await current.current.onDirectStream(streamUrl,liveTrack);
+   if(info?.url&&/^https?:\/\//i.test(info.url)){
+    const played=await current.current.onDirectStream(info.url,liveTrack);
     if(played!==false){
      rememberDirectStream(videoId);
+     if(info.qualityLabel){
+      setLiveAudioQuality({
+       trackId:liveTrack.id,
+       codec:info.codec||'Directo',
+       bitrateKbps:info.bitrateKbps||0,
+       sampleRateHz:info.sampleRateHz||48000,
+       itag:info.itag||0,
+       qualityLabel:info.qualityLabel,
+      });
+     }
      return true;
     }
     // Cached stream URL may have expired — try once with forceRefresh
     if(!forceRefresh&&!controller.signal.aborted&&stillCurrent()){
-     const freshUrl=await invoke<string>('stream_youtube_audio',{
-      url,
-      proxyMode:net.mode,
-      proxyUrl:net.mode==='custom'&&net.proxyUrl?net.proxyUrl:null,
-      forceRefresh:true,
-     });
+     const fresh=await resolveStreamInfo(url,true);
      if(controller.signal.aborted||!stillCurrent())return true;
-     if(freshUrl&&freshUrl!==streamUrl&&/^https?:\/\//i.test(freshUrl)){
-      const replayed=await current.current.onDirectStream(freshUrl,liveTrack);
+     if(fresh?.url&&fresh.url!==info.url&&/^https?:\/\//i.test(fresh.url)){
+      const replayed=await current.current.onDirectStream(fresh.url,liveTrack);
       if(replayed!==false){
        rememberDirectStream(videoId);
+       if(fresh.qualityLabel){
+        setLiveAudioQuality({
+         trackId:liveTrack.id,
+         codec:fresh.codec||'Directo',
+         bitrateKbps:fresh.bitrateKbps||0,
+         sampleRateHz:fresh.sampleRateHz||48000,
+         itag:fresh.itag||0,
+         qualityLabel:fresh.qualityLabel,
+        });
+       }
        return true;
       }
      }
@@ -49,7 +77,7 @@ export function useYouTubeRecovery(options:Options){
    }
   }catch{/* fall through to alternative YouTube copy */}
   return false;
- },[]);
+ },[resolveStreamInfo]);
 
  const onError=useCallback((event:any)=>{
   const config=current.current,id=extractYouTubeId(config.url||''),actual=event.target?.getVideoData?.()?.video_id,code=Number(event.data);

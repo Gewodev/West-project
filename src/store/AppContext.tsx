@@ -1,3 +1,10 @@
+import { setAudioSoundProfile } from '../lib/audioAnalyser';
+import {
+  syncAudioPreferencesCache,
+  type AudioSoundPreset,
+  type CanvasVideoQuality,
+  type StreamAudioQuality,
+} from '../lib/audioQualityState';
 import {visitMusic,type MusicTraversal,type MusicTravel} from '../lib/musicTraversal';
 import { cleanMusicDisplayText } from '../lib/textSanitize';
 import {lazyJsonSnapshot} from '../lib/lazySnapshot';
@@ -515,6 +522,10 @@ export interface Settings {
   downloadFormat?: 'mp3' | 'm4a' | 'mp4';
   downloadVideoQuality?: '720'|'1080'|'best';
   audioQuality?: string;
+  streamAudioQuality?: StreamAudioQuality;
+  canvasQuality?: CanvasVideoQuality;
+  audioPreset?: AudioSoundPreset;
+  audioNormalize?: boolean;
   includeCover?: boolean;
   autoRetryOnError?: boolean;
   musicOffline?: boolean;
@@ -857,6 +868,10 @@ const defaultSettings: Settings = {
   timeFormat: '24h',
   downloadFormat: 'mp3',
   audioQuality: '3',
+  streamAudioQuality: 'max',
+  canvasQuality: 'max',
+  audioPreset: 'flat',
+  audioNormalize: false,
   includeCover: true,
   autoRetryOnError: true,
   navigationMode: 'pinned',
@@ -2696,6 +2711,21 @@ export function AppProvider({ children }: { children: ReactNode }) {
       unlistenToggle.then(fn => fn());
     };
   }, [settings.floatingBgMode, settings.floatingBgColor, settings.floatingFont, settings.floatingClockStyle, settings.floatingHideInFocus, settings.floatingAnimationType, settings.timerFocusColor, settings.timerBreakColor, settings.timerLongBreakColor, settings.timerChronoColor, settings.pomodoroTime, settings.shortBreakTime, settings.longBreakTime, settings.pomodoroGoal, settings.theme, settings.useThreeColors, settings.surfaceColor]);
+
+  // Sync audio quality preferences & local WebAudio DSP profile without interfering with cross-origin streams
+  useEffect(() => {
+    const streamAudioQuality = settings.streamAudioQuality || 'max';
+    const canvasQuality = settings.canvasQuality || 'max';
+    const audioPreset = settings.audioPreset || 'flat';
+    const audioNormalize = Boolean(settings.audioNormalize);
+    setAudioSoundProfile(audioPreset, audioNormalize);
+    syncAudioPreferencesCache({
+      streamAudioQuality,
+      canvasQuality,
+      audioPreset,
+      audioNormalize,
+    });
+  }, [settings.streamAudioQuality, settings.canvasQuality, settings.audioPreset, settings.audioNormalize]);
 
   // Programador ÚNICO de recordatorios nativos (cada 60 s).
   // El anti-spam vive en lib/notifications (canNotifyItem con clave id+fecha

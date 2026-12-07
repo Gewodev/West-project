@@ -35,6 +35,7 @@ use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use tauri::{Emitter, Manager};
 mod youtube_account;
+mod spotify_account;
 use tauri_plugin_shell::ShellExt;
 use reqwest;
 
@@ -262,10 +263,15 @@ fn is_direct_playable_stream(line: &str) -> bool {
         && !line.contains("manifest.googlevideo.com")
         && !line.contains("c=IOS")
 }
-fn extract_youtube_stream(app: &tauri::AppHandle, value: &str, proxy: Option<&str>) -> Result<String, String> {
+fn extract_youtube_stream(app: &tauri::AppHandle, value: &str, proxy: Option<&str>, quality: &str) -> Result<String, String> {
+    let selector = match quality.trim().to_ascii_lowercase().as_str() {
+        "saver" => "worstaudio[abr>=48][protocol^=http]/bestaudio[abr<=96][protocol^=http]/bestaudio[protocol^=http]/best[protocol^=http]",
+        "balanced" => "bestaudio[ext=m4a][protocol^=http]/bestaudio[ext=webm][protocol^=http]/bestaudio[protocol^=http]/best[protocol^=http]",
+        _ => "bestaudio[acodec^=opus][protocol^=http]/bestaudio[ext=webm][protocol^=http]/bestaudio[ext=m4a][protocol^=http]/bestaudio[protocol^=http]/best[protocol^=http]",
+    };
     let attempts: [&[&str]; 2] = [
-        &["--extractor-args", "youtube:player_client=visionos,android_vr", "-f", "bestaudio[ext=m4a][protocol^=http]/bestaudio[ext=webm][protocol^=http]/bestaudio[protocol^=http]/best[protocol^=http]", "-g", "--no-playlist", "--no-warnings", "--", value],
-        &["-f", "bestaudio[ext=m4a][protocol^=http]/bestaudio[ext=webm][protocol^=http]/bestaudio[protocol^=http]/best[protocol^=http]", "-g", "--no-playlist", "--no-warnings", "--", value],
+        &["--extractor-args", "youtube:player_client=android_vr,visionos", "-f", selector, "-g", "--no-playlist", "--no-warnings", "--", value],
+        &["-f", selector, "-g", "--no-playlist", "--no-warnings", "--", value],
     ];
     let mut last_err = String::from("No se pudo obtener el flujo de audio.");
     for args in attempts {
@@ -280,38 +286,55 @@ fn extract_youtube_stream(app: &tauri::AppHandle, value: &str, proxy: Option<&st
     }
     Err(last_err)
 }
-async fn media_query(app:tauri::AppHandle,value:String,kind:&'static str,mode:Option<String>,proxy:Option<String>)->Result<String,String>{if kind=="stream"{youtube_source(&value)?;}else if kind!="search"{media_source::validate(&value)?;}let proxy=music_network::proxy_value(mode.as_deref(),proxy.as_deref())?;static SLOTS:std::sync::OnceLock<std::sync::Arc<tokio::sync::Semaphore>>=std::sync::OnceLock::new();let permit=SLOTS.get_or_init(||std::sync::Arc::new(tokio::sync::Semaphore::new(2))).clone().acquire_owned().await.map_err(|_|"Consulta de audio cerrada")?;tauri::async_runtime::spawn_blocking(move||{let _permit=permit;match kind{"stream"=>extract_youtube_stream(&app,&value,proxy.as_deref()),"search"=>{let search=format!("ytsearch10:{}",value.chars().take(200).collect::<String>());run_ytdlp(&app,&["-J","--flat-playlist","--no-warnings",&search],proxy.as_deref())},_=>run_ytdlp(&app,&["-J","--flat-playlist","--no-warnings","--",&value],proxy.as_deref())}}).await.map_err(|_|"No se pudo completar la consulta de audio")?}
+async fn media_query_with_quality(app:tauri::AppHandle,value:String,kind:&'static str,mode:Option<String>,proxy:Option<String>,quality:String)->Result<String,String>{if kind=="stream"{youtube_source(&value)?;}else if kind!="search"{media_source::validate(&value)?;}let proxy=music_network::proxy_value(mode.as_deref(),proxy.as_deref())?;static SLOTS:std::sync::OnceLock<std::sync::Arc<tokio::sync::Semaphore>>=std::sync::OnceLock::new();let permit=SLOTS.get_or_init(||std::sync::Arc::new(tokio::sync::Semaphore::new(2))).clone().acquire_owned().await.map_err(|_|"Consulta de audio cerrada")?;tauri::async_runtime::spawn_blocking(move||{let _permit=permit;match kind{"stream"=>extract_youtube_stream(&app,&value,proxy.as_deref(),&quality),"search"=>{let search=format!("ytsearch10:{}",value.chars().take(200).collect::<String>());run_ytdlp(&app,&["-J","--flat-playlist","--no-warnings",&search],proxy.as_deref())},_=>run_ytdlp(&app,&["-J","--flat-playlist","--no-warnings","--",&value],proxy.as_deref())}}).await.map_err(|_|"No se pudo completar la consulta de audio")?}
+async fn media_query(app:tauri::AppHandle,value:String,kind:&'static str,mode:Option<String>,proxy:Option<String>)->Result<String,String>{media_query_with_quality(app,value,kind,mode,proxy,"max".into()).await}
 #[tauri::command]
-async fn stream_youtube_audio(app_handle:tauri::AppHandle,url:String,proxy_mode:Option<String>,proxy_url:Option<String>,force_refresh:Option<bool>)->Result<String,String>{
+async fn stream_youtube_audio_info(app_handle:tauri::AppHandle,url:String,proxy_mode:Option<String>,proxy_url:Option<String>,force_refresh:Option<bool>,quality:Option<String>)->Result<youtube_stream::AudioStreamInfo,String>{
     youtube_source(&url)?;
-    static STREAM_CACHE: std::sync::OnceLock<Mutex<HashMap<String, (std::time::Instant, String)>>> = std::sync::OnceLock::new();
-    let cache_key = format!("{}|{}|{}", url, proxy_mode.as_deref().unwrap_or(""), proxy_url.as_deref().unwrap_or(""));
+    static INFO_CACHE: std::sync::OnceLock<Mutex<HashMap<String, (std::time::Instant, youtube_stream::AudioStreamInfo)>>> = std::sync::OnceLock::new();
+    let q = quality.as_deref().unwrap_or("max");
+    let cache_key = format!("{}|{}|{}|{}", url, proxy_mode.as_deref().unwrap_or(""), proxy_url.as_deref().unwrap_or(""), q);
     let bypass = force_refresh.unwrap_or(false);
     if !bypass {
-        if let Ok(guard) = STREAM_CACHE.get_or_init(|| Mutex::new(HashMap::new())).lock() {
+        if let Ok(guard) = INFO_CACHE.get_or_init(|| Mutex::new(HashMap::new())).lock() {
             if let Some((ts, resolved)) = guard.get(&cache_key) {
-                if ts.elapsed() < std::time::Duration::from_secs(1200) && !resolved.is_empty() {
+                if ts.elapsed() < std::time::Duration::from_secs(1200) && !resolved.url.is_empty() {
                     return Ok(resolved.clone());
                 }
             }
         }
     }
-    let resolved = match youtube_stream::resolve_audio_stream(
+    let resolved = match youtube_stream::resolve_audio_stream_info(
         &url,
         proxy_mode.as_deref(),
         proxy_url.as_deref(),
         bypass,
+        Some(q),
     ).await {
-        Ok(direct) if !direct.is_empty() => direct,
-        _ => media_query(app_handle, url, "stream", proxy_mode, proxy_url).await?,
+        Ok(direct) if !direct.url.is_empty() => direct,
+        _ => {
+            let fallback_url = media_query_with_quality(app_handle, url, "stream", proxy_mode, proxy_url, q.to_string()).await?;
+            youtube_stream::AudioStreamInfo {
+                url: fallback_url,
+                codec: "Directo".into(),
+                bitrate_kbps: 0,
+                sample_rate_hz: 48_000,
+                itag: 0,
+                quality_label: "Audio directo".into(),
+            }
+        }
     };
-    if !resolved.is_empty() {
-        if let Ok(mut guard) = STREAM_CACHE.get_or_init(|| Mutex::new(HashMap::new())).lock() {
+    if !resolved.url.is_empty() {
+        if let Ok(mut guard) = INFO_CACHE.get_or_init(|| Mutex::new(HashMap::new())).lock() {
             if guard.len() > 90 { guard.clear(); }
             guard.insert(cache_key, (std::time::Instant::now(), resolved.clone()));
         }
     }
     Ok(resolved)
+}
+#[tauri::command]
+async fn stream_youtube_audio(app_handle:tauri::AppHandle,url:String,proxy_mode:Option<String>,proxy_url:Option<String>,force_refresh:Option<bool>,quality:Option<String>)->Result<String,String>{
+    stream_youtube_audio_info(app_handle,url,proxy_mode,proxy_url,force_refresh,quality).await.map(|info|info.url)
 }
 #[tauri::command]
 async fn warm_youtube_stream(proxy_mode: Option<String>, proxy_url: Option<String>) {
@@ -322,9 +345,10 @@ async fn get_youtube_video_canvas_stream(
     url: String,
     proxy_mode: Option<String>,
     proxy_url: Option<String>,
+    quality: Option<String>,
 ) -> Result<youtube_stream::CanvasVideoStream, String> {
     youtube_source(&url)?;
-    youtube_stream::resolve_canvas_video_stream(&url, proxy_mode.as_deref(), proxy_url.as_deref()).await
+    youtube_stream::resolve_canvas_video_stream_with_quality(&url, proxy_mode.as_deref(), proxy_url.as_deref(), quality.as_deref()).await
 }
 #[tauri::command]
 async fn get_youtube_metadata(app_handle:tauri::AppHandle,url:String,proxy_mode:Option<String>,proxy_url:Option<String>)->Result<String,String>{media_query(app_handle,url,"metadata",proxy_mode,proxy_url).await}
@@ -1273,6 +1297,7 @@ fn main() {
     tauri::Builder::default()
         .manage(rendering)
         .manage(youtube_account::AccountState::default())
+        .manage(spotify_account::SpotifyState::default())
         .setup(|app|{
             youtube_identity::configure(app.handle());
             let _=retire_legacy_media_windows(app.handle().clone());
@@ -1328,6 +1353,12 @@ fn main() {
             youtube_account::west_google_request,
             youtube_account::west_account_data,
             youtube_account::west_youtube_browse,
+            spotify_account::spotify_account_status,
+            spotify_account::spotify_save_client_id,
+            spotify_account::spotify_account_connect,
+            spotify_account::spotify_account_cancel,
+            spotify_account::spotify_account_disconnect,
+            spotify_account::spotify_browse,
             native_notifications::send_workspace_notification,
             playlist_import::read_external_playlist,
             playlist_import::search_spotify_tracks,
@@ -1344,6 +1375,7 @@ fn main() {
             release_notice::get_release_notice,
             release_notice::acknowledge_release,
             stream_youtube_audio,
+            stream_youtube_audio_info,
             warm_youtube_stream,
             get_youtube_video_canvas_stream,
             get_youtube_metadata,

@@ -454,6 +454,7 @@ export function AppContent() {
           proxyMode: net.mode,
           proxyUrl: net.mode === 'custom' && net.proxyUrl ? net.proxyUrl : null,
           forceRefresh: false,
+          quality: s.settings.streamAudioQuality || 'max',
         }).catch(() => {});
       }
     }, 500);

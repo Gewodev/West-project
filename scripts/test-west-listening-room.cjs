@@ -82,6 +82,8 @@ async function main() {
       const titleRect = titleEl.getBoundingClientRect();
       const navRect = navEl.getBoundingClientRect();
       const lyricsRect = lyricsEl.getBoundingClientRect();
+      const linesEl = document.querySelector('.lyrics-lines');
+      const lyricsLinesRect = linesEl?.getBoundingClientRect();
       return {
         dlgBottom: dlgRect.bottom,
         frameBottom: frameRect.bottom,
@@ -93,16 +95,18 @@ async function main() {
         hasSwitchCoverBtn: Boolean(navEl?.querySelector('button[aria-label="Cambiar a portada"]')),
         navRightOfTitle: navRect.left > titleRect.right - 2,
         lyricsPadLeft: parseFloat(getComputedStyle(lyricsEl).paddingLeft),
-        lyricsClearFromDissolve: lyricsRect.left + parseFloat(getComputedStyle(lyricsEl).paddingLeft) > vidRect.right * 0.86 + 32,
+        lyricsRightMargin: dlgRect.right - (lyricsLinesRect ? lyricsLinesRect.right : lyricsRect.right),
+        lyricsClearFromDissolve: (lyricsLinesRect ? lyricsLinesRect.left : lyricsRect.left + parseFloat(getComputedStyle(lyricsEl).paddingLeft)) >= vidRect.right * 0.94,
       };
     });
     assert.equal(layoutGeom.hostEvents, 'none');
     assert.equal(layoutGeom.hasSwitchCoverBtn, false, 'El botón Cambiar a portada ya no debe aparecer en la barra de video');
     assert.equal(layoutGeom.navRightOfTitle, true, 'La píldora de controles debe ir a la derecha del título');
-    assert.ok(layoutGeom.lyricsPadLeft >= 70, `Mayor margen izquierdo para letras en modo video (paddingLeft=${layoutGeom.lyricsPadLeft})`);
+    assert.ok(layoutGeom.lyricsPadLeft >= 24 && layoutGeom.lyricsPadLeft <= 56, `Margen izquierdo equilibrado en modo video (paddingLeft=${layoutGeom.lyricsPadLeft})`);
+    assert.ok(layoutGeom.lyricsRightMargin <= 85, `Sin exceso de margen derecho en letra (rightMargin=${layoutGeom.lyricsRightMargin})`);
     assert.equal(layoutGeom.lyricsClearFromDissolve, true, 'Las letras deben quedar separadas del borde difuminado del video');
     assert.ok(layoutGeom.vidLeft <= 1, `Sin margen vacío izquierdo en vista de video (left=${layoutGeom.vidLeft})`);
-    assert.ok(layoutGeom.vidWidthRatio >= 0.50 && layoutGeom.vidWidthRatio <= 0.58, `Video proporcionado en columna izquierda (${layoutGeom.vidWidthRatio})`);
+    assert.ok(layoutGeom.vidWidthRatio >= 0.53 && layoutGeom.vidWidthRatio <= 0.58, `Video un poco más amplio en columna izquierda (${layoutGeom.vidWidthRatio})`);
     assert.ok(Math.abs(layoutGeom.frameBottom - layoutGeom.dlgBottom) <= 2, 'Sin franja negra debajo del video');
     assert.equal(layoutGeom.titleCursor, 'default');
     assert.equal(layoutGeom.afterContent, 'none');

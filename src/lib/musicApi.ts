@@ -1,10 +1,11 @@
 import {musicConnection} from './musicNetwork';
+import { getStreamAudioQuality } from './audioQualityState';
 import { invoke, isTauri } from './tauri';
 import { cleanMusicDisplayText } from './textSanitize';
 function musicProxyArgs(){const c=musicConnection.getTransportOptions();return {proxyMode:c.mode,proxyUrl:c.mode==='custom'?c.proxyUrl:undefined};}
 
 const mediaCache=new Map<string,{time:number;value:string}>(),mediaPending=new Map<string,Promise<string>>();
-async function mediaRequest(command:string,url:string):Promise<string>{const connection=musicProxyArgs(),key=JSON.stringify([command,url,connection]),hit=mediaCache.get(key),ttl=command==='stream_youtube_audio'?900000:600000;if(hit&&Date.now()-hit.time<ttl)return hit.value;const existing=mediaPending.get(key);if(existing)return existing;const operation=invoke<string>(command,{url,...connection}).then(value=>{if(mediaCache.size>=48)mediaCache.delete(mediaCache.keys().next().value!);mediaCache.set(key,{time:Date.now(),value});return value;}).finally(()=>mediaPending.delete(key));mediaPending.set(key,operation);return operation;}
+async function mediaRequest(command:string,url:string):Promise<string>{const connection=musicProxyArgs(),quality=command==='stream_youtube_audio'?getStreamAudioQuality():undefined,key=JSON.stringify([command,url,connection,quality]),hit=mediaCache.get(key),ttl=command==='stream_youtube_audio'?900000:600000;if(hit&&Date.now()-hit.time<ttl)return hit.value;const existing=mediaPending.get(key);if(existing)return existing;const operation=invoke<string>(command,{url,...connection,...(quality?{quality}:{})}).then(value=>{if(mediaCache.size>=48)mediaCache.delete(mediaCache.keys().next().value!);mediaCache.set(key,{time:Date.now(),value});return value;}).finally(()=>mediaPending.delete(key));mediaPending.set(key,operation);return operation;}
 
 export async function downloadYtDlp(): Promise<string> {
   if (!isTauri()) throw new Error('Solo disponible en la app de escritorio');

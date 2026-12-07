@@ -2,6 +2,7 @@ import './home-layout.css';
 import { version as buildVersion } from '../../../package.json';
 import MusicConnectionSettings from '../music/MusicConnectionSettings';
 import YouTubeAccountSettings from '../music/YouTubeAccountSettings';
+import SpotifyAccountSettings from '../music/SpotifyAccountSettings';
 import '../music/youtube-account.css';
 import '../ui/west-account.css';
 import MusicVisualizerSettings from '../music/MusicVisualizerSettings';
@@ -105,9 +106,9 @@ const TAB_KEYWORDS: Record<SettingsTab, string> = {
   atajos: 'atajos teclado comandos paleta ctrl horario rapido abrir navegar crear acciones shortcuts',
   estudio: 'estudio pomodoro cronometro temporizador reloj flotante emergente descanso corto largo meta diaria ciclos colores fuente led circular pared minimalista',
   planificador: 'planificador horario clases bloques semanal perfiles importar json temporalidades agua ejercicio habitos calendario',
-  musica: 'musica audio descarga mp3 m4a mp4 calidad portada visualizador dictado voz local asr metadatos exportar importar borrar biblioteca',
+  musica: 'musica audio descarga mp3 m4a mp4 calidad opus streaming canvas spotify oauth pkce servidores dedicados isrc ecualizador dsp perfil sonido nivelacion portada visualizador dictado voz local asr metadatos exportar importar borrar biblioteca',
   complementos: 'complementos plugins bloques pizarra grabadora notas sidebar barra lateral activar desactivar instalar',
-  conexiones: 'conexiones red internet online offline latencia velocidad google calendar tasks classroom drive musica proxy api mcp ia asistentes gemini clave horario grabadora',
+  conexiones: 'conexiones red internet online offline latencia velocidad google calendar tasks classroom drive musica spotify oauth pkce servidores dedicados odesli deezer proxy api mcp ia asistentes gemini clave horario grabadora',
   notificaciones: 'notificaciones alertas sonidos nativas sistema permiso toast pomodoro descanso tareas vencer',
   actualizaciones: 'actualizaciones version update buscar canal estable beta notas changelog reiniciar descargar instalar',
   perfil: 'perfil cuenta nombre avatar foto google calendar tasks classroom drive sincronizar conectar',
@@ -1740,6 +1741,7 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
 
                 {/* Red y proxy de Música */}
                 <MusicConnectionSettings />
+                <SpotifyAccountSettings compact />
 
                 {/* Clave API de Google Gemini para Horario IA y Grabadora */}
                 <GeminiApiKeyCard onNotify={addNotification} />
@@ -2043,7 +2045,109 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
             {activeTab === 'musica' && (
               <section style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
                 <YouTubeAccountSettings />
+                <SpotifyAccountSettings />
                 <MusicConnectionSettings/>
+                {/* Calidad del canal de streaming y Canvas oficial */}
+                <div className="bento-card" data-settings-title="Calidad de canal y Canvas" style={{ padding: '24px', border: '1px solid var(--border-subtle)' }}>
+                  <span style={{ fontSize: 11, fontWeight: 500, color: 'var(--text-tertiary)', letterSpacing: '0.06em', textTransform: 'uppercase', marginBottom: 14, display: 'block' }}>
+                    Canal de audio en streaming y Canvas
+                  </span>
+                  <div style={{ display: 'grid', gap: 14 }}>
+                    <div>
+                      <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text-primary)', marginBottom: 8 }}>Calidad de streaming</div>
+                      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }} role="group" aria-label="Calidad de streaming">
+                        {([
+                          { id: 'max' as const, label: 'Máxima Hi-Fi', desc: 'Opus 48 kHz / hasta 256 kbps' },
+                          { id: 'balanced' as const, label: 'Equilibrada', desc: 'Fluida sin cortes (128–160 kbps)' },
+                          { id: 'saver' as const, label: 'Ahorro', desc: 'Menor consumo de datos' },
+                        ]).map(opt => {
+                          const active = (settings.streamAudioQuality || 'max') === opt.id;
+                          return (
+                            <button
+                              data-ui-control=""
+                              key={opt.id}
+                              type="button"
+                              aria-pressed={active}
+                              onClick={() => updateSettings({ streamAudioQuality: opt.id })}
+                              style={{
+                                flex: '1 1 150px', padding: '12px', borderRadius: 10, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4,
+                                background: active ? 'var(--accent)' : 'var(--bg-deep)', border: '1px solid var(--border-default)',
+                                color: active ? '#fff' : 'var(--text-secondary)', fontSize: 11.5, fontWeight: 600, cursor: 'pointer', transition: 'all 180ms',
+                              }}
+                            >
+                              <span>{opt.label}</span>
+                              <span style={{ fontSize: 11, fontWeight: 500, opacity: 0.72 }}>{opt.desc}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                    <div>
+                      <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text-primary)', marginBottom: 8 }}>Resolución de Canvas oficial</div>
+                      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }} role="group" aria-label="Resolución de Canvas oficial">
+                        {([
+                          { id: 'max' as const, label: 'Máxima HD', desc: 'Hasta 1440p / 1080p' },
+                          { id: 'hd' as const, label: 'Full HD 1080p', desc: 'Alta nitidez fluida' },
+                          { id: 'balanced' as const, label: '720p', desc: 'Carga instantánea' },
+                        ]).map(opt => {
+                          const active = (settings.canvasQuality || 'max') === opt.id;
+                          return (
+                            <button
+                              data-ui-control=""
+                              key={opt.id}
+                              type="button"
+                              aria-pressed={active}
+                              onClick={() => updateSettings({ canvasQuality: opt.id })}
+                              style={{
+                                flex: '1 1 150px', padding: '12px', borderRadius: 10, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4,
+                                background: active ? 'var(--accent)' : 'var(--bg-deep)', border: '1px solid var(--border-default)',
+                                color: active ? '#fff' : 'var(--text-secondary)', fontSize: 11.5, fontWeight: 600, cursor: 'pointer', transition: 'all 180ms',
+                              }}
+                            >
+                              <span>{opt.label}</span>
+                              <span style={{ fontSize: 11, fontWeight: 500, opacity: 0.72 }}>{opt.desc}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Perfil de sonido DSP y nivelación (audio local / CORS seguro) */}
+                <div className="bento-card" data-settings-title="Perfil de sonido" style={{ padding: '22px 24px', border: '1px solid var(--border-subtle)' }}>
+                  <span style={{ fontSize: 11, fontWeight: 500, color: 'var(--text-tertiary)', letterSpacing: '0.06em', textTransform: 'uppercase', marginBottom: 12, display: 'block' }}>
+                    Perfil de sonido (audio local)
+                  </span>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 14 }} role="group" aria-label="Perfil de sonido">
+                    {([
+                      ['flat', 'Original'],
+                      ['studio', 'Estudio HD'],
+                      ['bass', 'Graves'],
+                      ['vocal', 'Voz clara'],
+                      ['night', 'Nocturno'],
+                    ] as const).map(([presetId, label]) => {
+                      const active = (settings.audioPreset || 'flat') === presetId;
+                      return (
+                        <button
+                          key={presetId}
+                          type="button"
+                          aria-pressed={active}
+                          className={active ? 'btn-primary' : 'btn-secondary'}
+                          onClick={() => updateSettings({ audioPreset: presetId })}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <Toggle
+                    checked={Boolean(settings.audioNormalize)}
+                    onChange={v => updateSettings({ audioNormalize: v })}
+                    label="Nivelación suave de volumen"
+                    desc="Equilibra picos y canciones con distinto volumen en archivos locales sin recortar el sonido."
+                  />
+                </div>
                 {/* Audio Format */}
                 <div className="bento-card" style={{ padding: '24px', border: '1px solid var(--border-subtle)' }}>
                   <span style={{ fontSize: 11, fontWeight: 500, color: 'var(--text-tertiary)', letterSpacing: '0.06em', textTransform: 'uppercase', marginBottom: 16, display: 'block' }}>

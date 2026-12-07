@@ -1,3 +1,7 @@
+import type { AudioSoundPreset } from './audioQualityState';
+
+export type { AudioSoundPreset };
+
 export interface AudioEnergySample {
   rms: number;
   bass: number;
@@ -17,6 +21,11 @@ export interface AudioEnergySample {
 interface AttachedAudio {
   ctx: AudioContext;
   analyser: AnalyserNode;
+  low: BiquadFilterNode;
+  mid: BiquadFilterNode;
+  presence: BiquadFilterNode;
+  high: BiquadFilterNode;
+  comp: DynamicsCompressorNode;
   bins: Uint8Array<ArrayBuffer>;
   prevBass: number;
   prevVocal: number;
@@ -26,6 +35,43 @@ interface AttachedAudio {
 
 const attachedMap = new WeakMap<HTMLMediaElement, AttachedAudio>();
 const failedSet = new WeakSet<HTMLMediaElement>();
+const activeEntries = new Set<AttachedAudio>();
+
+let currentPreset: AudioSoundPreset = 'flat';
+let currentNormalize = false;
+
+const PRESET_GAINS: Record<AudioSoundPreset, [number, number, number, number]> = {
+  flat: [0, 0, 0, 0],
+  studio: [2.2, 0.4, 2.0, 2.4],
+  bass: [4.5, -0.5, 0.8, 1.4],
+  vocal: [-1.2, 2.6, 3.6, 1.2],
+  night: [-2.0, 1.0, 1.6, -1.8],
+};
+
+function applyDspToEntry(entry: AttachedAudio) {
+  const now = entry.ctx.currentTime;
+  const [gLow, gMid, gPres, gHigh] = PRESET_GAINS[currentPreset] || PRESET_GAINS.flat;
+  try {
+    entry.low.gain.setTargetAtTime(gLow, now, 0.04);
+    entry.mid.gain.setTargetAtTime(gMid, now, 0.04);
+    entry.presence.gain.setTargetAtTime(gPres, now, 0.04);
+    entry.high.gain.setTargetAtTime(gHigh, now, 0.04);
+    const shouldCompress = currentNormalize || currentPreset === 'night';
+    entry.comp.threshold.setTargetAtTime(shouldCompress ? -18 : 0, now, 0.05);
+    entry.comp.knee.setTargetAtTime(shouldCompress ? 18 : 0, now, 0.05);
+    entry.comp.ratio.setTargetAtTime(shouldCompress ? (currentPreset === 'night' ? 4.2 : 2.6) : 1, now, 0.05);
+    entry.comp.attack.setTargetAtTime(0.008, now, 0.05);
+    entry.comp.release.setTargetAtTime(0.18, now, 0.05);
+  } catch {
+    /* ignore */
+  }
+}
+
+export function setAudioSoundProfile(preset: AudioSoundPreset, normalize: boolean) {
+  currentPreset = preset;
+  currentNormalize = normalize;
+  activeEntries.forEach(applyDspToEntry);
+}
 
 function canSafelyAnalyse(audio: HTMLMediaElement): boolean {
   if (audio.crossOrigin === 'anonymous') return true;
@@ -50,21 +96,48 @@ function getAttached(audio: HTMLMediaElement): AttachedAudio | null {
   try {
     const ctx = new AudioCtx();
     const source = ctx.createMediaElementSource(audio);
+    const low = ctx.createBiquadFilter();
+    low.type = 'lowshelf';
+    low.frequency.value = 80;
+    const mid = ctx.createBiquadFilter();
+    mid.type = 'peaking';
+    mid.frequency.value = 1200;
+    mid.Q.value = 0.85;
+    const presence = ctx.createBiquadFilter();
+    presence.type = 'peaking';
+    presence.frequency.value = 3800;
+    presence.Q.value = 1.05;
+    const high = ctx.createBiquadFilter();
+    high.type = 'highshelf';
+    high.frequency.value = 10000;
+    const comp = ctx.createDynamicsCompressor();
     const analyser = ctx.createAnalyser();
     analyser.fftSize = 512;
     analyser.smoothingTimeConstant = 0.72;
-    source.connect(analyser);
+    source.connect(low);
+    low.connect(mid);
+    mid.connect(presence);
+    presence.connect(high);
+    high.connect(comp);
+    comp.connect(analyser);
     analyser.connect(ctx.destination);
     const entry: AttachedAudio = {
       ctx,
       analyser,
+      low,
+      mid,
+      presence,
+      high,
+      comp,
       bins: new Uint8Array(analyser.frequencyBinCount),
       prevBass: 0,
       prevVocal: 0,
       vocalFloor: 0.03,
       lastBeatAt: 0,
     };
+    applyDspToEntry(entry);
     attachedMap.set(audio, entry);
+    activeEntries.add(entry);
     return entry;
   } catch {
     failedSet.add(audio);
