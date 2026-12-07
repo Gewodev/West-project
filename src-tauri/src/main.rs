@@ -1002,14 +1002,61 @@ fn apply_native_window_chrome(window: &tauri::WebviewWindow, dark: bool) {
 #[cfg(not(windows))]
 fn apply_native_window_chrome(_window: &tauri::WebviewWindow, _dark: bool) {}
 
+fn compute_maximized_work_area(
+    monitor: (i32, i32, i32, i32),
+    work: (i32, i32, i32, i32),
+    autohide_edge: Option<u32>,
+) -> (i32, i32, i32, i32) {
+    let (ml, mt, mr, mb) = monitor;
+    let (mut wl, mut wt, mut wr, mut wb) = work;
+    // Standard visible taskbar already shrinks rcWork away from rcMonitor.
+    if wl != ml || wt != mt || wr != mr || wb != mb {
+        return (wl, wt, wr, wb);
+    }
+    // Auto-hide taskbar equals rcMonitor: trim 1 px on the taskbar edge so it can reveal on hover.
+    if let Some(edge) = autohide_edge {
+        match edge {
+            0 => wl = (wl + 1).min(wr - 1), // ABE_LEFT
+            1 => wt = (wt + 1).min(wb - 1), // ABE_TOP
+            2 => wr = (wr - 1).max(wl + 1), // ABE_RIGHT
+            _ => wb = (wb - 1).max(wt + 1), // ABE_BOTTOM
+        }
+    }
+    (wl, wt, wr, wb)
+}
+
+#[cfg(windows)]
+unsafe fn detect_autohide_taskbar_edge() -> Option<u32> {
+    use windows_sys::Win32::UI::Shell::{
+        SHAppBarMessage, ABE_BOTTOM, ABM_GETSTATE, ABM_GETTASKBARPOS, ABS_AUTOHIDE, APPBARDATA,
+    };
+    let mut abd: APPBARDATA = std::mem::zeroed();
+    abd.cbSize = std::mem::size_of::<APPBARDATA>() as u32;
+    let state = SHAppBarMessage(ABM_GETSTATE, &mut abd);
+    if (state & ABS_AUTOHIDE as usize) == 0 {
+        return None;
+    }
+    let mut pos: APPBARDATA = std::mem::zeroed();
+    pos.cbSize = std::mem::size_of::<APPBARDATA>() as u32;
+    if SHAppBarMessage(ABM_GETTASKBARPOS, &mut pos) != 0 {
+        Some(pos.uEdge)
+    } else {
+        Some(ABE_BOTTOM)
+    }
+}
+
 #[cfg(windows)]
 pub(crate) fn preserve_window_frame(window: &tauri::WebviewWindow, tool: bool) -> Result<(), String> {
-    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+    use windows_sys::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    };
     use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetWindowLongPtrW, IsIconic, SetWindowLongPtrW, SetWindowPos, GWL_STYLE, STYLESTRUCT,
-        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WM_NCACTIVATE,
-        WM_NCCALCSIZE, WM_NCDESTROY, WM_NCPAINT, WM_STYLECHANGING, WS_CAPTION, WS_THICKFRAME,
+        GetWindowLongPtrW, IsIconic, IsZoomed, SetWindowLongPtrW, SetWindowPos, GWL_STYLE,
+        MINMAXINFO, NCCALCSIZE_PARAMS, STYLESTRUCT, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+        SWP_NOSIZE, SWP_NOZORDER, WM_GETMINMAXINFO, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCDESTROY,
+        WM_NCPAINT, WM_STYLECHANGING, WS_CAPTION, WS_THICKFRAME,
     };
 
     unsafe extern "system" fn app_frame(
@@ -1023,8 +1070,45 @@ pub(crate) fn preserve_window_frame(window: &tauri::WebviewWindow, tool: bool) -
                 (*(lparam as *mut STYLESTRUCT)).styleNew &= !WS_THICKFRAME;
             }
         }
-        if message == WM_NCCALCSIZE && (tool != 0 || workspace_pointer::workspace_fullscreen_active()) {
+        if message == WM_GETMINMAXINFO && tool == 0 && lparam != 0 && !workspace_pointer::workspace_fullscreen_active() {
+            let ret = DefSubclassProc(hwnd, message, wparam, lparam);
+            let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            let mut mi: MONITORINFO = std::mem::zeroed();
+            mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+            if GetMonitorInfoW(monitor, &mut mi) != 0 {
+                let (wl, wt, wr, wb) = compute_maximized_work_area(
+                    (mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right, mi.rcMonitor.bottom),
+                    (mi.rcWork.left, mi.rcWork.top, mi.rcWork.right, mi.rcWork.bottom),
+                    detect_autohide_taskbar_edge(),
+                );
+                let mmi = &mut *(lparam as *mut MINMAXINFO);
+                mmi.ptMaxPosition.x = wl - mi.rcMonitor.left;
+                mmi.ptMaxPosition.y = wt - mi.rcMonitor.top;
+                mmi.ptMaxSize.x = wr - wl;
+                mmi.ptMaxSize.y = wb - wt;
+            }
+            let _ = ret;
             return 0;
+        }
+        if message == WM_NCCALCSIZE {
+            if tool != 0 || workspace_pointer::workspace_fullscreen_active() {
+                return 0;
+            }
+            if wparam != 0 && lparam != 0 && IsZoomed(hwnd) != 0 {
+                let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+                let mut mi: MONITORINFO = std::mem::zeroed();
+                mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+                if GetMonitorInfoW(monitor, &mut mi) != 0 {
+                    let (wl, wt, wr, wb) = compute_maximized_work_area(
+                        (mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right, mi.rcMonitor.bottom),
+                        (mi.rcWork.left, mi.rcWork.top, mi.rcWork.right, mi.rcWork.bottom),
+                        detect_autohide_taskbar_edge(),
+                    );
+                    let params = &mut *(lparam as *mut NCCALCSIZE_PARAMS);
+                    params.rgrc[0] = RECT { left: wl, top: wt, right: wr, bottom: wb };
+                    return 0;
+                }
+            }
         }
         if message == WM_NCDESTROY {
             RemoveWindowSubclass(hwnd, Some(app_frame), id);
@@ -1290,6 +1374,15 @@ fn main() {
             download_yt_dlp,
         ])
         .on_window_event(|window,event| {
+            #[cfg(windows)]
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Resized(_)) {
+                if let Some(wv) = window.app_handle().get_webview_window("main") {
+                    let wv_sync = wv.clone();
+                    let _ = wv.run_on_main_thread(move || {
+                        workspace_pointer::sync_main_webview_bounds(&wv_sync);
+                    });
+                }
+            }
             if window.label()=="floating-timer" && matches!(event,tauri::WindowEvent::Destroyed) {
                 workspace_pointer::recover_after_timer_close(window.app_handle());
             }
@@ -1308,4 +1401,33 @@ fn main() {
         })
         .run(context)
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod window_frame_tests {
+    use super::compute_maximized_work_area;
+
+    #[test]
+    fn maximized_work_area_respects_taskbar_and_autohide() {
+        // Bottom taskbar (1920x1080 monitor with 48px bottom taskbar)
+        assert_eq!(
+            compute_maximized_work_area((0, 0, 1920, 1080), (0, 0, 1920, 1032), None),
+            (0, 0, 1920, 1032)
+        );
+        // Top taskbar
+        assert_eq!(
+            compute_maximized_work_area((0, 0, 1920, 1080), (0, 48, 1920, 1080), None),
+            (0, 48, 1920, 1080)
+        );
+        // Auto-hide bottom taskbar trims 1px so Windows can still reveal the bar
+        assert_eq!(
+            compute_maximized_work_area((0, 0, 1920, 1080), (0, 0, 1920, 1080), Some(3)),
+            (0, 0, 1920, 1079)
+        );
+        // Auto-hide left taskbar trims 1px on left edge
+        assert_eq!(
+            compute_maximized_work_area((0, 0, 1920, 1080), (0, 0, 1920, 1080), Some(0)),
+            (1, 0, 1920, 1080)
+        );
+    }
 }

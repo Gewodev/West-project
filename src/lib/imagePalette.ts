@@ -173,3 +173,124 @@ export async function paletteFromImage(src: string, dark = true) {
         position: (weight ? Math.round(sumX / weight / 64 * 100) : 50) + '% ' + (weight ? Math.round(sumY / weight / 64 * 100) : 50) + '%',
     };
 }
+
+function computeActiveCrop(
+    data: Uint8ClampedArray,
+    width: number,
+    height: number,
+    forceLetterboxCrop: boolean
+): { sy: number; sh: number } {
+    const maxScan = Math.floor(height * 0.26);
+    const minCrop = forceLetterboxCrop ? Math.floor(height * 0.15) : 0;
+    let top = 0;
+    for (let y = 0; y < maxScan; y++) {
+        let lumaSum = 0;
+        const rowOff = y * width * 4;
+        for (let x = 0; x < width; x++) {
+            const idx = rowOff + x * 4;
+            lumaSum += 0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
+        }
+        if (lumaSum / width < 20) top = y + 1;
+        else break;
+    }
+    let bottom = 0;
+    for (let y = height - 1; y >= height - maxScan; y--) {
+        let lumaSum = 0;
+        const rowOff = y * width * 4;
+        for (let x = 0; x < width; x++) {
+            const idx = rowOff + x * 4;
+            lumaSum += 0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
+        }
+        if (lumaSum / width < 20) bottom = height - y;
+        else break;
+    }
+    const sy = Math.max(minCrop, top);
+    const bottomPad = Math.max(minCrop, bottom);
+    const sh = Math.max(Math.floor(height * 0.36), height - sy - bottomPad);
+    return { sy, sh };
+}
+
+function isVibrantPalette(colors: string[]): boolean {
+    let vivid = 0;
+    for (const c of colors) {
+        const m = c.match(/^#([0-9a-f]{6})$/i);
+        if (!m) continue;
+        const n = parseInt(m[1], 16);
+        const r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+        if (Math.max(r, g, b) - Math.min(r, g, b) >= 24 && Math.max(r, g, b) >= 42) vivid++;
+    }
+    return vivid >= 2;
+}
+
+const videoScenePaletteCache = new Map<string, string[][]>();
+
+/** Extracts letterbox-cropped vibrant palettes from a YouTube video's keyframes without CORS canvas taint. */
+export async function extractVideoScenePalettes(videoId: string, signal?: AbortSignal): Promise<string[][]> {
+    if (!/^[\w-]{11}$/.test(videoId)) return [];
+    const hit = videoScenePaletteCache.get(videoId);
+    if (hit) return hit;
+
+    const frames = ['1.jpg', '2.jpg', '3.jpg', 'hqdefault.jpg'];
+    const loadScene = (name: string): Promise<string[] | null> => new Promise(resolve => {
+        if (signal?.aborted) { resolve(null); return; }
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.referrerPolicy = 'no-referrer';
+        img.decoding = 'async';
+        let settled = false;
+        const finish = (val: string[] | null) => {
+            if (settled) return;
+            settled = true;
+            window.clearTimeout(timer);
+            resolve(val);
+        };
+        const onAbort = () => { img.src = ''; finish(null); };
+        signal?.addEventListener('abort', onAbort, { once: true });
+        const timer = window.setTimeout(() => finish(null), 5000);
+        img.onload = () => {
+            signal?.removeEventListener('abort', onAbort);
+            try {
+                if (!img.naturalWidth || !img.naturalHeight) { finish(null); return; }
+                const scan = document.createElement('canvas');
+                scan.width = 64;
+                scan.height = 64;
+                const sctx = scan.getContext('2d', { willReadFrequently: true });
+                if (!sctx) { finish(null); return; }
+                sctx.drawImage(img, 0, 0, 64, 64);
+                const full = sctx.getImageData(0, 0, 64, 64).data;
+                const crop = computeActiveCrop(full, 64, 64, true);
+
+                const cropCanvas = document.createElement('canvas');
+                cropCanvas.width = 64;
+                cropCanvas.height = 64;
+                const cctx = cropCanvas.getContext('2d', { willReadFrequently: true });
+                if (!cctx) { finish(null); return; }
+                const srcY = Math.round((crop.sy / 64) * img.naturalHeight);
+                const srcH = Math.max(1, Math.round((crop.sh / 64) * img.naturalHeight));
+                cctx.drawImage(img, 0, srcY, img.naturalWidth, srcH, 0, 0, 64, 64);
+                const croppedPixels = cctx.getImageData(0, 0, 64, 64).data;
+                const pal = paletteFromPixels(croppedPixels, true);
+                finish(isVibrantPalette(pal.symbioteColors) ? pal.symbioteColors : null);
+            } catch {
+                finish(null);
+            }
+        };
+        img.onerror = () => {
+            signal?.removeEventListener('abort', onAbort);
+            finish(null);
+        };
+        img.src = `https://i.ytimg.com/vi/${videoId}/${name}`;
+    });
+
+    const settled = await Promise.all(frames.map(loadScene));
+    if (signal?.aborted) return [];
+    const result = settled.filter((p): p is string[] => Array.isArray(p) && p.length >= 3);
+    if (result.length) {
+        if (videoScenePaletteCache.size >= 40) {
+            const oldest = videoScenePaletteCache.keys().next().value;
+            if (oldest) videoScenePaletteCache.delete(oldest);
+        }
+        videoScenePaletteCache.set(videoId, result);
+    }
+    return result;
+}

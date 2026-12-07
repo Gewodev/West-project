@@ -2,10 +2,10 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { catalogFetch, musicConnection } from './musicNetwork';
 import { cleanMusicQuery, musicText } from './musicSearch';
 import { cleanArtistName } from './trackMetadataEnrich';
-import { findOfficialMusicVideo } from './youtubeMusic';
+import { findOfficialMusicVideos } from './youtubeMusic';
 
 export type CanvasClipResult =
-  | { kind: 'clip'; url: string; source: 'itunes-mv' | 'yt-direct'; loopStart: number; loopDuration: number }
+  | { kind: 'clip'; url: string; source: 'itunes-mv' | 'yt-direct'; loopStart: number; loopDuration: number; paletteVideoId?: string }
   | { kind: 'iframe'; videoId: string }
   | { kind: 'none' };
 
@@ -131,7 +131,7 @@ export async function resolveTrackCanvasClip(args: ResolveCanvasArgs): Promise<C
 
   const [itunesSettled, omvSettled] = await Promise.allSettled([
     searchItunesMusicVideoPreview(args.title, args.artist, args.duration, args.signal),
-    findOfficialMusicVideo(
+    findOfficialMusicVideos(
       args.title,
       args.artist,
       args.duration,
@@ -142,7 +142,7 @@ export async function resolveTrackCanvasClip(args: ResolveCanvasArgs): Promise<C
   if (args.signal?.aborted) throw new DOMException('Cancelado', 'AbortError');
 
   const itunesUrl = itunesSettled.status === 'fulfilled' ? itunesSettled.value : null;
-  const omvId = omvSettled.status === 'fulfilled' ? omvSettled.value : null;
+  const omvIds = omvSettled.status === 'fulfilled' ? omvSettled.value : [];
 
   if (isTauri()) {
     const conn = musicConnection.getTransportOptions();
@@ -167,6 +167,7 @@ export async function resolveTrackCanvasClip(args: ResolveCanvasArgs): Promise<C
             source: 'yt-direct',
             loopStart,
             loopDuration,
+            paletteVideoId: vid,
           };
         }
       } catch (error) {
@@ -175,8 +176,8 @@ export async function resolveTrackCanvasClip(args: ResolveCanvasArgs): Promise<C
       return null;
     };
 
-    if (omvId) {
-      const ytClip = await tryDirectStream(omvId);
+    for (const vid of omvIds.slice(0, 3)) {
+      const ytClip = await tryDirectStream(vid);
       if (ytClip) return storeCache(key, ytClip);
     }
 
@@ -187,17 +188,16 @@ export async function resolveTrackCanvasClip(args: ResolveCanvasArgs): Promise<C
         source: 'itunes-mv',
         loopStart: 1.5,
         loopDuration: 24,
+        paletteVideoId: omvIds[0],
       });
     }
 
-    if (!omvId && args.directVideoId) {
+    if (!omvIds.length && args.directVideoId) {
       const directClip = await tryDirectStream(args.directVideoId);
       if (directClip) return storeCache(key, directClip);
     }
 
-    if (omvId) {
-      return storeCache(key, { kind: 'iframe', videoId: omvId });
-    }
+    // Desktop app: never expose broken/blocked YouTube iframes as a fallback
     return storeCache(key, { kind: 'none' });
   }
 
@@ -209,9 +209,10 @@ export async function resolveTrackCanvasClip(args: ResolveCanvasArgs): Promise<C
       source: 'itunes-mv',
       loopStart: 1.5,
       loopDuration: 24,
+      paletteVideoId: omvIds[0],
     });
   }
-  const chosenId = omvId || args.directVideoId;
+  const chosenId = omvIds[0] || args.directVideoId;
   if (chosenId) {
     return storeCache(key, { kind: 'iframe', videoId: chosenId });
   }

@@ -9,8 +9,8 @@ async function main() {
     await page.route(base + '/__lyrics_test', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Lyrics timing</title>' }));
     await page.goto(base + '/__lyrics_test');
     const data = await page.evaluate(async () => {
-      const { parseLrc, parseLyricsPlusPayload } = await import('/src/lib/lyrics.ts');
-      const { buildLyricSweep, buildDirectWordTimings, lyricSweepProgress } = await import('/src/lib/lyricsTiming.ts');
+      const { parseLrc, parseLyricsPlusPayload, scoreLyricsCandidate } = await import('/src/lib/lyrics.ts');
+      const { buildLyricSweep, buildDirectWordTimings, computeAutoIntroAlignment, detectLyricGap, lyricSweepProgress } = await import('/src/lib/lyricsTiming.ts');
       const lines = parseLrc('[00:05.00][00:30.00]<00:05.20>Hola <00:05.45>mundo<00:06.15>\n[00:42.00]<00:42.10>Adiós<00:42.70>');
       const exact = buildLyricSweep(lines[0], lines[1].time);
       const direct = buildDirectWordTimings(lines[0], lines[1].time);
@@ -28,6 +28,51 @@ async function main() {
         ],
       }, 'Test', 'Artist', 180);
       const pause = buildLyricSweep({ time: 1, text: 'Hola mundo', words: [{ time: 1, text: 'Hola' }, { time: 5, text: 'mundo' }] }, 20);
+
+      // Instrumental lines stripped while sealing prev.endTime
+      const instLrc = parseLrc('[00:08.00]Primer verso cantado\n[00:10.00] ♪\n[00:25.00] [Instrumental]\n[00:28.00]Segundo verso cantado\n[00:40.00] (Guitar Solo)\n[00:52.00]Tercer verso final');
+
+      // Gap detection scenarios
+      const gapIntro = detectLyricGap([{ time: 8.0, text: 'Inicio' }], -1, 4.0, 180);
+      const gapExplicit = detectLyricGap(instLrc, 0, 16.0, 180);
+      const lrcNoEnd = [
+        { time: 5.0, text: 'Corto verso' },
+        { time: 22.0, text: 'Después del silencio' },
+      ];
+      const gapAcoustic = detectLyricGap(lrcNoEnd, 0, 9.5, 180, { silentOrInstrumentalMs: 1450, vocalActive: false });
+      const gapDet = detectLyricGap(lrcNoEnd, 0, 13.0, 180);
+      const gapOutro = detectLyricGap([{ time: 10, endTime: 14, text: 'Última frase' }], 0, 24.0, 42.0);
+
+      // Variant / duration mismatch rejection & scoring parity
+      const scoreVariant = scoreLyricsCandidate({
+        trackName: 'Song (Live)',
+        artistName: 'Artist',
+        duration: 180,
+        syncedLyrics: '[00:05.00]Hola\n[00:10.00]Mundo\n[00:15.00]Final',
+      }, 'Song', 'Artist', 180);
+      const scoreOverflow = scoreLyricsCandidate({
+        trackName: 'Song',
+        artistName: 'Artist',
+        duration: 180,
+        syncedLyrics: '[00:05.00]Hola\n[00:10.00]Mundo\n[03:15.00]Pasado de duración',
+      }, 'Song', 'Artist', 180);
+      const scoreExactLine = scoreLyricsCandidate({
+        trackName: 'Song',
+        artistName: 'Artist',
+        duration: 180,
+        syncedLyrics: '[00:05.00]Hola\n[00:60.00]Medio\n[02:45.00]Final',
+      }, 'Song', 'Artist', 180);
+      const scoreDriftedWord = scoreLyricsCandidate({
+        trackName: 'Song',
+        artistName: 'Artist',
+        duration: 185,
+        syncedLyrics: '[00:05.00]<00:05.10>Hola\n[00:60.00]<00:60.10>Medio\n[02:45.00]<02:45.10>Final',
+      }, 'Song', 'Artist', 180);
+
+      // Auto intro alignment
+      const alignOk = computeAutoIntroAlignment(10.1, [{ time: 8.0, text: 'A' }, { time: 140.0, text: 'Z' }], 180);
+      const alignOutOfBounds = computeAutoIntroAlignment(10.1, [{ time: 8.0, text: 'A' }, { time: 179.0, text: 'Z' }], 180);
+
       return {
         lines,
         direct,
@@ -36,8 +81,33 @@ async function main() {
         pause: [2, 4, 5.5].map(seconds => lyricSweepProgress(pause, seconds)),
         estimatedEnd: lyricSweepProgress(buildLyricSweep({ time: 2, text: 'Vuelvo a casa.' }, 40), 6),
         bracket: parseLrc('[00:05.00]Esto [sí] es letra')[0].text,
+        instLrc,
+        gapIntro,
+        gapExplicit,
+        gapAcoustic,
+        gapDet,
+        gapOutro,
+        scoreVariant,
+        scoreOverflow,
+        scoreExactLine,
+        scoreDriftedWord,
+        alignOk,
+        alignOutOfBounds,
       };
     });
+    assert.equal(data.instLrc.length, 3, 'Líneas puramente instrumentales deben filtrarse');
+    assert.equal(data.instLrc[0].endTime, 10.0, 'Primer marcador instrumental sella prev.endTime');
+    assert.equal(data.instLrc[1].endTime, 40.0, 'Solo instrumental sella prev.endTime del segundo verso');
+    assert.equal(data.gapIntro.active && data.gapIntro.kind === 'intro' && data.gapIntro.beforeIndex === 0, true);
+    assert.equal(data.gapExplicit.active && data.gapExplicit.beforeIndex === 1 && data.gapExplicit.kind === 'interlude', true);
+    assert.equal(data.gapAcoustic.active && data.gapAcoustic.beforeIndex === 1, true);
+    assert.equal(data.gapDet.active && data.gapDet.beforeIndex === 1, true);
+    assert.equal(data.gapOutro.active && data.gapOutro.kind === 'outro' && data.gapOutro.beforeIndex === 1, true);
+    assert.equal(data.scoreVariant, 0, 'Variante Live debe rechazarse frente al audio de estudio');
+    assert.equal(data.scoreOverflow, 0, 'Letra que excede duration + 2s pertenece a otro audio');
+    assert.ok(data.scoreExactLine > data.scoreDriftedWord, `Coincidencia exacta de duración (${data.scoreExactLine}) debe superar corte desfasado (${data.scoreDriftedWord})`);
+    assert.equal(data.alignOk, 2.1);
+    assert.equal(data.alignOutOfBounds, 0);
     assert.equal(data.lines[0].endTime, 6.15);
     assert.equal(data.lines[1].words[0].time, 30.2);
     assert.equal(data.lines[1].endTime, 31.15);

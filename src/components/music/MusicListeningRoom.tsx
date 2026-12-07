@@ -1,6 +1,6 @@
 import { createPortal } from 'react-dom';
 import { useDialogFocus } from '../../hooks/useDialogFocus';
-import React, { useRef, useState, useEffect, useCallback } from 'react';
+import React, { useRef, useState, useEffect, useCallback, useMemo } from 'react';
 import toast from 'react-hot-toast';
 import {
   Music,
@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { globalAudio, useAppSlice, useAppSnapshot } from '../../store/AppContext';
 import { useCoverPalette } from '../../hooks/useCoverPalette';
+import { extractVideoScenePalettes } from '../../lib/imagePalette';
 import { useMusicTransport } from '../../lib/musicTransport';
 import { cleanMusicDisplayText } from '../../lib/textSanitize';
 import SongArtwork from './SongArtwork';
@@ -248,6 +249,53 @@ export default function MusicListeningRoom({ onBack }: { onBack: () => void }) {
   const closeRoom = useCallback(() => { closeVideo(); onBack(); }, [closeVideo, onBack]);
   const cover = track?.coverImage || track?.coverUrl;
   const palette = useCoverPalette(cover);
+  const paletteVideoId = videoMode
+    ? (effectiveClip?.kind === 'clip' ? effectiveClip.paletteVideoId : iframeVideoMode ? video?.id : undefined)
+    : undefined;
+  const [videoPalettes, setVideoPalettes] = useState<string[][]>([]);
+
+  useEffect(() => {
+    setVideoPalettes([]);
+    if (!paletteVideoId || a.settings.musicOffline) return;
+    const controller = new AbortController();
+    void extractVideoScenePalettes(paletteVideoId, controller.signal)
+      .then(scenes => {
+        if (!controller.signal.aborted && scenes.length) setVideoPalettes(scenes);
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [paletteVideoId, a.settings.musicOffline]);
+
+  const blendedAuraFrames = useMemo(() => {
+    const base = palette?.symbioteColors;
+    if (!base?.length) return videoPalettes.length ? videoPalettes : undefined;
+    if (videoMode && videoPalettes.length) {
+      const firstScene = videoPalettes[0];
+      const frames: string[][] = videoPalettes.slice(0, 4).map(vp => [
+        base[0],
+        vp[0] || base[1] || base[0],
+        vp[1] || base[2] || base[1] || base[0],
+        base[2] || vp[2] || base[0],
+        vp[3] || base[4] || vp[0] || base[1] || base[0],
+      ]);
+      frames.unshift([
+        base[0],
+        base[1] || base[0],
+        firstScene[0] || base[2] || base[0],
+        base[3] || firstScene[1] || base[0],
+        firstScene[1] || base[4] || base[0],
+      ]);
+      return frames;
+    }
+    if (base.length >= 4) {
+      return [
+        base,
+        [base[0], base[2], base[4] || base[1], base[1], base[3]],
+      ];
+    }
+    return undefined;
+  }, [palette?.symbioteColors, videoMode, videoPalettes]);
+
   const transport = useMusicTransport();
   const dialog = useRef<HTMLElement>(null);
   const [dockTarget, setDockTarget] = useState<HTMLElement | null>(null);
@@ -369,6 +417,7 @@ export default function MusicListeningRoom({ onBack }: { onBack: () => void }) {
       {effect !== 'clear' && <SymbioteAuraBackground
         coverUrl={cover}
         colors={palette?.symbioteColors}
+        paletteFrames={blendedAuraFrames}
         surfaceColor={palette?.surfaceColor}
         isPlaying={roomPlaying}
         visible={visible}
@@ -486,15 +535,6 @@ export default function MusicListeningRoom({ onBack }: { onBack: () => void }) {
                 >
                   {a.musicVolume ? <Volume2 size={16} /> : <VolumeX size={16} />}
                 </button>
-                <button
-                  type="button"
-                  className="room-half-btn"
-                  aria-label="Cambiar a portada"
-                  title="Volver a la portada"
-                  onClick={closeVideo}
-                >
-                  <ImageIcon size={15} />
-                </button>
               </div>
             </div>
           </div>
@@ -522,17 +562,31 @@ export default function MusicListeningRoom({ onBack }: { onBack: () => void }) {
               {track && (
                 <div className="quiet-room-cover-overlay">
                   <div className="cover-overlay-top">
-                    <button
-                      type="button"
-                      className={`cover-pill-btn ${lyrics ? 'is-active' : ''}`}
-                      aria-label={lyrics ? 'Ocultar letra' : 'Mostrar letra'}
-                      aria-pressed={lyrics}
-                      onClick={toggleLyrics}
-                      title={lyrics ? 'Ocultar letra' : 'Mostrar letra'}
-                    >
-                      <AlignLeft size={15} />
-                      <span>{lyrics ? 'Letra activa' : 'Letra'}</span>
-                    </button>
+                    <div className="cover-overlay-top-left">
+                      <button
+                        type="button"
+                        className={`cover-pill-btn ${lyrics ? 'is-active' : ''}`}
+                        aria-label={lyrics ? 'Ocultar letra' : 'Mostrar letra'}
+                        aria-pressed={lyrics}
+                        onClick={toggleLyrics}
+                        title={lyrics ? 'Ocultar letra' : 'Mostrar letra'}
+                      >
+                        <AlignLeft size={15} />
+                        <span>{lyrics ? 'Letra activa' : 'Letra'}</span>
+                      </button>
+                      {hasRealVideo && !a.settings.musicOffline && (
+                        <button
+                          type="button"
+                          className="cover-pill-btn cover-video-pill"
+                          aria-label="Cambiar a video"
+                          onClick={openVideo}
+                          title="Ver videoclip y letra"
+                        >
+                          <Film size={14} />
+                          <span>Cambiar a video</span>
+                        </button>
+                      )}
+                    </div>
                     <button
                       type="button"
                       className={`cover-icon-btn ${track.isFavorite ? 'is-fav' : ''}`}
@@ -600,19 +654,6 @@ export default function MusicListeningRoom({ onBack }: { onBack: () => void }) {
                 </div>
               )}
             </div>
-
-            {hasRealVideo && !a.settings.musicOffline && (
-              <div className="quiet-room-cover-actions">
-                <button
-                  type="button"
-                  className="quiet-room-switch-video-btn"
-                  onClick={openVideo}
-                >
-                  <Film size={14} />
-                  <span>Cambiar a video</span>
-                </button>
-              </div>
-            )}
 
             <div className="quiet-room-details">
               <h2>{cleanMusicDisplayText(track?.title) || 'Elige una canción'}</h2>

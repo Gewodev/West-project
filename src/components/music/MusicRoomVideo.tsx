@@ -66,6 +66,8 @@ export default function MusicRoomVideo({
   loopRef.current = loop;
   const onEndedRef = useRef(onEnded);
   onEndedRef.current = onEnded;
+  const onAudioRef = useRef(onAudio);
+  onAudioRef.current = onAudio;
   const [status, setStatus] = useState<'loading' | 'ready' | 'unavailable'>('loading');
 
   useEffect(() => {
@@ -81,6 +83,7 @@ export default function MusicRoomVideo({
       instance = undefined;
       setStatus('unavailable');
       onState(false, 0);
+      onAudioRef.current();
     };
     const timeout = window.setTimeout(unavailable, 14000);
     void ensureYouTubeApi()

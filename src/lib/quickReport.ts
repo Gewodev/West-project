@@ -113,7 +113,7 @@ export async function openQuickReport(payload: QuickReportPayload): Promise<void
     area,
     snapshotDataUrl: payload.snapshotDataUrl || undefined,
     metadata: {
-      Versión: '6.52.0',
+      Versión: '6.53.0',
       ...(domHint.view ? { Vista: domHint.view } : {}),
       ...(payload.metadata || {}),
     },

@@ -36,7 +36,6 @@ import {
 } from 'lucide-react';
 import { GoogleCalendarIcon, GoogleTasksIcon, GoogleClassroomIcon, GoogleDriveIcon } from '../ui/GoogleIcons';
 import { useApp, fmtClock } from '../../store/AppContext';
-import { del } from 'idb-keyval';
 import { format } from 'date-fns';
 import { es } from 'date-fns/locale';
 import { invoke } from '@tauri-apps/api/core';
@@ -650,17 +649,20 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
     let freedTotal = 0;
     let extractedCount = 0;
     let dedupTracks = 0;
+    const yieldFrame = () => new Promise<void>(resolve => window.setTimeout(resolve, 0));
     try {
-      // 1) En Tauri: limpiar archivos temporales y cachés regenerables de WebView (nunca datos del usuario)
+      // 1) En Tauri: limpiar únicamente archivos temporales y cachés regenerables de WebView (nunca horarios ni datos del usuario)
       if (isTauri()) {
         try {
           const cleanRes = await invoke<{ freedBytes: number; removedFiles: number; skippedLocked: number }>('clean_app_storage');
           freedTotal += cleanRes?.freedBytes || 0;
         } catch { /* ignore */ }
+        await yieldFrame();
 
         // 2) Purgar copias redundantes de audio en IndexedDB cuando el archivo ya vive en disco
         const idbRes = await purgeRedundantAudioBlobs(tracks);
         freedTotal += idbRes.freedBytes;
+        await yieldFrame();
 
         // 2b) Eliminar copias antiguas en AppData/music si el archivo original sigue en la carpeta del usuario
         const dedupRes = await deduplicateAppDataMusicCopies(tracks);
@@ -671,6 +673,7 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
             await updateTrack(item.id, { url: item.url, audioFile: undefined }, true);
           }
         }
+        await yieldFrame();
 
         // 3) Extraer materiales antiguos en base64 (>256 KB) a archivos reales enlazados por ruta
         if (legacyEmbeddedResources.count > 0) {
@@ -710,22 +713,29 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
               if (courseChanged) {
                 updateCourse(c.id, { studyTopics: nextTopics });
               }
+              await yieldFrame();
             }
           } catch { /* ignore */ }
         }
       }
 
-      // 4) Limpiar cachés regenerables de horario en navegador/webview
-      await del('owa_sched_images_v3').catch(() => {});
-      localStorage.removeItem('owa_sched_active_image_idx');
-      localStorage.removeItem('owa_sched_images_v3');
+      // 4) Limpiar únicamente cachés temporales regenerables del navegador (jamás horarios, planificador ni datos de usuario)
+      try {
+        for (const ephemKey of ['west_yt_cache_v1', 'west_yt_explore_v3', 'west_yt_explore_v4']) {
+          const val = localStorage.getItem(ephemKey);
+          if (val) {
+            freedTotal += val.length;
+            localStorage.removeItem(ephemKey);
+          }
+        }
+      } catch { /* ignore */ }
 
       const parts: string[] = [];
       if (freedTotal > 0) parts.push(`${fmtBytes(freedTotal)} liberados`);
       if (dedupTracks > 0) parts.push(`${dedupTracks} canción(es) enlazadas sin duplicar`);
       if (extractedCount > 0) parts.push(`${extractedCount} recurso(s) migrados a enlace por ruta`);
       addNotification(
-        parts.length > 0 ? `Optimización completada: ${parts.join(' · ')}` : 'Caché temporal limpia. Tu almacenamiento ya estaba optimizado.',
+        parts.length > 0 ? `Optimización completada: ${parts.join(' · ')}` : 'Caché temporal limpia. Tus horarios y datos permanecen intactos.',
         'success',
       );
       setPesoTick(t => t + 1);
@@ -2694,7 +2704,7 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
 
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--border-soft)' }}>
                           <span style={{ fontSize: 11, color: 'var(--text-muted)', lineHeight: 1.5 }}>
-                            {keyCount} claves · {idb > 0 ? `IndexedDB: ${fmtBytes(idb)}` : 'Recursos de cursos vinculados por ruta (sin duplicar)'}
+                            {keyCount} claves · {idb > 0 ? `IndexedDB: ${fmtBytes(idb)} · ` : ''}Conserva tus horarios, apuntes, música y ajustes
                           </span>
                           <button
                             data-ui-control=""

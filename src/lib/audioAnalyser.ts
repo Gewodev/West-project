@@ -3,8 +3,11 @@ export interface AudioEnergySample {
   bass: number;
   vocal: number;
   db: number;
+  rawDb: number;
+  vocalDb: number;
   isSilent: boolean;
   vocalActive: boolean;
+  instrumentalOnly: boolean;
   vocalOnset: number;
   vocalIntensity: number;
   beat: boolean;
@@ -48,7 +51,7 @@ function getAttached(audio: HTMLMediaElement): AttachedAudio | null {
     const ctx = new AudioCtx();
     const source = ctx.createMediaElementSource(audio);
     const analyser = ctx.createAnalyser();
-    analyser.fftSize = 256;
+    analyser.fftSize = 512;
     analyser.smoothingTimeConstant = 0.72;
     source.connect(analyser);
     analyser.connect(ctx.destination);
@@ -80,32 +83,38 @@ export function sampleAudioMetrics(
   const n = entry.bins.length;
   if (!n) return null;
 
+  const sampleRate = entry.ctx.sampleRate || 48000;
+  const binHz = sampleRate / entry.analyser.fftSize;
   let total = 0;
   let bassSum = 0;
-  const bassCount = Math.min(8, n);
+  const bassStart = Math.max(1, Math.floor(40 / binHz));
+  const bassEnd = Math.min(n, Math.max(bassStart + 1, Math.ceil(220 / binHz)));
   let vocalSum = 0;
-  const vocalStart = Math.min(n - 1, 6);
-  const vocalEnd = Math.min(n, 36);
+  const vocalStart = Math.min(n - 1, Math.max(2, Math.floor(280 / binHz)));
+  const vocalEnd = Math.min(n, Math.max(vocalStart + 2, Math.ceil(3400 / binHz)));
 
   for (let i = 0; i < n; i++) {
     const v = entry.bins[i] / 255;
     total += v * v;
-    if (i < bassCount) bassSum += v;
+    if (i >= bassStart && i < bassEnd) bassSum += v;
     if (i >= vocalStart && i < vocalEnd) vocalSum += v;
   }
 
   const rawRms = Math.sqrt(total / n);
   const rms = Math.min(1, rawRms * 1.45);
-  const bass = Math.min(1, bassSum / Math.max(1, bassCount));
+  const bass = Math.min(1, bassSum / Math.max(1, bassEnd - bassStart));
   const vocal = Math.min(1, vocalSum / Math.max(1, vocalEnd - vocalStart));
   const rawDb = 20 * Math.log10(Math.max(1e-4, rawRms));
+  const vocalDb = 20 * Math.log10(Math.max(1e-4, vocal));
   const db = Math.min(1, Math.max(0, (rawDb + 54) / 48));
-  entry.vocalFloor = entry.vocalFloor * 0.96 + Math.min(vocal, entry.vocalFloor + 0.06) * 0.04;
-  const vocalActive = vocal > entry.vocalFloor + 0.038 && vocal / Math.max(0.05, rms) > 0.28;
+  entry.vocalFloor = Math.max(0.018, entry.vocalFloor * 0.96 + Math.min(vocal, entry.vocalFloor + 0.05) * 0.04);
+  const isSilent = rawDb < -44 || (vocal < 0.035 && rms < 0.035);
+  const vocalRatio = vocal / Math.max(0.035, rms);
+  const vocalActive = !isSilent && vocal > entry.vocalFloor + 0.032 && vocalRatio > 0.34;
+  const instrumentalOnly = !isSilent && !vocalActive && rawDb > -36 && rms > 0.075;
   const vocalOnset = Math.max(0, Math.min(1, (vocal - entry.prevVocal) * 4.5));
   entry.prevVocal = entry.prevVocal * 0.68 + vocal * 0.32;
   const vocalIntensity = Math.min(1, Math.max(0, vocal * 0.62 + db * 0.38));
-  const isSilent = vocal < 0.045 && rms < 0.04;
   const now = performance.now();
   const beat = bass > 0.34 && bass - entry.prevBass > 0.085 && now - entry.lastBeatAt > 170;
   if (beat) entry.lastBeatAt = now;
@@ -121,5 +130,5 @@ export function sampleAudioMetrics(
     bands[b] = Math.min(1, acc / Math.max(1, to - from));
   }
 
-  return { rms, bass, vocal, db, isSilent, vocalActive, vocalOnset, vocalIntensity, beat, bands };
+  return { rms, bass, vocal, db, rawDb, vocalDb, isSilent, vocalActive, instrumentalOnly, vocalOnset, vocalIntensity, beat, bands };
 }

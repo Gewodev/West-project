@@ -563,28 +563,173 @@
   white-space: nowrap;
 }
 
+.west-owner-feedback-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+}
+
+.west-owner-summary-card {
+  display: grid;
+  gap: 3px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line-soft);
+  background: var(--surface-1);
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.west-owner-summary-card:hover {
+  border-color: var(--line);
+  background: var(--surface-2);
+}
+
+.west-owner-summary-card.is-active {
+  border-color: color-mix(in srgb, var(--accent) 46%, var(--line));
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface-1));
+}
+
+.west-owner-summary-card.is-problem.is-active {
+  border-color: color-mix(in srgb, #ef4444 48%, transparent);
+  background: color-mix(in srgb, #ef4444 9%, var(--surface-1));
+}
+
+.west-owner-summary-card.is-suggestion.is-active {
+  border-color: color-mix(in srgb, #3b82f6 48%, transparent);
+  background: color-mix(in srgb, #3b82f6 9%, var(--surface-1));
+}
+
+.west-owner-summary-card.is-proposal.is-active {
+  border-color: color-mix(in srgb, #10b981 48%, transparent);
+  background: color-mix(in srgb, #10b981 9%, var(--surface-1));
+}
+
+.west-owner-summary-card span {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.west-owner-summary-card strong {
+  font: 700 20px/1.15 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.west-owner-summary-card small {
+  font-size: 10.5px;
+  color: var(--ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.west-owner-empty-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+.west-owner-hbar-head small {
+  font-weight: 500;
+  color: var(--ink-3);
+}
+
 .west-owner-report-list {
   display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr));
   gap: 12px;
   min-width: 0;
+  align-items: start;
+}
+
+.west-owner-report-list.is-single {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .west-owner-report-card {
   display: grid;
-  gap: 12px;
-  padding: 16px 18px;
-  border-radius: 14px;
+  gap: 11px;
+  padding: 15px 17px 14px;
+  border-radius: 13px;
   border: 1px solid var(--line-soft);
+  border-left: 3px solid var(--line);
   background: var(--surface-1);
   min-width: 0;
   width: 100%;
   box-sizing: border-box;
   contain: layout style paint;
-  transition: border-color 120ms ease-out;
+  transition: border-color 140ms ease-out, background-color 140ms ease-out;
+}
+
+.west-owner-report-card[data-kind="problem"] {
+  border-left-color: color-mix(in srgb, #ef4444 72%, transparent);
+}
+
+.west-owner-report-card[data-kind="suggestion"] {
+  border-left-color: color-mix(in srgb, #3b82f6 72%, transparent);
+}
+
+.west-owner-report-card[data-kind="proposal"] {
+  border-left-color: color-mix(in srgb, #10b981 72%, transparent);
 }
 
 .west-owner-report-card:hover {
   border-color: var(--line);
+}
+
+.west-owner-report-meta-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.west-owner-report-meta-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 2.5px 8px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  border: 1px solid var(--line-soft);
+  font-size: 11px;
+  color: var(--ink-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.west-owner-report-meta-chip b {
+  font-weight: 640;
+  color: var(--ink);
+}
+
+.west-owner-report-body.is-clamped {
+  display: -webkit-box;
+  -webkit-line-clamp: 5;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.west-owner-report-expand {
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.west-owner-report-expand:hover {
+  text-decoration: underline;
 }
 
 .west-owner-report-top {
@@ -818,7 +963,7 @@
 }
 
 @container west-owner (max-width: 860px) {
-  .west-owner-kpis, .west-owner-period-facts {
+  .west-owner-kpis, .west-owner-period-facts, .west-owner-feedback-summary {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .west-owner-analytics-grid {

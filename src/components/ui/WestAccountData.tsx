@@ -82,13 +82,20 @@ export default function WestAccountData() {
     setConsent(undefined); setBackup(undefined); setRestore(false); setMessages({}); requestId.current = '';
     if (!account.connected) return;
     let active = true;
-    void westAccountData<boolean>('west_usage_consent').then(value => { if (active) setConsent(value); }).catch(() => {
-      if (active) show('privacy', 'No se pudo consultar tu preferencia. Puedes reintentar.', { error: true });
-    });
+    const syncConsent = () => {
+      void westAccountData<boolean>('west_usage_consent').then(value => { if (active) setConsent(value); }).catch(() => {
+        if (active) show('privacy', 'No se pudo consultar tu preferencia. Puedes reintentar.', { error: true });
+      });
+    };
+    syncConsent();
     void westAccountData<Backup | null>('west_backup').then(value => { if (active) setBackup(value); }).catch(() => {
       if (active) show('backup', 'No se pudo consultar la copia. Puedes reintentar.', { error: true });
     });
-    return () => { active = false; };
+    window.addEventListener('west:usage-consent', syncConsent);
+    return () => {
+      active = false;
+      window.removeEventListener('west:usage-consent', syncConsent);
+    };
   }, [account.connected, account.email]);
 
   function show(panel: Panel, text: string, opts: { error?: boolean; success?: boolean } = {}) {
@@ -122,6 +129,14 @@ export default function WestAccountData() {
 
   const changePrivacy = () => run('privacy', 'Guardando tu preferencia…', async () => {
     const enabled = await westAccountData<boolean>('west_usage_consent', { p_enabled: !consent });
+    if (account.email) {
+      const emailKey = account.email.toLowerCase();
+      try {
+        localStorage.setItem(`west_usage_default_init_v1_${emailKey}`, '1');
+        if (enabled) localStorage.removeItem(`west_usage_optout_${emailKey}`);
+        else localStorage.setItem(`west_usage_optout_${emailKey}`, '1');
+      } catch { /* ignore */ }
+    }
     setConsent(enabled);
     window.dispatchEvent(new Event('west:usage-consent'));
     show('privacy', enabled ? 'Compartir estadísticas está activado.' : 'Permiso retirado. Las métricas compartidas se eliminaron.', { success: enabled });

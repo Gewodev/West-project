@@ -555,7 +555,7 @@ export async function lookupTrackMetadataOnline(
     const ak = musicText(cleanArtistName(c.artist));
     const tk = musicText(cleanMetadataTitle(c.title));
     if (!ak || !tk) continue;
-    if (options?.artworkOnly && (!c.coverUrl || !c.sameArtist || c.titleSim < 0.88)) continue;
+    if (options?.artworkOnly && (!c.coverUrl || !c.sameArtist || c.titleSim < 0.78)) continue;
     const gk = `${ak}::${tk}`;
     const existing = groups.get(gk);
     if (!existing) {

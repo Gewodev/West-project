@@ -56,6 +56,11 @@ async function run() {
     await filter.uncheck();
     await page.waitForFunction(() => window.westTestCalls.some(call => call.command === 'west_account_music_preference' && call.args.musicOnly === false));
     await page.getByRole('button', { name: 'Cerrar Ajustes' }).click();
+    // Verify Explorar is the first and default tab without the massive Genres/Moods wall.
+    const firstTab = page.locator('.west-yt-subtabs button').first();
+    assert.equal((await firstTab.innerText()).trim(), 'Explorar');
+    assert.equal(await firstTab.getAttribute('aria-pressed'), 'true');
+    assert.equal(await page.getByText('Géneros y estados de ánimo').count(), 0);
     // Inside the native YouTube Music tab: browse playlists, open a list, play even non-embeddable track in West's unified player.
     await page.getByRole('button', { name: 'Tus listas', exact: true }).click();
     await page.getByRole('button', { name: /Lista de prueba/ }).click();

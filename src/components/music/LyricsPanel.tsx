@@ -416,8 +416,9 @@ function LyricsFixModal({
             </div>
             {onReport && (
               <div className="lyrics-fix-footer-actions">
-                <button type="button" className="btn-ghost" disabled={saving} onClick={onReport} style={{ marginRight: 'auto' }}>
-                  <Flag size={13} /> Reportar falla en esta letra
+                <button type="button" className="lyrics-fix-report-btn" disabled={saving} onClick={onReport} style={{ marginRight: 'auto' }}>
+                  <Flag size={13.5} aria-hidden="true" />
+                  <span>Reportar falla en esta letra</span>
                 </button>
               </div>
             )}
@@ -437,8 +438,9 @@ function LyricsFixModal({
             />
             <div className="lyrics-fix-footer-actions">
               {onReport && (
-                <button type="button" className="btn-ghost" disabled={saving} onClick={onReport} style={{ marginRight: 'auto' }}>
-                  <Flag size={13} /> Reportar falla en esta letra
+                <button type="button" className="lyrics-fix-report-btn" disabled={saving} onClick={onReport} style={{ marginRight: 'auto' }}>
+                  <Flag size={13.5} aria-hidden="true" />
+                  <span>Reportar falla en esta letra</span>
                 </button>
               )}
               <button type="button" className="btn-secondary" disabled={saving} onClick={onClose}>
@@ -609,7 +611,8 @@ function LyricsPanel({
       prevFetch.retry === retry &&
       retryTrack.current !== track.id &&
       prevFetch.hasSynced &&
-      Math.abs(prevFetch.duration - duration) <= 6;
+      !(prevFetch.duration <= 0 && duration > 15) &&
+      Math.abs(prevFetch.duration - duration) <= 2;
     if (isDurationRefineOnly) {
       return;
     }
@@ -815,6 +818,7 @@ function LyricsPanel({
     if (!el) return;
     el.style.setProperty('--lyrics-edge-space', Math.ceil(el.clientHeight * 0.42) + 'px');
     const line =
+      el.querySelector<HTMLElement>('.lyrics-interlude') ||
       el.querySelector<HTMLElement>('[data-active=true]') ||
       el.querySelector<HTMLElement>('button.lyrics-row');
     if (!line) return;
@@ -900,14 +904,16 @@ function LyricsPanel({
     };
   }, [lyrics, busy, track?.id, showSplitTranslation, recenter]);
 
-  const previousVerse = useRef({ track: '', index: -1 });
+  const previousVerse = useRef({ track: '', index: -1, gap: false });
   useLayoutEffect(() => {
     if (userScrollingRef.current) return;
     const previous = previousVerse.current;
-    const continuous = previous.track === track?.id && previous.index >= 0 && Math.abs(active - previous.index) <= 2;
+    const continuous =
+      previous.track === track?.id &&
+      (interlude.active || (previous.index >= 0 && Math.abs(active - previous.index) <= 2));
     recenter(continuous);
-    previousVerse.current = { track: track?.id || '', index: active };
-  }, [active, busy, lyrics, track?.id, recenter]);
+    previousVerse.current = { track: track?.id || '', index: active, gap: interlude.active };
+  }, [active, interlude.active, interlude.beforeIndex, busy, lyrics, track?.id, recenter]);
 
   const songTitle = track?.title || '';
   const songArtist = track?.artist || '';
@@ -989,6 +995,18 @@ function LyricsPanel({
     setTranslateTarget(prev => (prev === 'auto' ? 'es' : prev === 'es' ? 'en' : 'auto'));
   }, []);
 
+  const syncedMismatch = Boolean(
+    lyrics &&
+    !lyrics.isOverride &&
+    lyrics.lines.length >= 3 &&
+    seekDuration > 25 &&
+    lyrics.lines[lyrics.lines.length - 1].time > seekDuration + 6
+  );
+  const plainFallbackText = useMemo(() => {
+    if (!lyrics) return '';
+    return (lyrics.plain || '').trim() || lyrics.lines.map(l => l.text).filter(Boolean).join('\n');
+  }, [lyrics]);
+
   return (
     <section
       ref={paneRef}
@@ -1013,7 +1031,7 @@ function LyricsPanel({
       aria-label="Letra de la canción"
       data-highlight-mode={highlightMode}
     >
-      {track && !!lyrics?.lines.length && !suspended && (
+      {track && !!lyrics?.lines.length && !syncedMismatch && !suspended && (
         <LyricsPlaybackClock
           trackId={track.id}
           youtube={!!a.youtubeVideoUrl}
@@ -1132,7 +1150,7 @@ function LyricsPanel({
           <p className="lyrics-placeholder-line">(Instrumental)</p>
           <p className="music-service-message">Esta grabación no tiene letra.</p>
         </div>
-      ) : lyrics?.lines.length ? (
+      ) : lyrics?.lines.length && !syncedMismatch ? (
         <div
           ref={scroller}
           className={`lyrics-lines ${showSplitTranslation ? 'is-split' : ''}`}
@@ -1170,7 +1188,8 @@ function LyricsPanel({
                 {inBreak && interlude.beforeIndex === i && (
                   <div
                     className="lyrics-interlude"
-                    aria-hidden="true"
+                    role="status"
+                    aria-label={interlude.kind === 'intro' ? 'Introducción instrumental' : 'Pasaje instrumental'}
                     style={{ '--gap-p': interlude.progress } as React.CSSProperties}
                   >
                     <span className={interlude.progress >= 0.08 ? 'is-on' : ''} />
@@ -1195,19 +1214,38 @@ function LyricsPanel({
               </React.Fragment>
             );
           })}
-        </div>
-      ) : lyrics?.plain ? (
-        <div className={`lyrics-plain ${showSplitTranslation ? 'is-split' : ''}`}>
-          {lyrics.plain.split(/\r?\n/).map((line, index) => (
-            <div key={index} className={`lyrics-plain-row ${showSplitTranslation ? 'is-split' : ''}`}>
-              <p>{line || '\u00a0'}</p>
-              {showSplitTranslation && (
-                <p className="lyrics-col-translation">
-                  {translatedLines?.[index] ?? (translating ? '…' : '\u00a0')}
-                </p>
-              )}
+          {interlude.active && interlude.beforeIndex >= lyrics.lines.length && (
+            <div
+              className="lyrics-interlude"
+              role="status"
+              aria-label="Cierre instrumental"
+              style={{ '--gap-p': interlude.progress } as React.CSSProperties}
+            >
+              <span className={interlude.progress >= 0.08 ? 'is-on' : ''} />
+              <span className={interlude.progress >= 0.42 ? 'is-on' : ''} />
+              <span className={interlude.progress >= 0.76 ? 'is-on' : ''} />
             </div>
-          ))}
+          )}
+        </div>
+      ) : plainFallbackText ? (
+        <div className={`lyrics-plain ${showSplitTranslation ? 'is-split' : ''}`}>
+          {plainFallbackText.split(/\r?\n/).map((line, index) => {
+            const sectionMatch = line.match(/^\s*\[([^\]]{2,36})\]\s*$/);
+            return (
+              <div key={index} className={`lyrics-plain-row ${showSplitTranslation ? 'is-split' : ''}`}>
+                {sectionMatch ? (
+                  <p className="lyrics-plain-section">{sectionMatch[1].trim()}</p>
+                ) : (
+                  <p>{line || '\u00a0'}</p>
+                )}
+                {showSplitTranslation && (
+                  <p className={`lyrics-col-translation ${sectionMatch ? 'lyrics-plain-section' : ''}`}>
+                    {translatedLines?.[index] ?? (translating ? '…' : '\u00a0')}
+                  </p>
+                )}
+              </div>
+            );
+          })}
         </div>
       ) : (
         <div className="lyrics-empty-stage">

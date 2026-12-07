@@ -14,11 +14,40 @@
 .west-account-card .west-account-feedback { padding:8px 10px; border-radius:8px; background:var(--surface-1); border:1px solid var(--line-soft); color:var(--ink); }
 .west-account-card .west-account-feedback[data-tone="success"] { border-color:color-mix(in srgb, #10b981 42%, transparent); background:color-mix(in srgb, #10b981 10%, var(--surface-1)); color:#34d399; }
 .west-account-card .west-account-feedback[role=alert] { border-color:color-mix(in srgb, #ef4444 42%, transparent); background:color-mix(in srgb, #ef4444 10%, var(--surface-1)); color:#f87171; }
-.west-support-head { justify-content:space-between; }
+.west-support-card {
+  gap: 12px;
+  padding: 18px 20px;
+  border-radius: 14px;
+}
+.west-support-card form {
+  gap: 12px;
+}
+.west-support-card .west-support-textarea-label {
+  display: grid;
+  gap: 6px;
+  font-weight: 560;
+  color: var(--ink-2);
+}
+.west-support-card textarea {
+  margin-top: 0;
+  min-height: 98px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface-1);
+  font-size: 12.5px;
+  line-height: 1.5;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+.west-support-card textarea:focus {
+  border-color: var(--accent);
+  background: var(--canvas);
+}
+.west-support-head { justify-content:space-between; padding-bottom: 4px; border-bottom: 1px solid var(--line-soft); }
 .west-support-chip { padding:3px 9px; border-radius:999px; font:500 11px/1.2 var(--font-mono); color:var(--ink-2); background:var(--surface-1); border:1px solid var(--line-soft); }
 .west-support-meta { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px 12px; font-size:11px; color:var(--ink-3); }
 .west-support-meta [data-ready="true"] { color:#10b981; font-weight:600; }
-.west-support-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.west-support-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding-top: 2px; }
 .west-support-actions button, .west-support-offline button { display:inline-flex; align-items:center; gap:6px; }
 .west-support-offline { display:grid; gap:10px; justify-items:start; }
 .west-support-sent-list { margin:0; padding:8px 10px; list-style:none; display:grid; gap:6px; border-radius:9px; border:1px solid color-mix(in srgb, #10b981 30%, transparent); background:color-mix(in srgb, #10b981 7%, var(--surface-1)); }

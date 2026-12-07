@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { globalAudio, useAppSlice } from '../../store/AppContext';
 import { generalYtControl } from '../../lib/ytEngine';
 import { lyricIndex, type LyricLine } from '../../lib/lyrics';
-import { buildLyricSweep, detectLyricGap, lyricSweepProgress, type LyricGapState } from '../../lib/lyricsTiming';
+import { buildLyricSweep, computeAutoIntroAlignment, detectLyricGap, lyricSweepProgress, type LyricGapState } from '../../lib/lyricsTiming';
 import { sampleAudioMetrics } from '../../lib/audioAnalyser';
 
 export default function LyricsPlaybackClock({
@@ -61,6 +61,11 @@ export default function LyricsPlaybackClock({
     let lastGapBefore = -2;
     let lastGapProgress = -1;
     let silenceMs = 0;
+    let nonVocalMs = 0;
+    let sustainedVocalMs = 0;
+    let autoShift = 0;
+    let introChecked = false;
+    let latchedGapStart: number | null = null;
     let lineEnteredAt = performance.now();
     let prevRawProg = 0;
     let visualProg = 0;
@@ -73,7 +78,7 @@ export default function LyricsPlaybackClock({
         if (youtube && generalYtControl.directAudioTrackId !== trackId) return progress.current * duration;
         return globalAudio.currentTime;
       }
-      const pollIntervalMs = externalTime ? 80 : 120;
+      const pollIntervalMs = externalTime ? 60 : 90;
       if (!enabled || now - lastPoll >= pollIntervalMs) {
         lastPoll = now;
         const raw = embedTime();
@@ -82,7 +87,7 @@ export default function LyricsPlaybackClock({
             smoothedClock = raw;
           } else {
             // Pull gently toward postMessage sample to kill 250ms staircase jitter.
-            smoothedClock += (raw - smoothedClock) * (externalTime ? 0.48 : 0.35);
+            smoothedClock += (raw - smoothedClock) * (externalTime ? 0.55 : 0.45);
           }
           sample = raw;
           sampledAt = now;
@@ -101,7 +106,7 @@ export default function LyricsPlaybackClock({
       const frameDtMs = Math.min(80, Math.max(0, now - lastTickNow));
       const raw = readTime(now);
       lastTickNow = now;
-      const adjusted = (Number.isFinite(raw) ? raw : 0) - offset;
+      const rawSec = Number.isFinite(raw) ? raw : 0;
 
       const energySample = !isEmbedded && enabled ? sampleAudioMetrics(globalAudio, true) : null;
       if (energySample && onEnergyRef.current && now - lastEnergyEmit >= 32) {
@@ -109,8 +114,60 @@ export default function LyricsPlaybackClock({
         onEnergyRef.current(energySample.rms, energySample.bass, energySample.db, energySample.vocalIntensity);
       }
 
+      if (!introChecked && energySample && offset === 0 && !isEmbedded) {
+        if (rawSec > 16) {
+          introChecked = true;
+        } else if (energySample.vocalActive && energySample.vocalDb > -32) {
+          sustainedVocalMs += frameDtMs;
+          if (sustainedVocalMs >= 350) {
+            const firstVocalAt = Math.max(0, rawSec - 0.35);
+            autoShift = computeAutoIntroAlignment(firstVocalAt, lines, duration);
+            introChecked = true;
+          }
+        } else {
+          sustainedVocalMs = 0;
+        }
+      }
+
+      const adjusted = rawSec - offset - (offset === 0 ? autoShift : 0);
+
       const index = lyricIndex(lines, adjusted);
-      const gap = detectLyricGap(lines, index, adjusted, duration);
+      if (index !== previous) {
+        previous = index;
+        prevRawProg = 0;
+        visualProg = 0;
+        silenceMs = 0;
+        nonVocalMs = 0;
+        latchedGapStart = null;
+        lineEnteredAt = now;
+        if (onLineProgressRef.current && index >= 0) {
+          sweep = buildLyricSweep(lines[index], lines[index + 1]?.time ?? duration);
+        }
+        onActiveRef.current(index);
+      } else if (latchedGapStart !== null && adjusted < latchedGapStart - 0.3) {
+        latchedGapStart = null;
+        nonVocalMs = 0;
+      }
+
+      if (energySample) {
+        if (energySample.isSilent || energySample.instrumentalOnly) {
+          nonVocalMs = Math.min(12000, nonVocalMs + frameDtMs);
+        } else if (energySample.vocalActive) {
+          nonVocalMs = 0;
+        }
+      }
+
+      const gap = detectLyricGap(lines, index, adjusted, duration, {
+        silentOrInstrumentalMs: nonVocalMs,
+        vocalActive: energySample?.vocalActive,
+        latchedStart: latchedGapStart,
+      });
+      if (gap.active && latchedGapStart === null && index >= 0 && !lines[index]?.endTime) {
+        latchedGapStart = adjusted;
+      } else if (!gap.active) {
+        latchedGapStart = null;
+      }
+
       if (
         onGapRef.current &&
         (gap.active !== lastGapActive ||
@@ -123,23 +180,11 @@ export default function LyricsPlaybackClock({
         onGapRef.current(gap);
       }
 
-      if (index !== previous) {
-        previous = index;
-        prevRawProg = 0;
-        visualProg = 0;
-        silenceMs = 0;
-        lineEnteredAt = now;
-        if (onLineProgressRef.current && index >= 0) {
-          sweep = buildLyricSweep(lines[index], lines[index + 1]?.time ?? duration);
-        }
-        onActiveRef.current(index);
-      }
-
       if (onLineProgressRef.current && index >= 0 && !gap.active) {
         const rawProg = lyricSweepProgress(sweep, adjusted);
         const currentLine = lines[index];
         if (currentLine && !currentLine.words?.length && energySample) {
-          const isQuietVocal = energySample.isSilent || (!energySample.vocalActive && energySample.db < 0.22);
+          const isQuietVocal = energySample.isSilent || energySample.instrumentalOnly || (!energySample.vocalActive && energySample.db < 0.22);
           silenceMs = isQuietVocal ? Math.min(2500, silenceMs + frameDtMs) : 0;
           const elapsedSinceEntry = now - lineEnteredAt;
           if (rawProg < prevRawProg - 0.04) {
@@ -158,7 +203,7 @@ export default function LyricsPlaybackClock({
               const pace = 0.86 + energySample.vocalIntensity * 0.26 + energySample.vocalOnset * 0.16 + dbBoost;
               const catchup = Math.max(0, rawProg - visualProg) * (energySample.vocalActive ? 0.34 : 0.18);
               visualProg = Math.min(1, visualProg + dProg * pace + catchup);
-              visualProg = Math.max(rawProg - 0.09, Math.min(rawProg + 0.025, visualProg));
+              visualProg = Math.max(rawProg - 0.04, Math.min(rawProg + 0.015, visualProg));
             }
           }
           prevRawProg = rawProg;
@@ -195,6 +240,8 @@ export default function LyricsPlaybackClock({
       sample = NaN;
       smoothedClock = NaN;
       lastPoll = -Infinity;
+      nonVocalMs = 0;
+      latchedGapStart = null;
       lastTickNow = performance.now();
       update();
     };

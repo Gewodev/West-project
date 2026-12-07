@@ -90,12 +90,35 @@ export default function WestUsageBridge() {
     };
 
     let consentLoading = false;
+    const emailKey = account.email.toLowerCase();
+    const optOutKey = `west_usage_optout_${emailKey}`;
+    const defaultInitKey = `west_usage_default_init_v1_${emailKey}`;
     const readConsent = () => {
       if (consentLoading) return;
       consentLoading = true;
-      void westAccountData<boolean>('west_usage_consent').then(enabled => {
+      void westAccountData<boolean>('west_usage_consent').then(async enabled => {
         if (!active) return;
-        consent = Boolean(enabled);
+        let nextConsent = Boolean(enabled);
+        if (!nextConsent) {
+          let optedOut = false;
+          let initialized = false;
+          try {
+            optedOut = localStorage.getItem(optOutKey) === '1';
+            initialized = localStorage.getItem(defaultInitKey) === '1';
+          } catch { /* ignore */ }
+          if (!optedOut && !initialized) {
+            try {
+              const saved = await westAccountData<boolean>('west_usage_consent', { p_enabled: true });
+              if (!active) return;
+              nextConsent = Boolean(saved);
+              try { localStorage.setItem(defaultInitKey, '1'); } catch { /* ignore */ }
+              window.dispatchEvent(new Event(consentEvent));
+            } catch { /* ignore until next check */ }
+          }
+        } else {
+          try { localStorage.setItem(defaultInitKey, '1'); } catch { /* ignore */ }
+        }
+        consent = nextConsent;
         if (consent) void publish(true);
       }).catch(() => {}).finally(() => {
         consentLoading = false;

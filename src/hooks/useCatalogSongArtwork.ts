@@ -12,7 +12,7 @@ function queueArtworkLookup(lookup: () => Promise<void>) {
       waiting.shift()?.();
     });
   };
-  if (lookupsRunning < 2) run();
+  if (lookupsRunning < 4) run();
   else waiting.push(run);
 }
 
@@ -36,6 +36,7 @@ export function useCatalogSongArtwork({ title, artist, duration, cover, youtube 
   const shouldLookup = youtube && !verifiedProviderArt && !cleanResolved;
   // Prioritize official Deezer/iTunes square art when resolved; fall back to YouTube Music cover immediately so slots never go blank.
   const preferredCover = cleanResolved || catalogFallback;
+  const isYtPreview = Boolean(preferredCover && /i\.ytimg\.com|img\.youtube\.com/i.test(preferredCover));
 
   useEffect(() => {
     if (!shouldLookup || !navigator.onLine || !artist || !host.current || (resolvedCover && failed.includes(resolvedCover))) return;
@@ -54,5 +55,5 @@ export function useCatalogSongArtwork({ title, artist, duration, cover, youtube 
     else lookup();
     return () => { controller.abort(); observer?.disconnect(); };
   }, [artist, duration, failed, host, key, resolvedCover, shouldLookup, title]);
-  return { cover: preferredCover, markFailed };
+  return { cover: preferredCover, isYtPreview, markFailed };
 }
