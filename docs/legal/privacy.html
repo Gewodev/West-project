@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Política de Privacidad — West</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background: #0a0a0b; color: #e0e0e0;
+      line-height: 1.8; padding: 40px 24px;
+    }
+    .container { max-width: 860px; margin: 0 auto; }
+    h1, h2, h3 { font-family: 'Outfit', sans-serif; color: #fff; letter-spacing: -0.3px; }
+    h1 { font-size: 36px; font-weight: 800; margin-bottom: 6px; }
+    h2 { font-size: 22px; font-weight: 700; margin-top: 38px; margin-bottom: 12px; }
+    h3 { font-size: 16.5px; font-weight: 600; margin-top: 24px; margin-bottom: 8px; }
+    p { margin-bottom: 14px; color: #b4b4b4; font-size: 14px; }
+    .meta { color: #777; font-size: 13px; margin-bottom: 28px; }
+    ul { margin: 8px 0 16px 20px; color: #b4b4b4; font-size: 14px; }
+    li { margin-bottom: 6px; }
+    strong { color: #e6e6e6; }
+    code { background: rgba(255,255,255,0.06); padding: 2px 6px; border-radius: 5px; font-size: 12.5px; color: #d8dee9; }
+    a { color: #6a9eff; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    hr { border: none; border-top: 1px solid rgba(255,255,255,0.08); margin: 32px 0; }
+    .back { display: inline-flex; align-items: center; gap: 6px; color: #888; font-size: 13px; margin-bottom: 28px; }
+    .back:hover { color: #fff; text-decoration: none; }
+    .box { background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.09); border-radius: 12px; padding: 18px 22px; margin: 20px 0; }
+    @media (max-width: 600px) { body { padding: 24px 16px; } h1 { font-size: 28px; } }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <a href="../landing/index.html" class="back">&larr; Volver a West</a>
+    <h1>Política de Privacidad</h1>
+    <p class="meta">Última actualización: diciembre de 2026 · Aplicación de escritorio <strong>West</strong></p>
+
+    <div class="box">
+      <p style="margin-bottom:0;"><strong>Resumen claro:</strong> West almacena tus tareas, apuntes, cursos, horarios y música localmente en tu propio dispositivo Windows. No vendemos datos personales, no mostramos publicidad y las integraciones opcionales con Google requieren tu consentimiento explícito paso a paso.</p>
+    </div>
+
+    <h2>1. Responsable del tratamiento</h2>
+    <p><strong>West</strong> es una aplicación de productividad académica desarrollada de forma independiente. Para consultas sobre privacidad, eliminación de copias en la nube o derechos sobre tus datos puedes escribir directamente a <a href="mailto:maxcerronbarrial@gmail.com">maxcerronbarrial@gmail.com</a>.</p>
+
+    <h2>2. Datos almacenados localmente</h2>
+    <p>Todas las funciones principales de West funcionan sin cuenta y sin conexión. Los datos que creas (tareas, eventos, cursos, apuntes, sesiones Pomodoro, grabaciones y preferencias) se guardan en tu propio equipo dentro del almacenamiento local de la aplicación.</p>
+    <p>Si guardas una clave personal de Google Gemini en <em>Ajustes &rarr; Conexiones &rarr; Google Gemini IA</em>, dicha clave se protege mediante el Administrador de credenciales de Windows y solo se envía a la API oficial de Gemini cuando tú solicitas analizar un horario o audio.</p>
+
+    <h2>3. Datos e integraciones opcionales de Google (OAuth 2.0)</h2>
+    <p>West separa el inicio de sesión básico (nombre, correo y foto de perfil) de los permisos opcionales de Google Workspace y YouTube Music:</p>
+    <ul>
+      <li><code>https://www.googleapis.com/auth/calendar.events</code> — Leer y sincronizar eventos académicos creados o editados en el planificador bidireccional de West.</li>
+      <li><code>https://www.googleapis.com/auth/tasks</code> — Leer y sincronizar tareas y su estado de completado con Google Tasks.</li>
+      <li><code>https://www.googleapis.com/auth/classroom.courses.readonly</code> — Listar tus cursos activos de Google Classroom para vincularlos o importarlos en West.</li>
+      <li><code>https://www.googleapis.com/auth/classroom.coursework.me.readonly</code> — Mostrar tus tareas y fechas de entrega asignadas dentro del curso seleccionado.</li>
+      <li><code>https://www.googleapis.com/auth/classroom.topics.readonly</code> — Organizar las tareas y materiales importados según los temas de Classroom.</li>
+      <li><code>https://www.googleapis.com/auth/classroom.courseworkmaterials.readonly</code> — Mostrar los enlaces y materiales de lectura compartidos en tus cursos de Classroom.</li>
+      <li><code>https://www.googleapis.com/auth/drive.file</code> — Crear y leer únicamente los archivos de respaldo generados por West dentro de la carpeta <code>West_Backup</code> de Google Drive. West no accede al resto de tus archivos en Drive.</li>
+      <li><code>https://www.googleapis.com/auth/youtube.readonly</code> — Autorizado por separado desde Música únicamente si eliges mostrar tus listas de reproducción y canciones con «Me gusta» de tu cuenta en YouTube Music.</li>
+    </ul>
+
+    <h2>4. Cumplimiento de Uso Limitado (Google API Services User Data Policy)</h2>
+    <div class="box">
+      <p><strong>Limited Use Disclosure:</strong> West's use and transfer to any other app of information received from Google APIs will adhere to the <a href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noopener noreferrer">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
+      <p style="margin-bottom:0;">En particular: West utiliza los datos obtenidos de las API de Google exclusivamente para proporcionar o mejorar las funciones solicitadas directamente por el usuario dentro de la aplicación; nunca los transfiere a intermediarios de publicidad, no permite su lectura humana (salvo autorización expresa para soporte, seguridad o cumplimiento legal) y <strong>no utiliza datos de Google Workspace ni de YouTube para entrenar modelos generalizados de inteligencia artificial</strong>.</p>
+    </div>
+
+    <h2>5. Copias opcionales y métricas agregadas</h2>
+    <p>Solo si conectas una cuenta West y decides activar de forma voluntaria la copia en la nube o las métricas compartidas desde Ajustes, West sincroniza tus ajustes o un conteo diario anónimo/agregado (minutos de estudio, música y descargas) bajo tu propio control, el cual puedes desactivar o eliminar cuando desees.</p>
+
+    <h2>6. Retención y revocación de permisos</h2>
+    <p>Puedes desconectar Google en cualquier momento desde <em>Ajustes &rarr; Perfil y Cuenta</em> o <em>Conexiones</em>, así como revocar todos los permisos directamente desde la configuración de tu cuenta en <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener noreferrer">myaccount.google.com/permissions</a>.</p>
+
+    <h2>7. Cambios y contacto</h2>
+    <p>Cualquier actualización a esta política se publicará en esta página con la nueva fecha de vigencia. Contacto: <a href="mailto:maxcerronbarrial@gmail.com">maxcerronbarrial@gmail.com</a> · Proyecto: <a href="https://github.com/Gewodev/West-project" target="_blank" rel="noopener noreferrer">github.com/Gewodev/West-project</a>.</p>
+
+    <hr />
+    <p style="font-size:12px;color:#666;">&copy; 2026 West. Todos los derechos reservados.</p>
+  </div>
+</body>
+</html>

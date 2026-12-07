@@ -306,7 +306,8 @@ export default function VoiceActionAgentModal({
       if (!mountedRef.current) return;
       // Keep any live speech-recognition text if available
       if (!liveSpeechTextRef.current.trim()) {
-        setError(err instanceof Error ? err.message : 'No se pudo transcribir el audio.');
+        const msg = typeof err === 'string' ? err : err instanceof Error ? err.message : '';
+        setError(msg || 'No se pudo transcribir el audio.');
       }
     } finally {
       if (mountedRef.current) setTranscribing(false);

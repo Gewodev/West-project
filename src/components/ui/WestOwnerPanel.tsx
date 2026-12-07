@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { isTauri } from '@tauri-apps/api/core';
 import {
   Activity,
@@ -17,10 +17,12 @@ import {
   TrendingDown,
   TrendingUp,
   Users,
+  X,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useWestAccount, useWestOwnerAccess, westAccountData } from '../../lib/westAccount';
 import WestSelect from './WestSelect';
+import { westOwnerUsageWindow } from '../../lib/westOwnerUsage';
 import './west-owner.css';
 
 export interface WestOwnerSummary {
@@ -44,6 +46,7 @@ const KIND_META: Record<'problem' | 'suggestion' | 'proposal', { label: string; 
 
 function fmtHoursOrMins(seconds: number): string {
   const safe = Math.max(0, Math.round(Number(seconds) || 0));
+  if (safe > 0 && safe < 60) return `${safe} s`;
   const mins = Math.floor(safe / 60);
   if (mins < 60) return `${mins} min`;
   const hrs = Math.floor(mins / 60);
@@ -73,13 +76,62 @@ function fmtDateTime(iso: string): string {
 }
 
 function computeHalfDeltaPct(values: number[]): number | null {
-  if (values.length < 4) return null;
-  const mid = Math.floor(values.length / 2);
-  const prev = values.slice(0, mid).reduce((a, b) => a + b, 0);
-  const curr = values.slice(mid).reduce((a, b) => a + b, 0);
-  if (prev <= 0 && curr <= 0) return null;
-  if (prev <= 0) return 100;
+  const half = Math.floor(values.length / 2);
+  if (half < 2) return null;
+  const start = values.length - half * 2;
+  const prev = values.slice(start, start + half).reduce((a, b) => a + b, 0);
+  const curr = values.slice(start + half).reduce((a, b) => a + b, 0);
+  if (prev <= 0) return null;
   return Math.round(((curr - prev) / prev) * 100);
+}
+
+const ORDERED_KINDS = ['problem', 'suggestion', 'proposal'] as const;
+
+const KIND_PLURAL: Record<'problem' | 'suggestion' | 'proposal', string> = {
+  problem: 'Errores',
+  suggestion: 'Sugerencias',
+  proposal: 'Propuestas',
+};
+
+export function formatOrderedReportsDigest(items: FeedbackRow[], summaryContext = ''): string {
+  const grouped: Record<'problem' | 'suggestion' | 'proposal', FeedbackRow[]> = {
+    problem: [],
+    suggestion: [],
+    proposal: [],
+  };
+  for (const item of items) {
+    const key = (item.kind === 'problem' || item.kind === 'proposal' ? item.kind : 'suggestion') as
+      | 'problem'
+      | 'suggestion'
+      | 'proposal';
+    grouped[key].push(item);
+  }
+  const sortItems = (rows: FeedbackRow[]) =>
+    [...rows].sort(
+      (a, b) =>
+        (a.area || '').localeCompare(b.area || '', 'es') ||
+        String(b.received_at || '').localeCompare(String(a.received_at || ''))
+    );
+
+  const lines: string[] = [
+    `West · Reportes (${items.length})${summaryContext ? ` · ${summaryContext}` : ''}`,
+  ];
+  let idx = 1;
+  for (const kindKey of ORDERED_KINDS) {
+    const rows = sortItems(grouped[kindKey]);
+    if (!rows.length) continue;
+    lines.push('', `## ${KIND_PLURAL[kindKey]} (${rows.length})`);
+    for (const row of rows) {
+      const sender = row.name && row.email
+        ? `${row.name} <${row.email}>`
+        : row.name || row.email || 'Anónimo';
+      const when = fmtDateTime(row.received_at);
+      const area = row.area || 'General';
+      lines.push(`${idx++}. [${area} · ${when}] ${sender}`);
+      lines.push(row.detail.trim());
+    }
+  }
+  return lines.join('\n').trim();
 }
 
 async function openMailto(url: string) {
@@ -111,27 +163,68 @@ function exportUsageCsv(days: DayRow[], period: PeriodDays) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function buildSmoothPath(pts: { x: number; y: number }[]): string {
+function buildSmoothPath(pts: { x: number; y: number }[], minY = 0, maxY = Infinity): string {
   if (pts.length === 0) return '';
-  if (pts.length === 1) return `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
-  let d = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+  const clampY = (y: number) => Math.max(minY, Math.min(maxY, y));
+  if (pts.length === 1) return `M ${pts[0].x.toFixed(1)} ${clampY(pts[0].y).toFixed(1)}`;
+  let d = `M ${pts[0].x.toFixed(1)} ${clampY(pts[0].y).toFixed(1)}`;
   for (let i = 0; i < pts.length - 1; i++) {
     const p0 = pts[i];
     const p1 = pts[i + 1];
+    const y0 = clampY(p0.y);
+    const y1 = clampY(p1.y);
     const cx = ((p0.x + p1.x) / 2).toFixed(1);
-    d += ` C ${cx} ${p0.y.toFixed(1)}, ${cx} ${p1.y.toFixed(1)}, ${p1.x.toFixed(1)} ${p1.y.toFixed(1)}`;
+    d += ` C ${cx} ${y0.toFixed(1)}, ${cx} ${y1.toFixed(1)}, ${p1.x.toFixed(1)} ${y1.toFixed(1)}`;
   }
   return d;
 }
 
+const MiniSparkline = memo(function MiniSparkline({
+  values,
+  color,
+}: {
+  values: number[];
+  color: string;
+}) {
+  const sliced = useMemo(() => {
+    if (values.length <= 7) return values;
+    const firstNonZero = values.findIndex(v => v > 0);
+    if (firstNonZero <= 1) return values;
+    const start = Math.min(values.length - 7, Math.max(0, firstNonZero - 1));
+    return values.slice(start);
+  }, [values]);
+  const maxVal = Math.max(1, ...sliced);
+  const w = 120;
+  const h = 24;
+  const pts = sliced.map((v, i) => ({
+    x: sliced.length <= 1 ? w / 2 : (i / (sliced.length - 1)) * w,
+    y: h - 3 - Math.max(0, Math.min(1, v / maxVal)) * (h - 6),
+  }));
+  const path = buildSmoothPath(pts, 2, h - 2);
+  const area = pts.length >= 2 ? `${path} L ${pts[pts.length - 1].x.toFixed(1)} ${h} L ${pts[0].x.toFixed(1)} ${h} Z` : '';
+  return (
+    <svg className="west-owner-sparkline" viewBox={`0 0 ${w} ${h}`} aria-hidden="true" preserveAspectRatio="none">
+      {area && <path d={area} fill={color} fillOpacity={0.16} />}
+      {pts.length >= 2 && <path d={path} fill="none" stroke={color} strokeWidth="1.7" strokeLinecap="round" />}
+    </svg>
+  );
+});
+
 const OwnerActivityChart = memo(function OwnerActivityChart({
   days,
   period,
+  series,
+  onSeriesChange,
+  focusedMetric,
+  selectedWeekday,
 }: {
   days: DayRow[];
   period: PeriodDays;
+  series: ChartSeriesMode;
+  onSeriesChange: (next: ChartSeriesMode) => void;
+  focusedMetric: 'all' | 'study' | 'music';
+  selectedWeekday: number | null;
 }) {
-  const [series, setSeries] = useState<ChartSeriesMode>('time');
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
   const width = 680;
@@ -163,7 +256,10 @@ const OwnerActivityChart = memo(function OwnerActivityChart({
       const val = Math.round(yMax * ratio);
       if (series === 'time') {
         const mins = Math.round(val / 60);
-        if (mins >= 60) return `${Math.round(mins / 60)}h`;
+        if (mins >= 60) {
+          const hrs = mins / 60;
+          return Number.isInteger(hrs) ? `${hrs}h` : `${hrs.toFixed(1)}h`;
+        }
         return `${mins}m`;
       }
       return String(val);
@@ -172,21 +268,28 @@ const OwnerActivityChart = memo(function OwnerActivityChart({
   );
 
   const count = days.length;
+  const isBarSeries = series !== 'time';
+  const slotW = count > 0 ? plotW / count : plotW;
   const stepX = count > 1 ? plotW / (count - 1) : 0;
-  const xAt = (idx: number) => (count === 1 ? padLeft + plotW / 2 : padLeft + idx * stepX);
+  const xAt = (idx: number) =>
+    isBarSeries
+      ? padLeft + slotW * (idx + 0.5)
+      : count === 1
+        ? padLeft + plotW / 2
+        : padLeft + idx * stepX;
   const yAt = (val: number) => baselineY - Math.max(0, Math.min(1, val / yMax)) * plotH;
 
   const studyPts = useMemo(
     () => days.map((d, idx) => ({ x: xAt(idx), y: yAt(Number(d.study) || 0) })),
-    [days, yMax]
+    [days, yMax, isBarSeries]
   );
   const musicPts = useMemo(
     () => days.map((d, idx) => ({ x: xAt(idx), y: yAt(Number(d.music) || 0) })),
-    [days, yMax]
+    [days, yMax, isBarSeries]
   );
 
-  const studyLine = useMemo(() => buildSmoothPath(studyPts), [studyPts]);
-  const musicLine = useMemo(() => buildSmoothPath(musicPts), [musicPts]);
+  const studyLine = useMemo(() => buildSmoothPath(studyPts, padTop, baselineY), [studyPts, padTop, baselineY]);
+  const musicLine = useMemo(() => buildSmoothPath(musicPts, padTop, baselineY), [musicPts, padTop, baselineY]);
   const studyArea = useMemo(() => {
     if (!studyPts.length) return '';
     return `${studyLine} L ${studyPts[studyPts.length - 1].x.toFixed(1)} ${baselineY} L ${studyPts[0].x.toFixed(1)} ${baselineY} Z`;
@@ -196,9 +299,19 @@ const OwnerActivityChart = memo(function OwnerActivityChart({
     return `${musicLine} L ${musicPts[musicPts.length - 1].x.toFixed(1)} ${baselineY} L ${musicPts[0].x.toFixed(1)} ${baselineY} Z`;
   }, [musicLine, musicPts, baselineY]);
 
-  const barW = count > 0 ? Math.min(28, Math.max(8, Math.floor((plotW / Math.max(count, 1)) * 0.56))) : 14;
-  const activeDay = hoverIdx !== null && days[hoverIdx] ? days[hoverIdx] : days[days.length - 1];
+  const barW = count > 0 ? Math.min(30, Math.max(8, Math.floor(slotW * 0.56))) : 14;
+  const hoveredDay = hoverIdx !== null && days[hoverIdx] ? days[hoverIdx] : null;
+  const activeDay = hoveredDay || days[days.length - 1];
   const labelStride = count <= 8 ? 1 : count <= 16 ? 2 : 5;
+  const studyOpacity = focusedMetric === 'music' ? 0.28 : 1;
+  const musicOpacity = focusedMetric === 'study' ? 0.28 : 1;
+  const dayMatchesWeekday = (isoDay: string) => {
+    if (selectedWeekday === null || !/^\d{4}-\d{2}-\d{2}$/.test(isoDay)) return false;
+    const dt = new Date(`${isoDay}T12:00:00`);
+    return Number.isFinite(dt.getTime()) && (dt.getDay() + 6) % 7 === selectedWeekday;
+  };
+  const tooltipLeftPct =
+    hoverIdx !== null ? Math.max(8, Math.min(72, (xAt(hoverIdx) / width) * 100 - 11)) : 0;
 
   return (
     <article className="west-owner-chart-card">
@@ -238,7 +351,7 @@ const OwnerActivityChart = memo(function OwnerActivityChart({
               key={opt.id}
               type="button"
               aria-pressed={series === opt.id}
-              onClick={() => setSeries(opt.id)}
+              onClick={() => onSeriesChange(opt.id)}
             >
               {opt.label}
             </button>
@@ -246,10 +359,18 @@ const OwnerActivityChart = memo(function OwnerActivityChart({
         </div>
       </header>
 
-      {days.length === 0 ? (
+      {!days.some(day => day.users > 0 || day.study > 0 || day.music > 0 || day.downloads > 0) ? (
         <div className="west-owner-empty">Aún no hay actividad diaria registrada en este periodo.</div>
       ) : (
         <div className="west-owner-svg-wrap" onMouseLeave={() => setHoverIdx(null)}>
+          {hoveredDay && (
+            <div className="west-owner-chart-tooltip" style={{ left: `${tooltipLeftPct}%` }} role="status">
+              <strong>{hoveredDay.day}</strong>
+              <span>Estudio: {fmtHoursOrMins(hoveredDay.study)}</span>
+              <span>Música: {fmtHoursOrMins(hoveredDay.music)}</span>
+              <span>Usuarios: {hoveredDay.users} · Descargas: {hoveredDay.downloads}</span>
+            </div>
+          )}
           <svg
             className="west-owner-svg-chart"
             viewBox={`0 0 ${width} ${height}`}
@@ -297,10 +418,10 @@ const OwnerActivityChart = memo(function OwnerActivityChart({
               <>
                 {days.length >= 2 && (
                   <>
-                    <path d={studyArea} fill="url(#westOwnerStudyFill)" />
-                    <path d={musicArea} fill="url(#westOwnerMusicFill)" />
-                    <path d={studyLine} fill="none" stroke="#3b82f6" strokeWidth="2.2" strokeLinecap="round" />
-                    <path d={musicLine} fill="none" stroke="#10b981" strokeWidth="2.2" strokeLinecap="round" />
+                    <path d={studyArea} fill="url(#westOwnerStudyFill)" opacity={studyOpacity} />
+                    <path d={musicArea} fill="url(#westOwnerMusicFill)" opacity={musicOpacity} />
+                    <path d={studyLine} fill="none" stroke="#3b82f6" strokeWidth="2.2" strokeLinecap="round" opacity={studyOpacity} />
+                    <path d={musicLine} fill="none" stroke="#10b981" strokeWidth="2.2" strokeLinecap="round" opacity={musicOpacity} />
                   </>
                 )}
                 {days.length === 1 && studyPts[0] && musicPts[0] && (
@@ -312,6 +433,7 @@ const OwnerActivityChart = memo(function OwnerActivityChart({
                       height={Math.max(4, baselineY - studyPts[0].y)}
                       rx={4}
                       fill="#3b82f6"
+                      opacity={studyOpacity}
                     />
                     <rect
                       x={musicPts[0].x + 2}
@@ -320,16 +442,40 @@ const OwnerActivityChart = memo(function OwnerActivityChart({
                       height={Math.max(4, baselineY - musicPts[0].y)}
                       rx={4}
                       fill="#10b981"
+                      opacity={musicOpacity}
                     />
                   </>
+                )}
+                {selectedWeekday !== null && days.map((d, idx) =>
+                  dayMatchesWeekday(d.day) && studyPts[idx] && musicPts[idx] ? (
+                    <g key={`wk-${d.day}`}>
+                      <circle cx={studyPts[idx].x} cy={studyPts[idx].y} r="3.5" fill="#3b82f6" stroke="var(--canvas)" strokeWidth="1.5" />
+                      <circle cx={musicPts[idx].x} cy={musicPts[idx].y} r="3.5" fill="#10b981" stroke="var(--canvas)" strokeWidth="1.5" />
+                    </g>
+                  ) : null
                 )}
               </>
             ) : (
               days.map((d, idx) => {
                 const val = series === 'users' ? Number(d.users) || 0 : Number(d.downloads) || 0;
+                const cx = xAt(idx);
+                if (val <= 0) {
+                  return (
+                    <rect
+                      key={d.day}
+                      x={cx - barW / 2}
+                      y={baselineY - 1.5}
+                      width={barW}
+                      height={1.5}
+                      rx={0.75}
+                      fill={series === 'users' ? '#8b5cf6' : '#f59e0b'}
+                      opacity={0.18}
+                    />
+                  );
+                }
                 const y = yAt(val);
                 const hBar = Math.max(3, baselineY - y);
-                const cx = xAt(idx);
+                const wkMatch = selectedWeekday === null || dayMatchesWeekday(d.day);
                 return (
                   <rect
                     key={d.day}
@@ -339,7 +485,7 @@ const OwnerActivityChart = memo(function OwnerActivityChart({
                     height={hBar}
                     rx={4}
                     fill={series === 'users' ? 'url(#westOwnerBarUsers)' : 'url(#westOwnerBarDownloads)'}
-                    opacity={hoverIdx === null || hoverIdx === idx ? 1 : 0.45}
+                    opacity={(hoverIdx === null || hoverIdx === idx) && wkMatch ? 1 : 0.35}
                   />
                 );
               })
@@ -410,16 +556,32 @@ const OwnerInsightsColumn = memo(function OwnerInsightsColumn({
   musicTotal,
   days,
   feedback,
+  focusedMetric,
+  onToggleFocusMetric,
+  kindFilter,
+  areaFilter,
+  onFilterKind,
+  onFilterArea,
+  selectedWeekday,
+  onSelectWeekday,
 }: {
   studyTotal: number;
   musicTotal: number;
   days: DayRow[];
   feedback: FeedbackRow[];
+  focusedMetric: 'all' | 'study' | 'music';
+  onToggleFocusMetric: (metric: 'study' | 'music') => void;
+  kindFilter: KindFilter;
+  areaFilter: string;
+  onFilterKind: (kind: 'problem' | 'suggestion' | 'proposal') => void;
+  onFilterArea: (area: string) => void;
+  selectedWeekday: number | null;
+  onSelectWeekday: (idx: number) => void;
 }) {
   const combined = studyTotal + musicTotal;
   const studyShare = combined > 0 ? Math.round((studyTotal / combined) * 100) : 50;
   const musicShare = combined > 0 ? Math.max(0, 100 - studyShare) : 50;
-  const radius = 34;
+  const radius = 48;
   const circumference = 2 * Math.PI * radius;
   const studyDash = (studyShare / 100) * circumference;
 
@@ -432,6 +594,31 @@ const OwnerInsightsColumn = memo(function OwnerInsightsColumn({
     if (!days.length) return null;
     return [...days].sort((a, b) => (Number(b.users) || 0) - (Number(a.users) || 0))[0];
   }, [days]);
+
+  const weekdayTotals = useMemo(() => {
+    const labels = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
+    const study = [0, 0, 0, 0, 0, 0, 0];
+    const music = [0, 0, 0, 0, 0, 0, 0];
+    for (const row of days) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(row.day)) continue;
+      const dt = new Date(`${row.day}T12:00:00`);
+      if (!Number.isFinite(dt.getTime())) continue;
+      const idx = (dt.getDay() + 6) % 7;
+      study[idx] += Math.max(0, Number(row.study) || 0);
+      music[idx] += Math.max(0, Number(row.music) || 0);
+    }
+    const maxTotal = Math.max(60, ...labels.map((_, i) => study[i] + music[i]));
+    return labels.map((label, idx) => ({
+      idx,
+      label,
+      study: study[idx],
+      music: music[idx],
+      total: study[idx] + music[idx],
+      pct: Math.round(((study[idx] + music[idx]) / maxTotal) * 100),
+    }));
+  }, [days]);
+
+  const activeWeekdayInfo = selectedWeekday !== null ? weekdayTotals[selectedWeekday] : null;
 
   const kindBreakdown = useMemo(() => {
     let problem = 0;
@@ -450,9 +637,9 @@ const OwnerInsightsColumn = memo(function OwnerInsightsColumn({
       .slice(0, 4);
     return {
       rows: [
-        { id: 'problem', label: 'Errores', count: problem, pct: Math.round((problem / total) * 100), color: '#ef4444' },
-        { id: 'suggestion', label: 'Sugerencias', count: suggestion, pct: Math.round((suggestion / total) * 100), color: '#3b82f6' },
-        { id: 'proposal', label: 'Propuestas', count: proposal, pct: Math.round((proposal / total) * 100), color: '#10b981' },
+        { id: 'problem' as const, label: 'Errores', count: problem, pct: Math.round((problem / total) * 100), color: '#ef4444' },
+        { id: 'suggestion' as const, label: 'Sugerencias', count: suggestion, pct: Math.round((suggestion / total) * 100), color: '#3b82f6' },
+        { id: 'proposal' as const, label: 'Propuestas', count: proposal, pct: Math.round((proposal / total) * 100), color: '#10b981' },
       ],
       topAreas,
     };
@@ -463,36 +650,53 @@ const OwnerInsightsColumn = memo(function OwnerInsightsColumn({
       <article className="west-owner-insight-card">
         <h3>Distribución de tiempo</h3>
         <div className="west-owner-donut-row">
-          <svg className="west-owner-donut" viewBox="0 0 92 92" aria-hidden="true">
-            <circle cx="46" cy="46" r={radius} fill="none" stroke="#10b981" strokeWidth="10" opacity="0.88" />
+          <svg className="west-owner-donut" viewBox="0 0 124 124" aria-hidden="true">
+            <circle
+              cx="62"
+              cy="62"
+              r={radius}
+              fill="none"
+              stroke="#10b981"
+              strokeWidth="10"
+              opacity={focusedMetric === 'study' ? 0.3 : 0.88}
+            />
             {combined > 0 && (
               <circle
-                cx="46"
-                cy="46"
+                cx="62"
+                cy="62"
                 r={radius}
                 fill="none"
                 stroke="#3b82f6"
                 strokeWidth="10"
+                opacity={focusedMetric === 'music' ? 0.3 : 1}
                 strokeDasharray={`${studyDash} ${circumference}`}
-                transform="rotate(-90 46 46)"
+                transform="rotate(-90 62 62)"
               />
             )}
-            <text x="46" y="44" textAnchor="middle" className="west-owner-donut-val">
+            <text x="62" y="59" textAnchor="middle" className="west-owner-donut-val">
               {combined > 0 ? fmtHoursOrMins(combined) : '0 m'}
             </text>
-            <text x="46" y="57" textAnchor="middle" className="west-owner-donut-sub">
+            <text x="62" y="74" textAnchor="middle" className="west-owner-donut-sub">
               Total
             </text>
           </svg>
           <div className="west-owner-donut-meta">
-            <div>
+            <button
+              type="button"
+              className={`west-owner-donut-toggle ${focusedMetric === 'study' ? 'is-active' : ''}`}
+              onClick={() => onToggleFocusMetric('study')}
+            >
               <span><i style={{ background: '#3b82f6' }} /> Estudio</span>
               <strong>{studyShare}%</strong>
-            </div>
-            <div>
+            </button>
+            <button
+              type="button"
+              className={`west-owner-donut-toggle ${focusedMetric === 'music' ? 'is-active' : ''}`}
+              onClick={() => onToggleFocusMetric('music')}
+            >
               <span><i style={{ background: '#10b981' }} /> Música</span>
               <strong>{musicShare}%</strong>
-            </div>
+            </button>
             {bestStudyDay && (
               <small>Pico estudio: {fmtShortDay(bestStudyDay.day)} ({fmtHoursOrMins(bestStudyDay.study)})</small>
             )}
@@ -507,7 +711,13 @@ const OwnerInsightsColumn = memo(function OwnerInsightsColumn({
         <h3>Desglose de reportes</h3>
         <div className="west-owner-hbars">
           {kindBreakdown.rows.map(row => (
-            <div key={row.id} className="west-owner-hbar-row">
+            <button
+              key={row.id}
+              type="button"
+              className={`west-owner-hbar-btn ${kindFilter === row.id ? 'is-active' : ''}`}
+              onClick={() => onFilterKind(row.id)}
+              title={`Filtrar reportes por ${row.label.toLowerCase()}`}
+            >
               <div className="west-owner-hbar-head">
                 <span>{row.label}</span>
                 <strong>{row.count}</strong>
@@ -515,18 +725,69 @@ const OwnerInsightsColumn = memo(function OwnerInsightsColumn({
               <div className="west-owner-hbar-track">
                 <span style={{ width: `${row.count > 0 ? Math.max(6, row.pct) : 0}%`, background: row.color }} />
               </div>
-            </div>
+            </button>
           ))}
         </div>
         {kindBreakdown.topAreas.length > 0 && (
           <div className="west-owner-top-areas">
             {kindBreakdown.topAreas.map(([area, count]) => (
-              <span key={area} className="west-owner-area-tag">
+              <button
+                key={area}
+                type="button"
+                className={`west-owner-area-tag ${areaFilter === area ? 'is-active' : ''}`}
+                onClick={() => onFilterArea(area)}
+              >
                 {area} <b>{count}</b>
-              </span>
+              </button>
             ))}
           </div>
         )}
+      </article>
+
+      <article className="west-owner-insight-card">
+        <div className="west-owner-weekday-head">
+          <h3>Ritmo por día de la semana</h3>
+          {activeWeekdayInfo && (
+            <small className="west-owner-weekday-readout">
+              {activeWeekdayInfo.label}: Est. {fmtHoursOrMins(activeWeekdayInfo.study)} · Mús. {fmtHoursOrMins(activeWeekdayInfo.music)}
+            </small>
+          )}
+        </div>
+        <svg className="west-owner-weekday-svg" viewBox="0 0 280 86" role="img" aria-label="Actividad acumulada de lunes a domingo">
+          {weekdayTotals.map((w, idx) => {
+            const cx = 20 + idx * 38;
+            const totalH = w.total > 0 ? Math.max(6, Math.round((w.pct / 100) * 54)) : 2;
+            const studyH = w.total > 0 ? Math.round((w.study / w.total) * totalH) : 0;
+            const musicH = Math.max(0, totalH - studyH);
+            const yBase = 62;
+            const dimmed = selectedWeekday !== null && selectedWeekday !== idx;
+            return (
+              <g
+                key={w.label}
+                style={{ cursor: 'pointer', opacity: dimmed ? 0.42 : 1 }}
+                onClick={() => onSelectWeekday(idx)}
+              >
+                <title>{`${w.label}: Estudio ${fmtHoursOrMins(w.study)}, Música ${fmtHoursOrMins(w.music)}`}</title>
+                <rect x={cx - 14} y={4} width={28} height={78} fill="transparent" />
+                {w.total === 0 ? (
+                  <rect x={cx - 9} y={yBase - 2} width={18} height={2} rx={1} fill="var(--line)" opacity={0.45} />
+                ) : (
+                  <>
+                    {musicH > 0 && (
+                      <rect x={cx - 9} y={yBase - musicH} width={18} height={musicH} rx={3} fill="#10b981" opacity={0.82} />
+                    )}
+                    {studyH > 0 && (
+                      <rect x={cx - 9} y={yBase - totalH} width={18} height={studyH} rx={3} fill="#3b82f6" opacity={0.9} />
+                    )}
+                  </>
+                )}
+                <text x={cx} y={78} textAnchor="middle" className="west-owner-svg-label">
+                  {w.label}
+                </text>
+              </g>
+            );
+          })}
+        </svg>
       </article>
     </div>
   );
@@ -606,9 +867,24 @@ export default function WestOwnerPanel({
   const [syncedAt, setSyncedAt] = useState('');
   const [tab, setTab] = useState<OwnerTab>('feedback');
   const [period, setPeriod] = useState<PeriodDays>(30);
+  const [chartSeries, setChartSeries] = useState<ChartSeriesMode>('time');
+  const [focusedMetric, setFocusedMetric] = useState<'all' | 'study' | 'music'>('all');
+  const [selectedWeekday, setSelectedWeekday] = useState<number | null>(null);
   const [kindFilter, setKindFilter] = useState<KindFilter>('all');
   const [areaFilter, setAreaFilter] = useState<string>('all');
   const [query, setQuery] = useState('');
+  const tabsRef = useRef<HTMLDivElement>(null);
+
+  const jumpToFeedbackFilter = useCallback((opts: { kind?: KindFilter; area?: string }) => {
+    setTab('feedback');
+    if (opts.kind) {
+      setKindFilter(prev => (prev === opts.kind ? 'all' : opts.kind!));
+    }
+    if (opts.area) {
+      setAreaFilter(prev => (prev === opts.area ? 'all' : opts.area!));
+    }
+    requestAnimationFrame(() => tabsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }));
+  }, []);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -631,12 +907,7 @@ export default function WestOwnerPanel({
     void load();
   }, [account.connected, account.email, isOwner, load]);
 
-  const sortedAscDays = useMemo(
-    () => [...(summary?.days || [])].sort((a, b) => a.day.localeCompare(b.day)),
-    [summary?.days]
-  );
-
-  const periodDays = useMemo(() => sortedAscDays.slice(-period), [sortedAscDays, period]);
+  const periodDays = useMemo(() => westOwnerUsageWindow(summary?.days || [], period), [summary?.days, period]);
   const orderedDescDays = useMemo(() => [...periodDays].reverse(), [periodDays]);
 
   const periodStats = useMemo(() => {
@@ -647,6 +918,11 @@ export default function WestOwnerPanel({
     let totalUsersSum = 0;
     let peakUsers = 0;
     let peakStudy = 0;
+    let peakMusic = 0;
+    let activeDays = 0;
+    let studyDays = 0;
+    let musicDays = 0;
+    let downloadDays = 0;
     for (const d of periodDays) {
       const s = Math.max(0, Number(d.study) || 0);
       const m = Math.max(0, Number(d.music) || 0);
@@ -658,6 +934,11 @@ export default function WestOwnerPanel({
       totalUsersSum += u;
       if (u > peakUsers) peakUsers = u;
       if (s > peakStudy) peakStudy = s;
+      if (m > peakMusic) peakMusic = m;
+      if (u || s || m || dl) activeDays++;
+      if (s) studyDays++;
+      if (m) musicDays++;
+      if (dl) downloadDays++;
     }
     let problem = 0;
     let suggestion = 0;
@@ -667,20 +948,37 @@ export default function WestOwnerPanel({
       else if (f.kind === 'proposal') proposal += 1;
       else suggestion += 1;
     }
+    let streakDays = 0;
+    for (let i = periodDays.length - 1; i >= 0; i--) {
+      const d = periodDays[i];
+      if ((Number(d.users) || 0) > 0 || (Number(d.study) || 0) > 0 || (Number(d.music) || 0) > 0 || (Number(d.downloads) || 0) > 0) {
+        streakDays++;
+      } else {
+        break;
+      }
+    }
     const dayCount = Math.max(1, periodDays.length);
     return {
       accounts: summary?.accounts ?? 0,
       avgUsers: periodDays.length ? Math.round(totalUsersSum / dayCount) : 0,
       peakUsers,
-      peakStudy: Math.max(60, peakStudy),
-      peakMusic: Math.max(60, ...periodDays.map(d => Number(d.music) || 0)),
-      activeDays: periodDays.length,
+      peakStudy,
+      peakMusic,
+      activeDays,
+      activeRatePct: Math.round((activeDays / dayCount) * 100),
+      streakDays,
+      perUserDayStudy: totalUsersSum > 0 ? Math.round(totalStudy / totalUsersSum) : 0,
+      perUserDayMusic: totalUsersSum > 0 ? Math.round(totalMusic / totalUsersSum) : 0,
+      studyDays,
+      musicDays,
+      downloadDays,
       totalStudy,
       totalMusic,
       avgStudy: Math.round(totalStudy / dayCount),
       avgMusic: Math.round(totalMusic / dayCount),
       totalDownloads,
       avgDownloads: (totalDownloads / dayCount).toFixed(1),
+      usersDelta: computeHalfDeltaPct(periodDays.map(d => Number(d.users) || 0)),
       studyDelta: computeHalfDeltaPct(periodDays.map(d => Number(d.study) || 0)),
       musicDelta: computeHalfDeltaPct(periodDays.map(d => Number(d.music) || 0)),
       downloadsDelta: computeHalfDeltaPct(periodDays.map(d => Number(d.downloads) || 0)),
@@ -714,6 +1012,19 @@ export default function WestOwnerPanel({
       );
     });
   }, [summary?.feedback, kindFilter, areaFilter, query]);
+
+  const copyAllReports = useCallback(() => {
+    if (!filteredFeedback.length) return;
+    const activeFilters = [
+      kindFilter !== 'all' ? KIND_PLURAL[kindFilter] : '',
+      areaFilter !== 'all' ? areaFilter : '',
+    ].filter(Boolean);
+    const digest = formatOrderedReportsDigest(filteredFeedback, activeFilters.join(' · ') || 'Todos');
+    void navigator.clipboard
+      ?.writeText(digest)
+      .then(() => toast.success(`${filteredFeedback.length} ${filteredFeedback.length === 1 ? 'reporte copiado' : 'reportes copiados'}`))
+      .catch(() => toast.error('No se pudo copiar al portapapeles'));
+  }, [filteredFeedback, kindFilter, areaFilter]);
 
   if (!account.connected || !isOwner) return null;
 
@@ -766,17 +1077,8 @@ export default function WestOwnerPanel({
 
   return (
     <section className="west-owner-hub" aria-label="Panel privado de West">
-      <header className="west-owner-head">
-        <div className="west-owner-head-identity">
-          <div className="west-owner-brand-badge" aria-hidden="true">
-            <BarChart3 size={19} />
-          </div>
-          <div className="west-owner-head-copy">
-            <h2>Centro West</h2>
-            <p>Analítica compartida de estudio, música y descargas junto a la bandeja de reportes</p>
-          </div>
-        </div>
-        <div className="west-owner-head-actions">
+      <div className="west-owner-topbar">
+        <div className="west-owner-topbar-left">
           <div className="west-owner-period-group" role="group" aria-label="Periodo del dashboard">
             {([7, 14, 30] as PeriodDays[]).map(d => (
               <button
@@ -790,6 +1092,8 @@ export default function WestOwnerPanel({
             ))}
           </div>
           {syncedAt && <span className="west-owner-sync-time">Act. {syncedAt}</span>}
+        </div>
+        <div className="west-owner-topbar-actions">
           {periodDays.length > 0 && (
             <button
               className="btn-secondary"
@@ -808,7 +1112,7 @@ export default function WestOwnerPanel({
             <span>{loading ? 'Consultando…' : 'Actualizar'}</span>
           </button>
         </div>
-      </header>
+      </div>
 
       {error && <p className="west-account-feedback" role="alert">{error}</p>}
 
@@ -818,51 +1122,106 @@ export default function WestOwnerPanel({
 
       {summary && (
         <>
-          <div className="west-owner-kpis">
-            <article className="west-owner-kpi">
-              <div className="west-owner-kpi-top">
-                <span><Users size={13.5} /> Usuarios</span>
-              </div>
-              <strong>{periodStats.accounts}</strong>
-              <small>Pico diario: {periodStats.peakUsers} · Promedio: {periodStats.avgUsers}/día</small>
-            </article>
-            <article className="west-owner-kpi">
-              <div className="west-owner-kpi-top">
-                <span><Activity size={13.5} /> Estudio compartido</span>
-                {renderTrend(periodStats.studyDelta)}
-              </div>
-              <strong>{fmtHoursOrMins(periodStats.totalStudy)}</strong>
-              <small>Promedio {fmtHoursOrMins(periodStats.avgStudy)}/día · {periodStats.activeDays} d activos</small>
-            </article>
-            <article className="west-owner-kpi">
-              <div className="west-owner-kpi-top">
-                <span><Headphones size={13.5} /> Música compartida</span>
-                {renderTrend(periodStats.musicDelta)}
-              </div>
-              <strong>{fmtHoursOrMins(periodStats.totalMusic)}</strong>
-              <small>Promedio {fmtHoursOrMins(periodStats.avgMusic)}/día ({period} d)</small>
-            </article>
-            <article className="west-owner-kpi">
-              <div className="west-owner-kpi-top">
-                <span><Download size={13.5} /> Descargas</span>
-                {renderTrend(periodStats.downloadsDelta)}
-              </div>
-              <strong>{periodStats.totalDownloads}</strong>
-              <small>{periodStats.avgDownloads}/día · {periodStats.counts.total} reportes recibidos</small>
-            </article>
+      <div className="west-owner-kpis">
+        <button
+          type="button"
+          className={`west-owner-kpi is-interactive ${chartSeries === 'users' ? 'is-active' : ''}`}
+          onClick={() => { setChartSeries('users'); setFocusedMetric('all'); }}
+        >
+          <div className="west-owner-kpi-top">
+            <span><Users size={13.5} /> Usuarios</span>
+            {renderTrend(periodStats.usersDelta)}
           </div>
-
-          <div className="west-owner-analytics-grid">
-            <OwnerActivityChart days={periodDays} period={period} />
-            <OwnerInsightsColumn
-              studyTotal={periodStats.totalStudy}
-              musicTotal={periodStats.totalMusic}
-              days={periodDays}
-              feedback={summary.feedback || []}
-            />
+          <strong>{periodStats.accounts}</strong>
+          <MiniSparkline values={periodDays.map(d => Number(d.users) || 0)} color="#8b5cf6" />
+          <small>{periodStats.avgUsers} usuarios activos/día · Pico {periodStats.peakUsers}</small>
+        </button>
+        <button
+          type="button"
+          className={`west-owner-kpi is-interactive ${chartSeries === 'time' && focusedMetric === 'study' ? 'is-active' : ''}`}
+          onClick={() => {
+            setChartSeries('time');
+            setFocusedMetric(prev => (chartSeries === 'time' && prev === 'study' ? 'all' : 'study'));
+          }}
+        >
+          <div className="west-owner-kpi-top">
+            <span><Activity size={13.5} /> Estudio compartido</span>
+            {renderTrend(periodStats.studyDelta)}
           </div>
+          <strong>{fmtHoursOrMins(periodStats.totalStudy)}</strong>
+          <MiniSparkline values={periodDays.map(d => Number(d.study) || 0)} color="#3b82f6" />
+          <small>Promedio {fmtHoursOrMins(periodStats.avgStudy)}/día</small>
+        </button>
+        <button
+          type="button"
+          className={`west-owner-kpi is-interactive ${chartSeries === 'time' && focusedMetric === 'music' ? 'is-active' : ''}`}
+          onClick={() => {
+            setChartSeries('time');
+            setFocusedMetric(prev => (chartSeries === 'time' && prev === 'music' ? 'all' : 'music'));
+          }}
+        >
+          <div className="west-owner-kpi-top">
+            <span><Headphones size={13.5} /> Música compartida</span>
+            {renderTrend(periodStats.musicDelta)}
+          </div>
+          <strong>{fmtHoursOrMins(periodStats.totalMusic)}</strong>
+          <MiniSparkline values={periodDays.map(d => Number(d.music) || 0)} color="#10b981" />
+          <small>Promedio {fmtHoursOrMins(periodStats.avgMusic)}/día ({period} d)</small>
+        </button>
+        <button
+          type="button"
+          className={`west-owner-kpi is-interactive ${chartSeries === 'downloads' ? 'is-active' : ''}`}
+          onClick={() => { setChartSeries('downloads'); setFocusedMetric('all'); }}
+        >
+          <div className="west-owner-kpi-top">
+            <span><Download size={13.5} /> Descargas</span>
+            {renderTrend(periodStats.downloadsDelta)}
+          </div>
+          <strong>{periodStats.totalDownloads}</strong>
+          <MiniSparkline values={periodDays.map(d => Number(d.downloads) || 0)} color="#f59e0b" />
+          <small>{periodStats.avgDownloads}/día · {periodStats.downloadDays} d activos</small>
+        </button>
+      </div>
 
-          <div className="west-owner-tabs-bar">
+      <dl className="west-owner-period-facts">
+        <div><dt>Días con actividad</dt><dd>{periodStats.activeDays} de {period} ({periodStats.activeRatePct}%) <small>· Racha {periodStats.streakDays} d</small></dd></div>
+        <div><dt>Pico de estudio</dt><dd>{fmtHoursOrMins(periodStats.peakStudy)} <small>· {fmtHoursOrMins(periodStats.perUserDayStudy)}/usuario-día</small></dd></div>
+        <div><dt>Pico de música</dt><dd>{fmtHoursOrMins(periodStats.peakMusic)} <small>· {fmtHoursOrMins(periodStats.perUserDayMusic)}/usuario-día</small></dd></div>
+        <div><dt>Balance y descargas</dt><dd>{periodStats.totalStudy + periodStats.totalMusic > 0 ? `${Math.round((periodStats.totalMusic / (periodStats.totalStudy + periodStats.totalMusic)) * 100)}% música` : 'Sin tiempo'} <small>· {periodStats.downloadDays ? `${(periodStats.totalDownloads / periodStats.downloadDays).toFixed(1)} desc/día activo` : `${periodStats.counts.total} reportes`}</small></dd></div>
+      </dl>
+
+      <div className="west-owner-analytics-grid">
+        <OwnerActivityChart
+          days={periodDays}
+          period={period}
+          series={chartSeries}
+          onSeriesChange={next => {
+            setChartSeries(next);
+            if (next !== 'time') setFocusedMetric('all');
+          }}
+          focusedMetric={focusedMetric}
+          selectedWeekday={selectedWeekday}
+        />
+        <OwnerInsightsColumn
+          studyTotal={periodStats.totalStudy}
+          musicTotal={periodStats.totalMusic}
+          days={periodDays}
+          feedback={summary.feedback || []}
+          focusedMetric={focusedMetric}
+          onToggleFocusMetric={metric => {
+            setChartSeries('time');
+            setFocusedMetric(prev => (prev === metric ? 'all' : metric));
+          }}
+          kindFilter={kindFilter}
+          areaFilter={areaFilter}
+          onFilterKind={kind => jumpToFeedbackFilter({ kind })}
+          onFilterArea={area => jumpToFeedbackFilter({ area })}
+          selectedWeekday={selectedWeekday}
+          onSelectWeekday={idx => setSelectedWeekday(prev => (prev === idx ? null : idx))}
+        />
+      </div>
+
+      <div ref={tabsRef} className="west-owner-tabs-bar">
             <div className="west-owner-tabs" role="tablist" aria-label="Vistas de Centro West">
               <button
                 type="button"
@@ -909,7 +1268,27 @@ export default function WestOwnerPanel({
                   ))}
                 </div>
                 <div className="west-owner-filters-right">
-                  <div style={{ minWidth: 168 }}>
+                  {(kindFilter !== 'all' || areaFilter !== 'all' || query.trim()) && (
+                    <button
+                      type="button"
+                      className="west-owner-pill"
+                      onClick={() => { setKindFilter('all'); setAreaFilter('all'); setQuery(''); }}
+                    >
+                      <X size={12} />
+                      Limpiar filtros
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn-secondary west-owner-copy-all-btn"
+                    disabled={filteredFeedback.length === 0}
+                    onClick={copyAllReports}
+                    title="Copiar todos los reportes visibles ordenados por tipo y apartado"
+                  >
+                    <Copy size={13} />
+                    <span>Copiar reportes ({filteredFeedback.length})</span>
+                  </button>
+                  <div style={{ minWidth: 162 }}>
                     <WestSelect
                       ariaLabel="Filtrar por apartado"
                       compact
@@ -962,10 +1341,12 @@ export default function WestOwnerPanel({
                   </thead>
                   <tbody>
                     {orderedDescDays.map(day => {
-                      const studyPct = Math.round(((Number(day.study) || 0) / periodStats.peakStudy) * 100);
-                      const musicPct = Math.round(((Number(day.music) || 0) / periodStats.peakMusic) * 100);
+                      const studyPct = Math.round(((Number(day.study) || 0) / Math.max(1, periodStats.peakStudy)) * 100);
+                      const musicPct = Math.round(((Number(day.music) || 0) / Math.max(1, periodStats.peakMusic)) * 100);
+                      const dtWk = /^\d{4}-\d{2}-\d{2}$/.test(day.day) ? new Date(`${day.day}T12:00:00`) : null;
+                      const isWkHighlighted = selectedWeekday !== null && dtWk && Number.isFinite(dtWk.getTime()) && (dtWk.getDay() + 6) % 7 === selectedWeekday;
                       return (
-                        <tr key={day.day}>
+                        <tr key={day.day} data-wk-active={isWkHighlighted ? 'true' : undefined}>
                           <td>{day.day}</td>
                           <td>{day.users}</td>
                           <td>

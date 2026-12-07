@@ -1,4 +1,5 @@
 import {musicConnection} from '../../lib/musicNetwork';
+import { SmoothArtworkImage } from './SongArtwork';
 import {invoke} from '@tauri-apps/api/core';
 import {openUrl} from '@tauri-apps/plugin-opener';
 import {flushSync} from 'react-dom';
@@ -6,6 +7,7 @@ import {isExternalPlaylist,matchesPlaylistSong,playlistLibraryMatch} from '../..
 import {mediaLink,spotifyTrackLink,youtubeLink} from '../../lib/mediaSource';
 import {searchMusicCatalog} from '../../lib/youtubeMusic';
 import {musicRelevance, requestedRecording} from '../../lib/musicSearch';
+import { cleanMusicDisplayText } from '../../lib/textSanitize';
 import WestSelect from '../ui/WestSelect';
 import {loadCatalog} from '../../lib/musicCatalog';
 import {pickAlternative} from '../../lib/musicFallback';
@@ -24,6 +26,8 @@ export default function MusicLinkImport(){
   const a=useAppSlice(['addToDownloadQueue','addTrack','updateTrack','addPlaylist','updatePlaylist','playlists','tracks','downloadQueue','playTrack','settings']),[collection,setCollection]=useState<YouTubePlaylist|null>(null),[listName,setListName]=useState(''),[token,setToken]=useState(''),[progress,setProgress]=useState(''),[previewPage,setPreviewPage]=useState(0),[query,setQuery]=useState(''),[busy,setBusy]=useState(false),[items,setItems]=useState<YouTubeMetadata[]>([]),[selected,setSelected]=useState<string[]>([]),[error,setError]=useState(''),request=useRef<AbortController|null>(null);
   const [catalog,setCatalog]=useState<'general'|'spotify'>('general');
   const [destination,setDestination]=useState('');
+  const [autoSelectSearch,setAutoSelectSearch]=useState(()=>typeof localStorage!=='undefined'&&localStorage.getItem('west_downloads_auto_select')==='true');
+  const toggleAutoSelect=(enabled:boolean)=>{setAutoSelectSearch(enabled);try{localStorage.setItem('west_downloads_auto_select',String(enabled));}catch{}};
   useEffect(()=>()=>request.current?.abort(),[]);
   const coverFor=(item:YouTubeMetadata)=>item.thumbnail||(collection?.kind==='album'?collection.thumbnail:'')||'';
   const queuedUrls=useMemo(()=>new Set(a.downloadQueue.filter(j=>j.status==='queued'||j.status==='downloading').map(j=>j.url)),[a.downloadQueue]);
@@ -34,7 +38,7 @@ export default function MusicLinkImport(){
    try{const value=query.trim();let entries:YouTubeMetadata[]=[];
     const connection=musicConnection.getTransportOptions();
     const transport={proxyMode:connection.mode,proxyUrl:connection.mode==='custom'?connection.proxyUrl:undefined};
-    if(isVideoLink(value)){const link=mediaLink(value);if(!link)throw Error('El enlace no es válido.');if(!isTauri())throw Error('Los enlaces se revisan desde West de escritorio.');const data=isExternalPlaylist(link.href)?await invoke<YouTubePlaylist|YouTubeMetadata>('read_external_playlist',{url:link.href,accessToken:token.trim()||undefined,...transport}):await validateUrl(link.href);if(controller.signal.aborted)return;if('entries'in data){const col=data as YouTubePlaylist;setCollection(col);setListName(col.title);entries=col.entries;}else entries=[data as YouTubeMetadata];}
+    if(isVideoLink(value)){const link=mediaLink(value);if(!link)throw Error('El enlace no es válido.');if(!isTauri())throw Error('Los enlaces se revisan desde West de escritorio.');const data=isExternalPlaylist(link.href)?await invoke<YouTubePlaylist|YouTubeMetadata>('read_external_playlist',{url:link.href,accessToken:token.trim()||undefined,...transport}):await validateUrl(link.href);if(controller.signal.aborted)return;if('entries'in data){const col=data as YouTubePlaylist;const cleanTitle=cleanMusicDisplayText(col.title)||'Playlist';setCollection({...col,title:cleanTitle});setListName(cleanTitle);entries=col.entries;}else entries=[data as YouTubeMetadata];}
     else if(catalog==='spotify'){
       if(value.length<2)throw Error('Escribe al menos dos letras para buscar una canción.');
       if(!token.trim()){
@@ -69,7 +73,11 @@ export default function MusicLinkImport(){
         }catch{/* keep empty */}
       }
     }
-    if(controller.signal.aborted)return;const valid=[...new Map(entries.filter(item=>!!item.id&&!!target(item)).map(item=>[item.id,item])).values()];setItems(valid);setSelected(valid.map(target));if(!valid.length)setError('No se encontraron canciones disponibles para esta búsqueda.');
+    if(controller.signal.aborted)return;
+    const cleanedEntries=entries.map(item=>({...item,title:cleanMusicDisplayText(item.title)||'Sin título',channel:cleanMusicDisplayText(item.channel||'')||'',playlist:item.playlist?cleanMusicDisplayText(item.playlist):item.playlist}));
+    const valid=[...new Map(cleanedEntries.filter(item=>!!item.id&&!!target(item)).map(item=>[item.id,item])).values()];
+    const shouldSelectAll=isVideoLink(value)||autoSelectSearch;
+    setItems(valid);setSelected(shouldSelectAll?valid.map(target):[]);if(!valid.length)setError('No se encontraron canciones disponibles para esta búsqueda.');
    }catch(error){if(!controller.signal.aborted)setError(String(error).replace(/^Error: /,''));}finally{if(!controller.signal.aborted)setBusy(false);}
   };
   const resolveYoutube=async(item:YouTubeMetadata,signal:AbortSignal)=>{
@@ -187,7 +195,7 @@ export default function MusicLinkImport(){
    {error&&<p role="alert" className="music-import-error">{error}</p>}
    {items.length>0&&<div className="music-link-preview">
     {collection&&<header className="playlist-import-heading">
-     {collection.thumbnail?<img src={collection.thumbnail} alt="" loading="lazy"/>:<span className="music-import-collection-art" aria-hidden="true">{KIND_ICON[kind]||<ListMusic size={26}/>}</span>}
+     <SmoothArtworkImage sources={collection.thumbnail ? [collection.thumbnail] : []} fallback={<span className="music-import-collection-art" aria-hidden="true">{KIND_ICON[kind]||<ListMusic size={26}/>}</span>} style={{width:56,height:56,borderRadius:10,flexShrink:0}} />
      <div style={{minWidth:0}}>
       <span className="music-import-collection-kind">{KIND_LABEL[kind]||'Colección'}</span>
       <label style={{display:'flex',flexDirection:'column',gap:6,marginBottom:8}}><span style={{fontSize:11,fontWeight:600,color:'var(--text-tertiary)',textTransform:'uppercase',letterSpacing:'0.06em'}}>Nombre de la lista</span><input aria-label="Nombre de la lista importada" value={listName} maxLength={100} onChange={e=>setListName(e.target.value)} style={{width:'100%',height:40,padding:'0 12px',fontSize:15,fontWeight:600,fontFamily:'var(--font-heading)',color:'var(--text-primary)',background:'var(--bg-elevated)',border:'1px solid var(--border-default)',borderRadius:9,outline:'none',boxSizing:'border-box'}}/></label>
@@ -195,17 +203,23 @@ export default function MusicLinkImport(){
      </div>
     </header>}
     <div className="music-import-results-bar">
-     <span>{items.length} {items.length===1?'canción disponible':'canciones disponibles'}</span>
-     <button type="button" className="music-import-toggle-all" onClick={()=>setSelected(allSelected?[]:items.map(target))}>
-      {allSelected?'Deseleccionar todo':'Seleccionar todo'}
-     </button>
+     <span>{items.length} {items.length===1?'canción disponible':'canciones disponibles'} · {selected.length} {selected.length===1?'seleccionada':'seleccionadas'}</span>
+     <div className="music-import-results-controls">
+      <label className="music-import-autoselect" title="Preseleccionar automáticamente al buscar por nombre">
+       <input type="checkbox" checked={autoSelectSearch} onChange={e=>toggleAutoSelect(e.target.checked)}/>
+       <span>Seleccionar al buscar</span>
+      </label>
+      <button type="button" className="music-import-toggle-all" onClick={()=>setSelected(allSelected?[]:items.map(target))}>
+       {allSelected?'Deseleccionar todo':'Seleccionar todo'}
+      </button>
+     </div>
     </div>
     <ul className="music-import-songs">
      {page.map(item=>{const url=target(item),checked=selected.includes(url),isQueued=queuedUrls.has(url),isLocal=downloadedUrls.has(url),art=coverFor(item);return <li key={url} data-selected={checked} className="music-import-song-row">
       <label className="music-import-song">
        <input type="checkbox" checked={checked} onChange={e=>setSelected(value=>e.target.checked?[...value,url]:value.filter(v=>v!==url))}/>
        <div className="music-import-song-art" aria-hidden="true" style={{display:'grid',placeItems:'center'}}>
-        {art?<img src={art} alt="" loading="lazy" style={{width:'100%',height:'100%',objectFit:'cover'}}/>:<Music size={20}/>}
+        <SmoothArtworkImage sources={art ? [art] : []} fallback={<Music size={20}/>} style={{width:'100%',height:'100%'}} />
        </div>
        <span className="music-import-song-text">
         <strong>{item.title}</strong>

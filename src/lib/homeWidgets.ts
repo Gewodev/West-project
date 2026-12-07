@@ -196,7 +196,7 @@ export const BENTO_WIDGET_CATALOG: BentoWidgetCatalogEntry[] = [
     minH: 3,
     maxH: 9,
     defaultEnabled: true,
-    defaultRect: { x: 4, y: 8, w: 5, h: 4 },
+    defaultRect: { x: 0, y: 4, w: 6, h: 4 },
   },
   {
     id: 'pomodoro_rapido',
@@ -229,7 +229,7 @@ export const BENTO_WIDGET_CATALOG: BentoWidgetCatalogEntry[] = [
     minH: 2,
     maxH: 6,
     defaultEnabled: true,
-    defaultRect: { x: 9, y: 4, w: 3, h: 4 },
+    defaultRect: { x: 10, y: 4, w: 2, h: 4 },
   },
   {
     id: 'constancia',
@@ -240,7 +240,7 @@ export const BENTO_WIDGET_CATALOG: BentoWidgetCatalogEntry[] = [
     minH: 3,
     maxH: 7,
     defaultEnabled: true,
-    defaultRect: { x: 0, y: 4, w: 9, h: 4 },
+    defaultRect: { x: 6, y: 4, w: 4, h: 4 },
   },
   {
     id: 'destacado_eventos',
@@ -251,7 +251,7 @@ export const BENTO_WIDGET_CATALOG: BentoWidgetCatalogEntry[] = [
     minH: 2,
     maxH: 7,
     defaultEnabled: true,
-    defaultRect: { x: 9, y: 8, w: 3, h: 4 },
+    defaultRect: { x: 6, y: 8, w: 6, h: 4 },
   },
   {
     id: 'notas_recientes',
@@ -262,7 +262,7 @@ export const BENTO_WIDGET_CATALOG: BentoWidgetCatalogEntry[] = [
     minH: 2,
     maxH: 7,
     defaultEnabled: true,
-    defaultRect: { x: 0, y: 8, w: 4, h: 4 },
+    defaultRect: { x: 0, y: 8, w: 6, h: 4 },
   },
   {
     id: 'meta_diaria',
@@ -415,12 +415,14 @@ const CATALOG_MAP = new Map<BentoWidgetId, BentoWidgetCatalogEntry>(
 
 export const DEFAULT_HOME_BENTO: HomeBentoConfig = {
   density: 'balanced',
+  layoutMode: 'balanced',
   weatherCityId: 'auto',
   customWeatherCity: null,
   weatherUnit: 'C',
   musicWidgetStyle: 'compacto',
   dailyGoalWidgetStyle: 'minimal',
   statsWidgetMode: 'actividad',
+  heatmapMonths: 6,
   widgets: BENTO_WIDGET_CATALOG.map(c => ({
     id: c.id,
     enabled: c.defaultEnabled,
@@ -853,7 +855,7 @@ function normalizeStatsMode(_v: unknown): StatsWidgetMode {
 }
 
 function normalizeHeatmapMonths(v: unknown): HeatmapMonths {
-  return v === 2 || v === 4 || v === 6 ? v : 4;
+  return v === 2 || v === 4 || v === 6 ? v : 6;
 }
 
 function normalizeLayoutMode(v: unknown): HomeLayoutMode {
@@ -970,7 +972,7 @@ export function loadHomeBento(): HomeBentoConfig {
       return {
         ...DEFAULT_HOME_BENTO,
         layoutMode: 'balanced',
-        heatmapMonths: 4,
+        heatmapMonths: 6,
         density: (['tight', 'balanced', 'airy'].includes(String(parsed.density)) ? parsed.density : 'balanced') as BentoDensity,
         weatherCityId: parsed.weatherCityId || 'auto',
         widgets: DEFAULT_HOME_BENTO.widgets.map(w => ({ ...w })),
@@ -979,7 +981,7 @@ export function loadHomeBento(): HomeBentoConfig {
   } catch {
     /* fallback */
   }
-  return { ...DEFAULT_HOME_BENTO, layoutMode: 'balanced', heatmapMonths: 4 };
+  return { ...DEFAULT_HOME_BENTO, layoutMode: 'balanced', heatmapMonths: 6 };
 }
 
 export function saveHomeBento(config: HomeBentoConfig): void {

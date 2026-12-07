@@ -289,8 +289,47 @@ export async function connectWestAccount(grant: 'youtube' | 'workspace' | 'accou
 
 export async function disconnectWestAccount() {
   await invoke('west_account_disconnect');
+  clearOwnerCache();
   resetOwnerAccess();
   publish(empty);
+}
+
+const OWNER_CACHE_KEY = 'west_owner_verified_v1';
+const OWNER_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+function readOwnerCache(expectedKey: string): boolean {
+  try {
+    if (!expectedKey || typeof localStorage === 'undefined') return false;
+    const raw = localStorage.getItem(OWNER_CACHE_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw) as { key?: string; allowed?: boolean; verifiedAt?: number };
+    return Boolean(
+      parsed &&
+      parsed.key === expectedKey &&
+      parsed.allowed === true &&
+      typeof parsed.verifiedAt === 'number' &&
+      Date.now() - parsed.verifiedAt <= OWNER_CACHE_TTL_MS
+    );
+  } catch {
+    return false;
+  }
+}
+
+function writeOwnerCache(key: string, allowed: boolean) {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    if (allowed && key) {
+      localStorage.setItem(OWNER_CACHE_KEY, JSON.stringify({ key, allowed: true, verifiedAt: Date.now() }));
+    } else {
+      localStorage.removeItem(OWNER_CACHE_KEY);
+    }
+  } catch { /* ignore */ }
+}
+
+function clearOwnerCache() {
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.removeItem(OWNER_CACHE_KEY);
+  } catch { /* ignore */ }
 }
 
 type OwnerAccessState = { key: string; allowed: boolean; checked: boolean };
@@ -312,13 +351,25 @@ function resetOwnerAccess() {
 }
 
 export async function checkWestOwnerAccess(force = false): Promise<boolean> {
-  if (!status.connected || !isTauri()) {
+  if (!status.connected) {
     resetOwnerAccess();
     return false;
   }
   const key = (status.email || status.name || 'connected').trim().toLowerCase();
+  const cachedAllowed = readOwnerCache(key);
+  if (!isTauri()) {
+    if (cachedAllowed && (!ownerState.allowed || ownerState.key !== key)) {
+      ownerState = { key, allowed: true, checked: false };
+      notifyOwnerListeners();
+    }
+    return cachedAllowed;
+  }
   if (!force && ownerState.checked && ownerState.key === key) {
     return ownerState.allowed;
+  }
+  if (cachedAllowed && (!ownerState.allowed || ownerState.key !== key)) {
+    ownerState = { key, allowed: true, checked: false };
+    notifyOwnerListeners();
   }
   if (!force && ownerInFlight && ownerInFlightKey === key) {
     return ownerInFlight;
@@ -330,14 +381,17 @@ export async function checkWestOwnerAccess(force = false): Promise<boolean> {
       if (!stillSame) return false;
       const allowed = value === true;
       ownerState = { key, allowed, checked: true };
+      writeOwnerCache(key, allowed);
       notifyOwnerListeners();
       return allowed;
     })
     .catch(() => {
       const stillSame = status.connected && ((status.email || status.name || 'connected').trim().toLowerCase() === key);
       if (stillSame) {
-        ownerState = { key, allowed: false, checked: true };
+        const fallbackAllowed = readOwnerCache(key);
+        ownerState = { key, allowed: fallbackAllowed, checked: false };
         notifyOwnerListeners();
+        return fallbackAllowed;
       }
       return false;
     })
@@ -355,7 +409,12 @@ const subscribeToOwnerAccess = (listener: () => void) => {
   ownerListeners.add(listener);
   return () => { ownerListeners.delete(listener); };
 };
-const ownerAccessSnapshot = () => status.connected && ownerState.allowed;
+const ownerAccessSnapshot = () => {
+  if (!status.connected) return false;
+  if (ownerState.allowed) return true;
+  const key = (status.email || status.name || 'connected').trim().toLowerCase();
+  return readOwnerCache(key);
+};
 
 export function useWestOwnerAccess(): boolean {
   const account = useWestAccount();
@@ -365,6 +424,11 @@ export function useWestOwnerAccess(): boolean {
       return;
     }
     void checkWestOwnerAccess();
+    const retryOnline = () => {
+      if (!ownerState.checked) void checkWestOwnerAccess(true);
+    };
+    window.addEventListener('online', retryOnline);
+    return () => window.removeEventListener('online', retryOnline);
   }, [account.connected, account.email, account.name]);
   return useSyncExternalStore(subscribeToOwnerAccess, ownerAccessSnapshot, () => false);
 }

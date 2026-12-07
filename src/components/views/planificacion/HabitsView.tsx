@@ -1,4 +1,4 @@
-// import HabitModes from './HabitModes'; // Solo en Ajustes > Planificador
+import HabitModes from './HabitModes';
 import {useAppSlice} from "../../../store/AppContext";
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { Plus, Trash2, Pencil, Archive, RefreshCcw, ArchiveRestore, Check, X, Droplets, Dumbbell, Target, Zap, Flame } from 'lucide-react';
@@ -108,10 +108,10 @@ export default function HabitsView() {
     borderRight: '1px solid var(--border-soft)',
   };
   const checkboxStyle = (checked: boolean, disabled: boolean): React.CSSProperties => ({
-    width: 18,
-    height: 18,
-    borderRadius: 4,
-    border: `2px solid ${checked ? 'var(--accent)' : 'var(--border-strong)'}`,
+    width: 19,
+    height: 19,
+    borderRadius: 6,
+    border: `1.75px solid ${checked ? 'var(--accent)' : 'var(--border-strong)'}`,
     background: checked ? 'var(--accent)' : 'transparent',
     cursor: disabled ? 'default' : 'pointer',
     opacity: disabled ? 0.3 : 1,
@@ -151,9 +151,9 @@ export default function HabitsView() {
       </div>
 
       {/* Grid */}
-      <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain', padding: '12px 16px' }}>
-        {/* HabitModes solo en Ajustes > Planificador */}
-        <div style={{ borderRadius: 12, border: '1px solid var(--border-soft)', overflow: 'hidden', background: 'color-mix(in srgb, var(--bg-elevated) 50%, transparent)' }}>
+      <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain', padding: '14px 18px' }}>
+        {!showArchived && <HabitModes date={format(today, 'yyyy-MM-dd')} />}
+        <div style={{ borderRadius: 14, border: '1px solid var(--border-soft)', overflow: 'hidden', background: 'color-mix(in srgb, var(--bg-elevated) 55%, transparent)' }}>
           {/* Header row */}
           <div style={{ ...rowStyle, borderBottom: '2px solid var(--border-soft)', background: 'color-mix(in srgb, var(--bg-elevated) 70%, transparent)', position: 'sticky', top: 0, zIndex: 2 }}>
             <div style={{ ...cellStyle, fontSize: 10, color: 'var(--text-muted)' }}>#</div>
@@ -206,9 +206,9 @@ export default function HabitsView() {
                 <div style={{ ...cellStyle, justifyContent: 'flex-start', paddingLeft: 12, display: 'flex', alignItems: 'center', gap: 8 }}>
                   {habitIcon && <span style={{ color: habitColor }}>{habitIcon}</span>}
                   <HabitNameCell habit={habit} isEditing={isEditing && !showArchived} onRename={handleRename} />
-                  {((isWaterHabit || isExerciseHabit) && habit.dailyGoal) && (
-                    <span style={{ fontSize: 10, fontWeight: 600, color: habitColor, background: `${habitColor}15`, padding: '2px 6px', borderRadius: 4 }}>
-                      Meta: {habit.dailyGoal}{isWaterHabit ? ' vasos' : ' min'}
+                  {((isWaterHabit || isExerciseHabit) && (habit.dailyGoal || habit.amountOn?.[format(today, 'yyyy-MM-dd')])) && (
+                    <span style={{ fontSize: 10, fontWeight: 600, color: habitColor, background: `${habitColor}18`, padding: '2px 7px', borderRadius: 999, flexShrink: 0 }}>
+                      {(habit.amountOn?.[format(today, 'yyyy-MM-dd')] || 0)}/{habit.dailyGoal || (isWaterHabit ? 8 : 30)} {isWaterHabit ? 'vasos' : 'min'}
                     </span>
                   )}
                 </div>

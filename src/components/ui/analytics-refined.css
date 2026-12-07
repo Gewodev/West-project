@@ -50,11 +50,18 @@
 
 .jarvis-kpi-card {
   position: relative;
-  padding: 10px 12px;
-  border-radius: 10px;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 12px 14px;
+  border-radius: 12px;
   background: var(--surface-1, var(--bg-surface));
   border: 1px solid var(--line-soft, var(--border-subtle));
   overflow: hidden;
+  transition: border-color 140ms ease;
+}
+
+.jarvis-kpi-card:hover {
+  border-color: var(--line, var(--border-default));
 }
 
 .jarvis-hud-tabs {
@@ -104,10 +111,17 @@
 }
 
 .jarvis-hud-panel {
-  padding: 14px 16px;
-  border-radius: 11px;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 15px 17px;
+  border-radius: 12px;
   background: var(--surface-1, var(--bg-surface));
   border: 1px solid var(--line-soft, var(--border-subtle));
+  transition: border-color 140ms ease;
+}
+
+.jarvis-hud-panel:hover {
+  border-color: var(--line, var(--border-default));
 }
 
 .jarvis-hud-two-col {
@@ -234,15 +248,15 @@
 .analytics-flow-track {
   display: flex;
   height: 20px;
-  border-radius: 6px;
+  border-radius: 999px;
   overflow: hidden;
   background: var(--bg-deep);
 }
 .analytics-flow-track > span {
   display: grid;
   place-items: center;
-  color: oklch(17% 0.01 240);
-  font: 600 10px var(--font-mono);
+  color: #0b0e14;
+  font: 650 10px var(--font-mono);
   min-width: 1px;
 }
 .analytics-course-flow footer {

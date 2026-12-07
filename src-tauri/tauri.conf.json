@@ -1,6 +1,6 @@
 {
     "productName":  "West",
-    "version":  "6.48.1",
+    "version":  "6.50.0",
     "identifier":  "com.west.studio",
     "build":  {
                   "beforeDevCommand":  "pnpm run dev",
@@ -16,17 +16,17 @@
                                     "height":  800,
                                     "resizable":  true,
                                     "maximized":  true,
-                                    "fullscreen":  true,
+                                    "fullscreen":  false,
                                     "decorations":  false,
                                     "transparent":  false,
                                     "center":  true,
                                     "shadow":  true,
-                                    "minWidth":  640,
-                                    "minHeight":  520
+                                    "minWidth":  480,
+                                    "minHeight":  420
                                 }
                             ],
                 "security":  {
-                                 "csp":  null,
+                                 "csp":  "default-src \u0027self\u0027 tauri: https://tauri.localhost http://tauri.localhost; object-src \u0027none\u0027; base-uri \u0027self\u0027; frame-src \u0027self\u0027 blob: https://www.youtube.com https://www.youtube-nocookie.com; script-src \u0027self\u0027 \u0027unsafe-inline\u0027 \u0027wasm-unsafe-eval\u0027 https://www.youtube.com https://s.ytimg.com; style-src \u0027self\u0027 \u0027unsafe-inline\u0027 https://fonts.googleapis.com; img-src \u0027self\u0027 data: blob: asset: http://asset.localhost https://asset.localhost https:; media-src \u0027self\u0027 data: blob: asset: http://asset.localhost https://asset.localhost https:; font-src \u0027self\u0027 data: https://fonts.gstatic.com; worker-src \u0027self\u0027 blob:; connect-src \u0027self\u0027 ipc: http://ipc.localhost https: http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:*",
                                  "assetProtocol":  {
                                                        "enable":  true,
                                                        "scope":  [

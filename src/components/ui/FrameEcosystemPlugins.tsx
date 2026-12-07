@@ -29,10 +29,13 @@ export {
 } from '../../lib/scheduleProfiles';
 import {
   DAY_LABELS_FULL,
+  SCHEDULE_STORE_EVENT,
+  hydrateScheduleStoreFromBackup,
   loadScheduleStore,
   saveScheduleStore,
   type ScheduleBlock,
   type ScheduleProfile,
+  type ScheduleStoreState,
 } from '../../lib/scheduleProfiles';
 
 // ─── 1. HORARIO INTELIGENTE & TEMPORALIDADES + ZONA HORARIA + LECTOR DE FOTO ───
@@ -98,6 +101,25 @@ export function FrameSmartSchedulePlugin({ compact = false }: { compact?: boolea
   const [newBlockEnd, setNewBlockEnd] = useState('10:00');
   const [newBlockRoom, setNewBlockRoom] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    let active = true;
+    void hydrateScheduleStoreFromBackup().then(hydrated => {
+      if (active && hydrated && Array.isArray(hydrated.profiles)) setStore(hydrated);
+    });
+    const onSync = (ev: Event) => {
+      const detail = (ev as CustomEvent<ScheduleStoreState>).detail;
+      if (detail && Array.isArray(detail.profiles)) setStore(detail);
+      else setStore(loadScheduleStore());
+    };
+    window.addEventListener(SCHEDULE_STORE_EVENT, onSync);
+    window.addEventListener('storage', onSync);
+    return () => {
+      active = false;
+      window.removeEventListener(SCHEDULE_STORE_EVENT, onSync);
+      window.removeEventListener('storage', onSync);
+    };
+  }, []);
 
   useEffect(() => {
     const t = setInterval(() => setNow(new Date()), 15000);

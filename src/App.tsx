@@ -46,7 +46,7 @@ import {
 } from 'lucide-react';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { AppProvider, useApp } from './store/AppContext';
-import toast, { Toaster } from 'react-hot-toast';
+import toast, { Toaster, ToastBar, useToasterStore } from 'react-hot-toast';
 import ErrorBoundary from './components/ErrorBoundary';
 import { ensureYouTubeApi, extractYouTubeId, extractPlaylistId, generalYtControl } from './lib/ytEngine';
 import InicioComponent from './components/views/Inicio';
@@ -68,10 +68,35 @@ import OAuthCallback from './components/OAuthCallback';
 import GlobalPlayer from './components/GlobalPlayer';
 import SchedulePeek from './components/ui/SchedulePeek';
 import { openScheduleEditor } from './lib/scheduleShortcut';
+import { isShortcutCapturingOrCommitted } from './lib/commandShortcuts';
 import AppCommandsPanel, { APP_COMMAND_EVENT } from './components/ui/AppCommandsPanel';
 import DownloadManager from './components/ui/DownloadManager';
 import TrackArtworkDialog from './components/music/TrackArtworkDialog';
+import QuickReportModal from './components/ui/QuickReportModal';
+import { openQuickReport } from './lib/quickReport';
 import ImageContextMenu from './components/ui/ImageContextMenu';
+
+const RECENT_ERROR_TOASTS = new Map<string, number>();
+function ErrorToastMirror({ addNotification }: { addNotification: (msg: string, type?: 'success' | 'error' | 'info') => void }) {
+  const { toasts } = useToasterStore();
+  useEffect(() => {
+    const now = Date.now();
+    for (const t of toasts) {
+      if (t.type !== 'error' || !t.visible) continue;
+      const msg = typeof t.message === 'string' ? t.message.trim() : '';
+      if (msg.length < 8) continue;
+      const last = RECENT_ERROR_TOASTS.get(msg) || 0;
+      if (now - last < 15_000) continue;
+      RECENT_ERROR_TOASTS.set(msg, now);
+      if (RECENT_ERROR_TOASTS.size > 40) {
+        const oldest = RECENT_ERROR_TOASTS.keys().next().value;
+        if (oldest) RECENT_ERROR_TOASTS.delete(oldest);
+      }
+      addNotification(msg, 'error');
+    }
+  }, [toasts, addNotification]);
+  return null;
+}
 
 const VIEW_TITLES: Record<string, string> = {
   inicio: 'Inicio',
@@ -144,6 +169,21 @@ export function AppContent() {
   const dock=useAutoDock(),[launcherOpen,setLauncherOpen]=useState(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   useEffect(() => {
+    const onAppCommand = (ev: Event) => {
+      const cmdId = (ev as CustomEvent<string>).detail;
+      if (cmdId === 'settings') {
+        setSettingsModalOpen(true);
+        return;
+      }
+      if (cmdId && cmdId !== 'schedule') {
+        setSettingsModalOpen(false);
+      }
+    };
+    window.addEventListener(APP_COMMAND_EVENT, onAppCommand);
+    return () => window.removeEventListener(APP_COMMAND_EVENT, onAppCommand);
+  }, []);
+
+  useEffect(() => {
     const openMusicSettings = () => {
       try { localStorage.setItem('owa_settings_category_v1', 'musica'); } catch { /* optional preference */ }
       setSettingsModalOpen(true);
@@ -158,6 +198,7 @@ export function AppContent() {
         if (!allowed) return;
         setSettingsModalOpen(false);
         pluginsStore.installPlugin('plugin_west_owner');
+        sessionStorage.setItem('west_active_tool_plugin', 'plugin_west_owner');
         pluginsStore.setActiveSubTool('plugin_west_owner');
         setActiveView('plugins');
         window.dispatchEvent(new CustomEvent('west:open-plugin-tool', { detail: { id: 'plugin_west_owner' } }));
@@ -292,7 +333,7 @@ export function AppContent() {
               if (err) reject(err); else resolve();
             };
             const onErr = () => finish(new Error('Direct stream error'));
-            const timer = window.setTimeout(() => finish(new Error('Direct stream timeout')), 8500);
+            const timer = window.setTimeout(() => finish(new Error('Direct stream timeout')), 5000);
             globalAudio.addEventListener('error', onErr, { once: true });
             globalAudio.play().then(() => finish(), err => finish(err));
           });
@@ -314,7 +355,7 @@ export function AppContent() {
               finish();
             };
             const onErr = () => finish(new Error('Direct stream error'));
-            const timer = window.setTimeout(() => finish(new Error('Direct stream timeout')), 8500);
+            const timer = window.setTimeout(() => finish(new Error('Direct stream timeout')), 5000);
             globalAudio.addEventListener('loadedmetadata', onReady, { once: true });
             globalAudio.addEventListener('loadeddata', onReady, { once: true });
             globalAudio.addEventListener('canplay', onReady, { once: true });
@@ -379,28 +420,35 @@ export function AppContent() {
     }).catch(() => {});
   }, [activeView, youtubeVideoUrl, settings.musicOffline]);
 
-  // Silently resolve the next queued YouTube track so Next/auto-advance plays immediately.
+  // Silently pre-warm the next 2 queued YouTube tracks so Next/auto-advance plays immediately.
   useEffect(() => {
     if (!isTauri() || !isPlayingMusic || !currentTrackId || settings.musicOffline) return;
     const timer = window.setTimeout(() => {
       const s = readState();
       if (s.currentTrackId !== currentTrackId || s.settings.musicOffline) return;
-      const candidateId = s.musicQueue.find(tid => tid !== currentTrackId && s.tracks.some(t => t.id === tid));
-      const nextTrack = candidateId ? s.tracks.find(t => t.id === candidateId) : undefined;
-      if (!nextTrack || nextTrack.localAudioPath || nextTrack.filePath || nextTrack.source === 'local') return;
-      const nextUrl =
-        nextTrack.url ||
-        (nextTrack.catalogId?.startsWith('ytm:') ? `https://www.youtube.com/watch?v=${nextTrack.catalogId.slice(4)}` : '');
-      const nextYtId = extractYouTubeId(nextUrl);
-      if (!nextYtId || extractPlaylistId(nextUrl)) return;
+      const upcomingIds = s.musicQueue.filter(tid => tid !== currentTrackId);
+      const seen = new Set<string>();
       const net = musicConnection.getTransportOptions();
-      void invoke('stream_youtube_audio', {
-        url: `https://www.youtube.com/watch?v=${nextYtId}`,
-        proxyMode: net.mode,
-        proxyUrl: net.mode === 'custom' && net.proxyUrl ? net.proxyUrl : null,
-        forceRefresh: false,
-      }).catch(() => {});
-    }, 1200);
+      let warmed = 0;
+      for (const candidateId of upcomingIds) {
+        if (warmed >= 2) break;
+        const nextTrack = s.tracks.find(t => t.id === candidateId);
+        if (!nextTrack || nextTrack.localAudioPath || nextTrack.filePath || nextTrack.source === 'local') continue;
+        const nextUrl =
+          nextTrack.url ||
+          (nextTrack.catalogId?.startsWith('ytm:') ? `https://www.youtube.com/watch?v=${nextTrack.catalogId.slice(4)}` : '');
+        const nextYtId = extractYouTubeId(nextUrl);
+        if (!nextYtId || extractPlaylistId(nextUrl) || seen.has(nextYtId)) continue;
+        seen.add(nextYtId);
+        warmed += 1;
+        void invoke('stream_youtube_audio', {
+          url: `https://www.youtube.com/watch?v=${nextYtId}`,
+          proxyMode: net.mode,
+          proxyUrl: net.mode === 'custom' && net.proxyUrl ? net.proxyUrl : null,
+          forceRefresh: false,
+        }).catch(() => {});
+      }
+    }, 500);
     return () => window.clearTimeout(timer);
   }, [isPlayingMusic, currentTrackId, settings.musicOffline, readState]);
 
@@ -597,7 +645,7 @@ export function AppContent() {
     }
   }, [youtubeVideoUrl, isPlayingMusic, ytRecovery.startDirect]);
 
-  // Stall watchdog: if YouTube iframe never begins playing on desktop within 8.5s, fall back to direct native stream.
+  // Stall watchdog: if YouTube iframe never begins playing on desktop within 3.8s, fall back to direct native stream.
   useEffect(() => {
     if (!isTauri() || !youtubeVideoUrl || !isPlayingMusic) return;
     const ytId = extractYouTubeId(youtubeVideoUrl);
@@ -610,9 +658,9 @@ export function AppContent() {
       const state = p?.getPlayerState?.();
       const pos = Number(p?.getCurrentTime?.() || 0);
       if (state !== 1 && pos < 0.5) {
-        ytRecovery.onError({ data: 5 });
+        if (!ytRecovery.startDirect(watchedUrl)) ytRecovery.onError({ data: 5 });
       }
-    }, 8500);
+    }, 3800);
     return () => window.clearTimeout(timer);
   }, [youtubeVideoUrl, isPlayingMusic, ytRecovery.onError]);
 
@@ -799,6 +847,7 @@ export function AppContent() {
         return;
       }
       if(document.querySelector('[role="dialog"][aria-modal="true"]'))return;
+      if(isShortcutCapturingOrCommitted(e.code))return;
       const editable=(e.target as Element)?.closest?.('input,textarea,select,[contenteditable="true"]');
       if((e.ctrlKey||e.metaKey)&&!e.altKey&&(e.code==='Space'||(!editable&&!e.shiftKey&&e.key.toLowerCase()==='k'))){e.preventDefault();setLauncherOpen(true);return;}
       if((e.ctrlKey||e.metaKey)&&!e.altKey&&!e.shiftKey&&!editable&&e.key===','){e.preventDefault();setSettingsModalOpen(prev=>!prev);return;}
@@ -1680,8 +1729,27 @@ export function AppContent() {
         <UpdateDialog/>
         <MediaDownloadBridge/><WestUsageBridge/><GlobalPlayer sidebarCollapsed={isCollapsed} />
         <TrackArtworkDialog/>
-        <HabitReminderHost/><SchedulePeek onConfigure={() => openScheduleEditor(setActiveView)}/>
-        <AppCommandsPanel onNavigate={view=>setActiveView(view)} onOpenNote={openNote} onOpenTask={openTask}/>
+        <QuickReportModal/>
+        <ErrorToastMirror addNotification={addNotification}/>
+        <HabitReminderHost/><SchedulePeek onConfigure={() => { setSettingsModalOpen(false); openScheduleEditor(setActiveView); }}/>
+        <AppCommandsPanel
+          onNavigate={view => {
+            if (view === 'ajustes') {
+              setSettingsModalOpen(true);
+              return;
+            }
+            setSettingsModalOpen(false);
+            setActiveView(view);
+          }}
+          onOpenNote={id => {
+            setSettingsModalOpen(false);
+            openNote(id);
+          }}
+          onOpenTask={id => {
+            setSettingsModalOpen(false);
+            openTask(id);
+          }}
+        />
 
         {/* Contenedor global de avisos (react-hot-toast) — ubicado abajo a la derecha para no cubrir widgets ni cabeceras */}
         <Toaster
@@ -1705,7 +1773,36 @@ export function AppContent() {
             success: { icon: null, style:{background:'color-mix(in srgb, #10b981 14%, var(--bg-surface))',color:'var(--ink, var(--text-primary))',border:'1px solid color-mix(in srgb, #10b981 36%, var(--border-default))'},iconTheme: { primary: '#10B981', secondary: '#ffffff' } },
             error: { style:{background:'color-mix(in srgb, #ef4444 14%, var(--bg-surface))',color:'var(--ink, var(--text-primary))',border:'1px solid color-mix(in srgb, #ef4444 36%, var(--border-default))'},iconTheme: { primary: '#EF4444', secondary: '#ffffff' } },
           }}
-        />
+        >
+          {t => (
+            <ToastBar toast={t}>
+              {({ icon, message }) => (
+                <>
+                  {icon}
+                  {message}
+                  {t.type === 'error' && (
+                    <button
+                      type="button"
+                      className="west-toast-report-btn"
+                      onClick={() => {
+                        const msgText = typeof t.message === 'string' ? t.message : '';
+                        toast.dismiss(t.id);
+                        requestAnimationFrame(() => {
+                          void openQuickReport({
+                            kind: 'problem',
+                            errorMessage: msgText || 'Error reportado desde aviso en pantalla',
+                          });
+                        });
+                      }}
+                    >
+                      Reportar
+                    </button>
+                  )}
+                </>
+              )}
+            </ToastBar>
+          )}
+        </Toaster>
       </main>
       </div>
 

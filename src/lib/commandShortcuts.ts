@@ -1,3 +1,5 @@
+import { readNewestMirroredState, writeMirroredState } from './persistentMirror';
+
 export const COMMAND_SHORTCUT_EVENT = 'pohu:command-shortcuts';
 const KEY = 'pohu_command_shortcuts';
 const COMMAND_IDS = [
@@ -64,9 +66,11 @@ export function isModifierKey(event: Pick<KeyboardEvent, 'key' | 'code'>): boole
 /** Converts KeyboardEvent.code / key into a clean canonical key token. */
 export function keyTokenFromEvent(event: Pick<KeyboardEvent, 'key' | 'code'>): string | null {
   if (isModifierKey(event)) return null;
+  if (event.key === 'ñ' || event.key === 'Ñ') return 'Ñ';
   const code = event.code || '';
   if (/^Key[A-Z]$/.test(code)) return code.slice(3);
   if (/^Digit[0-9]$/.test(code)) return code.slice(5);
+  if (/^Numpad([0-9])$/.test(code)) return code.slice(6);
   if (/^F([1-9]|1[0-2])$/.test(code)) return code;
   if (code === 'Space') return 'Space';
   if (code === 'ArrowUp') return 'Up';
@@ -80,11 +84,17 @@ export function keyTokenFromEvent(event: Pick<KeyboardEvent, 'key' | 'code'>): s
   if (code === 'BracketLeft') return '[';
   if (code === 'BracketRight') return ']';
   if (code === 'Semicolon') return ';';
+  if (code === 'Quote') return "'";
+  if (code === 'Backslash' || code === 'IntlBackslash') return '\\';
   if (code === 'Comma') return ',';
   if (code === 'Period') return '.';
   if (code === 'Slash') return '/';
   if (code === 'Home' || code === 'End' || code === 'PageUp' || code === 'PageDown' || code === 'Insert') {
     return code;
+  }
+  if (typeof event.key === 'string') {
+    if (/^[a-z0-9]$/i.test(event.key)) return event.key.toUpperCase();
+    if (/^F([1-9]|1[0-2])$/i.test(event.key)) return event.key.toUpperCase();
   }
   return null;
 }
@@ -127,8 +137,8 @@ export function parseShortcutString(raw: string): ParsedShortcut | null {
   }
   if (!key) return null;
   const named = ['Space', 'Up', 'Down', 'Left', 'Right', 'Tab', 'Home', 'End', 'PageUp', 'PageDown', 'Insert'];
-  if (/^[a-z0-9]$|^f(?:[1-9]|1[0-2])$/i.test(key)) key = key.toUpperCase();
-  else if (!'`-=[];,./'.includes(key) || key.length !== 1) {
+  if (/^[a-z0-9ñ]$|^f(?:[1-9]|1[0-2])$/i.test(key)) key = key.toUpperCase();
+  else if (!"`-=[];',.\\/".includes(key) || key.length !== 1) {
     key = named.find(name => name.toLowerCase() === key.toLowerCase()) || '';
     if (!key) return null;
   }
@@ -227,6 +237,34 @@ export function readCommandShortcuts(): Record<string, string> {
   }
 }
 
+export function findShortcutConflict(
+  normalized: string,
+  excludeId: string,
+  scheduleShortcut?: string
+): string | null {
+  if (!normalized || normalized === 'Desactivado') return null;
+  if (
+    excludeId !== 'schedule' &&
+    scheduleShortcut &&
+    scheduleShortcut !== 'Desactivado' &&
+    normalizeShortcutString(scheduleShortcut) === normalized
+  ) {
+    return 'schedule';
+  }
+  const values = readCommandShortcuts();
+  for (const [id, value] of Object.entries(values)) {
+    if (
+      id !== excludeId &&
+      value &&
+      value !== 'Desactivado' &&
+      normalizeShortcutString(value) === normalized
+    ) {
+      return id;
+    }
+  }
+  return null;
+}
+
 export function saveCommandShortcut(id: string, key: string, externalTaken?: string[]) {
   const values = readCommandShortcuts();
   if (!COMMAND_IDS.includes(id)) throw Error('Ese comando no está disponible.');
@@ -240,11 +278,52 @@ export function saveCommandShortcut(id: string, key: string, externalTaken?: str
       throw Error('Ese atajo ya pertenece a otro comando.');
     }
   }
-  localStorage.setItem(KEY, JSON.stringify({ ...values, [id]: normalized }));
+  const serialized = JSON.stringify({ ...values, [id]: normalized });
+  localStorage.setItem(KEY, serialized);
   if (readCommandShortcuts()[id] !== normalized) {
     throw Error('No se pudo guardar el atajo. Vuelve a intentarlo.');
   }
+  writeMirroredState(KEY, KEY, serialized);
   window.dispatchEvent(new Event(COMMAND_SHORTCUT_EVENT));
+}
+
+export async function restoreShortcutMirror(key: string, event: string, isValid: (value: string) => boolean) {
+  try {
+    const current = localStorage.getItem(key);
+    // Preserve explicit clears ("{}" or "Desactivado"); only recover when missing.
+    if (current !== null) return;
+    const saved = await readNewestMirroredState<string>(key, key, 0);
+    if (typeof saved?.data !== 'string' || !isValid(saved.data)) return;
+    if (localStorage.getItem(key) !== null) return;
+    localStorage.setItem(key, saved.data);
+    window.dispatchEvent(new Event(event));
+  } catch { /* Use the existing defaults when storage is unavailable. */ }
+}
+
+if (typeof window !== 'undefined') {
+  void restoreShortcutMirror(KEY, COMMAND_SHORTCUT_EVENT, value => {
+    const data = JSON.parse(value);
+    return Boolean(data) && typeof data === 'object' && !Array.isArray(data);
+  });
+}
+
+let shortcutCommitGuard: { code: string; until: number } | null = null;
+
+/** Marks a physical key code as just committed during shortcut capture so its release doesn't re-fire. */
+export function markShortcutCommitted(code: string): void {
+  shortcutCommitGuard = { code, until: performance.now() + 350 };
+}
+
+/** Returns true when a global shortcut event matches the active capture commit frame/key. */
+export function isShortcutCapturingOrCommitted(code?: string): boolean {
+  if (
+    document.body.dataset.capturingShortcut === 'true' ||
+    Boolean(document.activeElement?.closest?.('[data-editing="true"]'))
+  ) {
+    return true;
+  }
+  if (!shortcutCommitGuard || shortcutCommitGuard.until <= performance.now()) return false;
+  return !code || !shortcutCommitGuard.code || shortcutCommitGuard.code === code;
 }
 
 export function shortcutCommand(event: KeyboardEvent, values: Record<string, string>): string | null {

@@ -20,8 +20,8 @@ const base = process.env.APHEKA_QA_URL || 'http://127.0.0.1:1422';
         metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
         transformCallback: cb => { callbacks.set(++sequence, cb); return sequence; },
         invoke: async (cmd, args) => {
-          if (cmd === 'plugin:window|is_fullscreen') return q.active;
-          if (cmd === 'plugin:window|set_fullscreen') { if (q.denied) throw Error('denied'); q.active = args.value; q.writes++; return; }
+          if (cmd === 'get_workspace_fullscreen') return q.active;
+          if (cmd === 'set_workspace_fullscreen') { if (q.denied) throw Error('denied'); q.active = args.active; q.writes++; return; }
           if (cmd === 'plugin:window|is_focused') return q.focused;
           if (cmd === 'plugin:webview|set_webview_focus') { q.focus++; window.dispatchEvent(new Event('focus')); return; }
           if (cmd === 'restore_workspace_pointer') { q.pointer++; return; }

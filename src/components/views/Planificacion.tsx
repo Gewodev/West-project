@@ -1659,7 +1659,7 @@ export default function Planificacion() {
             const selTopics = allCourseTopics.filter(t => t.groupId === planGroupId);
             return (
               <div style={{ position: 'relative', width: 520, maxWidth: 'calc(100vw - 28px)', maxHeight: '88vh', background: 'var(--canvas)', borderRadius: 16, border: '1px solid var(--line)', boxShadow: '0 24px 56px rgba(0,0,0,0.48), inset 0 1px 0 rgba(255,255,255,0.04)', overflow: 'hidden', display: 'flex', flexDirection: 'column', animation: 'modalDrop 240ms cubic-bezier(0.16, 1, 0.3, 1)' }} className="bento-card modal-opaque workspace-dialog planner-session-dialog" role="dialog" aria-modal="true" aria-label={planEditId?"Editar sesión de estudio":"Nueva sesión de estudio"}>
-                <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 2.5, background: `linear-gradient(90deg, ${courseColor}, color-mix(in srgb, ${courseColor} 32%, transparent), transparent)`, pointerEvents: 'none' }} />
+                <div className="event-accent-bar" style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 2.5, background: `linear-gradient(90deg, ${courseColor}, color-mix(in srgb, ${courseColor} 32%, transparent), transparent)`, pointerEvents: 'none' }} />
                 <div style={{ padding: '16px 22px 14px', borderBottom: '1px solid var(--line)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0, gap: 12 }}>
                   <div style={{ minWidth: 0 }}>
                     <h3 style={{ margin: 0, fontSize: 17, fontWeight: 600, color: 'var(--ink-1)', fontFamily: 'var(--font-heading)', letterSpacing: '-0.02em' }}>{planEditId ? 'Editar sesión' : 'Nueva sesión de estudio'}</h3>

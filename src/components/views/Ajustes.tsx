@@ -34,7 +34,7 @@ import {
   CheckSquare, GraduationCap, FileText, ExternalLink, Loader2,  CalendarPlus, ListTodo, Minus, Plus,
   BookOpen, Sprout, Star, Waves, Leaf, Circle, Bot, LayoutGrid, Lock, Unlock, RotateCcw, Grid2X2
 } from 'lucide-react';
-import { GoogleCalendarIcon, GoogleTasksIcon, GoogleClassroomIcon, GoogleDriveIcon, GoogleDocsIcon, GoogleSheetsIcon } from '../ui/GoogleIcons';
+import { GoogleCalendarIcon, GoogleTasksIcon, GoogleClassroomIcon, GoogleDriveIcon } from '../ui/GoogleIcons';
 import { useApp, fmtClock } from '../../store/AppContext';
 import { del } from 'idb-keyval';
 import { format } from 'date-fns';
@@ -49,6 +49,7 @@ import { updaterStore } from '../../lib/updaterStore';
 import { openPath, openUrl } from '@tauri-apps/plugin-opener';
 import { signIn, signOut } from '../../lib/google/index';
 import { cancelWestAccountConnect, connectWestAccount, isWestAuthCancelled, useWestAccount } from '../../lib/westAccount';
+import { getStoredAiKeyOverride, setStoredAiKeyOverride } from '../../lib/westAi';
 import { isTauri } from '../../lib/tauri';
 import { exportOwaBackup, pickAndImportOwaBackup, importOwaBackupFromFile, getOwaDataFolder, revealOwaDataFolder } from '../../lib/owaBackup';
 import ToolsRepairCard from '../ui/ToolsRepairCard';
@@ -107,10 +108,10 @@ const TAB_KEYWORDS: Record<SettingsTab, string> = {
   planificador: 'planificador horario clases bloques semanal perfiles importar json temporalidades agua ejercicio habitos calendario',
   musica: 'musica audio descarga mp3 m4a mp4 calidad portada visualizador dictado voz local asr metadatos exportar importar borrar biblioteca',
   complementos: 'complementos plugins bloques pizarra grabadora notas sidebar barra lateral activar desactivar instalar',
-  conexiones: 'conexiones red internet online offline latencia velocidad google calendar tasks classroom drive musica proxy api mcp ia asistentes charvis',
+  conexiones: 'conexiones red internet online offline latencia velocidad google calendar tasks classroom drive musica proxy api mcp ia asistentes gemini clave horario grabadora',
   notificaciones: 'notificaciones alertas sonidos nativas sistema permiso toast pomodoro descanso tareas vencer',
   actualizaciones: 'actualizaciones version update buscar canal estable beta notas changelog reiniciar descargar instalar',
-  perfil: 'perfil cuenta nombre avatar foto google calendar tasks classroom drive docs sheets sincronizar conectar',
+  perfil: 'perfil cuenta nombre avatar foto google calendar tasks classroom drive sincronizar conectar',
   sistema: 'sistema cursor puntero pantalla completa datos respaldo backup exportar importar carpeta peso almacenamiento ia charvis mcp jev sobre west',
 };
 
@@ -151,13 +152,6 @@ const THEME_PRESETS = [
 
 const ACCENT_COLORS = ['#E11D48', '#3B82F6', '#10B981', '#F59E0B', '#8B5CF6', '#06B6D4', '#EC4899', '#F97316', '#84CC16', '#D946EF', '#14B8A6', '#6366F1'];
 
-const DocsSheetsIcon = ({ size = 17 }: { size?: number }) => (
-  <span style={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-    <GoogleDocsIcon size={size} />
-    <GoogleSheetsIcon size={size} />
-  </span>
-);
-
 const GoogleProfileIcon = ({ size = 15, color = '#5F6368' }: { size?: number; color?: string }) => (
   <svg viewBox="0 0 24 24" width={size} height={size} fill={color} style={{ flexShrink: 0, display: 'block' }}>
     <path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z" />
@@ -168,10 +162,197 @@ const GOOGLE_SERVICES: { id: string; name: string; desc: string; icon: React.Com
   { id: 'calendar', name: 'Calendar', desc: 'Eventos bidireccionales con tu agenda de Google', icon: GoogleCalendarIcon, color: '#1A73E8' },
   { id: 'tasks', name: 'Tasks', desc: 'Tareas bidireccionales con tu lista de Google', icon: GoogleTasksIcon, color: '#34A853' },
   { id: 'classroom', name: 'Classroom', desc: 'Importa cursos y entregas pendientes', icon: GoogleClassroomIcon, color: '#0F9D58' },
-  { id: 'drive', name: 'Drive', desc: 'Crea un respaldo de tus datos en la nube', icon: GoogleDriveIcon, color: '#EA4335' },
-  { id: 'docs', name: 'Docs y Sheets', desc: 'Exporta tus notas y estadísticas', icon: DocsSheetsIcon, color: '#4285F4' },
+  { id: 'drive', name: 'Drive', desc: 'Crea un respaldo de tus datos en West_Backup', icon: GoogleDriveIcon, color: '#EA4335' },
   { id: 'profile', name: 'Perfil', desc: 'Sincroniza foto, nombre y datos de la cuenta', icon: GoogleProfileIcon, color: '#5F6368' },
 ];
+
+function GeminiApiKeyCard({
+  onNotify,
+}: {
+  onNotify: (message: string, type?: 'success' | 'error' | 'info') => void;
+}) {
+  const [configured, setConfigured] = useState(false);
+  const [draftKey, setDraftKey] = useState('');
+  const [showKey, setShowKey] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    if (!isTauri()) {
+      setConfigured(Boolean(getStoredAiKeyOverride()));
+      return;
+    }
+    void invoke<{ configured?: boolean }>('charvis_credential', {
+      provider: 'gemini',
+      action: 'status',
+      apiKey: null,
+    })
+      .then(res => {
+        if (active) setConfigured(Boolean(res?.configured) || Boolean(getStoredAiKeyOverride()));
+      })
+      .catch(() => {
+        if (active) setConfigured(Boolean(getStoredAiKeyOverride()));
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = draftKey.trim();
+    if (cleaned.length < 8) {
+      onNotify('Escribe una clave API de Google Gemini válida.', 'info');
+      return;
+    }
+    setBusy(true);
+    try {
+      if (isTauri()) {
+        const res = await invoke<{ configured?: boolean }>('charvis_credential', {
+          provider: 'gemini',
+          action: 'save',
+          apiKey: cleaned,
+        });
+        setStoredAiKeyOverride('');
+        setConfigured(Boolean(res?.configured ?? true));
+      } else {
+        setStoredAiKeyOverride(cleaned);
+        setConfigured(true);
+      }
+      setDraftKey('');
+      onNotify('Clave de Google Gemini guardada de forma segura.', 'success');
+    } catch (err) {
+      onNotify(typeof err === 'string' ? err : err instanceof Error ? err.message : 'No se pudo guardar la clave.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRemove = async () => {
+    setBusy(true);
+    try {
+      if (isTauri()) {
+        await invoke('charvis_credential', {
+          provider: 'gemini',
+          action: 'remove',
+          apiKey: null,
+        });
+      }
+      setStoredAiKeyOverride('');
+      setDraftKey('');
+      setConfigured(false);
+      onNotify('Clave de Google Gemini retirada.', 'info');
+    } catch (err) {
+      onNotify(typeof err === 'string' ? err : err instanceof Error ? err.message : 'No se pudo retirar la clave.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="bento-card" data-settings-title="Google Gemini IA" style={{ padding: '20px 22px', border: '1px solid var(--border-subtle)', display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 11, minWidth: 0, flex: '1 1 260px' }}>
+          <span style={{ width: 34, height: 34, borderRadius: 9, background: 'color-mix(in srgb, var(--accent) 12%, var(--surface-1))', border: '1px solid color-mix(in srgb, var(--accent) 28%, var(--line))', color: 'var(--accent)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+            <Sparkles size={16} strokeWidth={1.75} />
+          </span>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <h3 style={{ fontSize: 14.5, fontWeight: 620, color: 'var(--ink)', margin: 0 }}>Google Gemini IA</h3>
+              <span
+                style={{
+                  fontSize: 10.5,
+                  fontWeight: 620,
+                  padding: '2px 8px',
+                  borderRadius: 999,
+                  border: configured ? '1px solid rgba(16,185,129,0.34)' : '1px solid var(--line)',
+                  background: configured ? 'rgba(16,185,129,0.12)' : 'var(--surface-1)',
+                  color: configured ? '#10B981' : 'var(--ink-3)',
+                }}
+              >
+                {configured ? 'Configurada' : 'Sin configurar'}
+              </span>
+            </div>
+            <p style={{ fontSize: 12, color: 'var(--ink-3)', margin: '3px 0 0', lineHeight: 1.45 }}>
+              Clave personal para analizar imágenes de horarios, Grabadora IA y órdenes rápidas por voz (modelo rápido Gemini 3.5 Flash Lite).
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <form onSubmit={e => void handleSave(e)} style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <div style={{ position: 'relative', flex: '1 1 240px', minWidth: 0 }}>
+          <input
+            type={showKey ? 'text' : 'password'}
+            value={draftKey}
+            onChange={e => setDraftKey(e.target.value)}
+            placeholder={configured ? 'Pegar nueva clave para reemplazar la actual…' : 'AIza… (clave API de Google AI Studio)'}
+            aria-label="Clave API de Google Gemini"
+            autoComplete="off"
+            style={{
+              width: '100%',
+              height: 34,
+              padding: '0 36px 0 11px',
+              borderRadius: 8,
+              border: '1px solid var(--line)',
+              background: 'var(--surface-1)',
+              color: 'var(--ink)',
+              fontSize: 12.5,
+              fontFamily: 'var(--font-mono)',
+              boxSizing: 'border-box',
+            }}
+          />
+          <button
+            type="button"
+            aria-label={showKey ? 'Ocultar clave API' : 'Mostrar clave API'}
+            onClick={() => setShowKey(v => !v)}
+            style={{
+              position: 'absolute',
+              right: 6,
+              top: '50%',
+              transform: 'translateY(-50%)',
+              width: 26,
+              height: 26,
+              border: 0,
+              borderRadius: 6,
+              background: 'transparent',
+              color: 'var(--ink-3)',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              cursor: 'pointer',
+            }}
+          >
+            {showKey ? <EyeOff size={14} /> : <Eye size={14} />}
+          </button>
+        </div>
+
+        <button
+          type="submit"
+          data-ui-control=""
+          className="btn-primary"
+          disabled={busy || draftKey.trim().length < 8}
+          style={{ height: 34, padding: '0 14px', fontSize: 12, fontWeight: 600 }}
+        >
+          {busy ? 'Guardando…' : configured ? 'Actualizar clave' : 'Guardar clave'}
+        </button>
+
+        {configured && (
+          <button
+            type="button"
+            data-ui-control=""
+            className="btn-secondary"
+            disabled={busy}
+            onClick={() => void handleRemove()}
+            style={{ height: 34, padding: '0 12px', fontSize: 12, color: '#EF4444' }}
+          >
+            Quitar clave
+          </button>
+        )}
+      </form>
+    </div>
+  );
+}
 
 function Toggle({ checked, onChange, label, desc }: { checked: boolean; onChange: (v: boolean) => void; label: string; desc: string }) {
   return (
@@ -283,11 +464,11 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
     triggerCalendarSync, importGoogleEvents, syncCalendarTwoWay, syncTasksTwoWay,
     triggerTasksSync, importGoogleTasks, loadGoogleProfile,
     importClassroomCourses, importClassroomAssignments,
-    triggerDriveBackup, exportNotesToGoogleDoc, exportStatsToGoogleSheets,
+    triggerDriveBackup,
     events, tasks, notes, clearAllMusicData, addNotification, deleteCompletedTasks,
     exportMusicLibrary, importMusicLibrary,
     tracks, updateTrack, addTrack, courses, updateCourse, studySessions, plannedSessions, artists, playlists, setNavigateTo,
-  } = useAppSlice(["settings","updateSettings","googleConnected","setGoogleConnected","setCalendarSyncEnabled","lastCalendarSync","setLastCalendarSync","calendarSyncEnabled","triggerCalendarSync","importGoogleEvents","syncCalendarTwoWay","syncTasksTwoWay","triggerTasksSync","importGoogleTasks","loadGoogleProfile","importClassroomCourses","importClassroomAssignments","triggerDriveBackup","exportNotesToGoogleDoc","exportStatsToGoogleSheets","events","tasks","notes","clearAllMusicData","addNotification","deleteCompletedTasks","exportMusicLibrary","importMusicLibrary","tracks","updateTrack","addTrack","courses","updateCourse","studySessions","plannedSessions","artists","playlists","setNavigateTo"]);
+  } = useAppSlice(["settings","updateSettings","googleConnected","setGoogleConnected","setCalendarSyncEnabled","lastCalendarSync","setLastCalendarSync","calendarSyncEnabled","triggerCalendarSync","importGoogleEvents","syncCalendarTwoWay","syncTasksTwoWay","triggerTasksSync","importGoogleTasks","loadGoogleProfile","importClassroomCourses","importClassroomAssignments","triggerDriveBackup","events","tasks","notes","clearAllMusicData","addNotification","deleteCompletedTasks","exportMusicLibrary","importMusicLibrary","tracks","updateTrack","addTrack","courses","updateCourse","studySessions","plannedSessions","artists","playlists","setNavigateTo"]);
   const [pesoTick, setPesoTick] = useState(0);
 
   const [settingsSearch, setSettingsSearch] = useState('');
@@ -757,7 +938,11 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
   }, []);
 
 
-  const isGoogleAuthBusy = googleBusy === 'sign-in' || googleBusy === 'all-auth-1' || googleBusy === 'all-auth-2';
+  const isGoogleAuthBusy =
+    googleBusy === 'account' ||
+    googleBusy === 'sign-in' ||
+    googleBusy === 'all-auth-1' ||
+    googleBusy === 'all-auth-2';
 
   const handleCancelGoogleAuth = async () => {
     googleAuthCancelRef.current = true;
@@ -771,6 +956,23 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
       void handleCancelGoogleAuth();
     }
     setShowGoogleModal(false);
+  };
+
+  const handleAccountOnlySignIn = async () => {
+    if (googleBusy) return;
+    googleAuthCancelRef.current = false;
+    setGoogleBusy('account');
+    try {
+      await connectWestAccount('account');
+      if (googleAuthCancelRef.current) return;
+      setShowGoogleModal(false);
+      addNotification('Sesión iniciada con tu cuenta de Google en West', 'success');
+    } catch (error) {
+      if (googleAuthCancelRef.current || isWestAuthCancelled(error)) return;
+      addNotification(String(error instanceof Error ? error.message : error), 'error');
+    } finally {
+      setGoogleBusy(null);
+    }
   };
 
   const handleGoogleSignIn = async () => {
@@ -909,11 +1111,6 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
           const url = await triggerDriveBackup();
           if (url) { addNotification('Respaldo creado en Google Drive', 'success'); openGoogleUrl(url); }
           else addNotification('No se pudo crear el respaldo en Drive', 'error');
-          break;
-        }
-        case 'docs': {
-          const url = await exportNotesToGoogleDoc();
-          openGoogleUrl(url);
           break;
         }
         case 'profile': {
@@ -1176,24 +1373,20 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
                       {googleConnected ? <span className="west-yt-connected-pill">Servicios conectados</span> : (
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                           {account.workspaceLinked && !account.hydrating && (!account.workspaceCanRefresh || account.refreshEndpointMissing) && <span className="west-yt-renew-pill">Renovar acceso</span>}
-                          {!account.youtubeReady && !account.workspaceLinked && (
+                          {!account.connected && (
                             <button
                               data-ui-control=""
                               className="btn-primary"
-                              onClick={() => void handleConnectAllGoogle()}
+                              onClick={() => void handleAccountOnlySignIn()}
                               disabled={!!googleBusy}
                               style={{ height: 30, minHeight: 30, fontSize: 12 }}
                             >
-                              {googleBusy === 'all-auth-1'
-                                ? 'Paso 1/2: Google…'
-                                : googleBusy === 'all-auth-2'
-                                  ? 'Paso 2/2: YouTube…'
-                                  : 'Conectar Google + YouTube'}
+                              {googleBusy === 'account' ? 'Esperando a Google…' : 'Conectar con Google'}
                             </button>
                           )}
                           <button
                             data-ui-control=""
-                            className={account.youtubeReady || account.workspaceLinked ? 'btn-primary' : 'btn-secondary'}
+                            className={account.connected ? 'btn-primary' : 'btn-secondary'}
                             onClick={() => void handleGoogleSignIn()}
                             disabled={!!googleBusy}
                             style={{ height: 30, minHeight: 30, fontSize: 12 }}
@@ -1203,11 +1396,24 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
                               : account.workspaceCanRefresh && !account.refreshEndpointMissing
                                 ? 'Sincronizar Google'
                                 : account.workspaceLinked
-                                  ? 'Renovar Google'
-                                  : account.connected
-                                    ? 'Autorizar Google'
-                                    : 'Solo Google'}
+                                  ? 'Renovar servicios'
+                                  : 'Autorizar servicios de Google'}
                           </button>
+                          {!account.youtubeReady && !account.workspaceLinked && (
+                            <button
+                              data-ui-control=""
+                              className="btn-secondary"
+                              onClick={() => void handleConnectAllGoogle()}
+                              disabled={!!googleBusy}
+                              style={{ height: 30, minHeight: 30, fontSize: 12 }}
+                            >
+                              {googleBusy === 'all-auth-1'
+                                ? 'Paso 1/2: Google…'
+                                : googleBusy === 'all-auth-2'
+                                  ? 'Paso 2/2: YouTube…'
+                                  : 'Google + YouTube'}
+                            </button>
+                          )}
                           {isGoogleAuthBusy && (
                             <button
                               type="button"
@@ -1406,7 +1612,7 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
                           <div style={{ minWidth: 0 }}>
                             <h3 style={{ fontSize: 14.5, fontWeight: 600, color: 'var(--ink)', margin: 0 }}>Cuenta y servicios de Google</h3>
                             <p style={{ fontSize: 12, color: 'var(--ink-3)', margin: '2px 0 0', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                              {googleLinked ? accountLabel : 'Calendar, Tasks, Classroom, Drive y Docs'}
+                              {googleLinked ? accountLabel : 'Calendar, Tasks, Classroom y Drive'}
                             </p>
                           </div>
                         </div>
@@ -1524,6 +1730,9 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
 
                 {/* Red y proxy de Música */}
                 <MusicConnectionSettings />
+
+                {/* Clave API de Google Gemini para Horario IA y Grabadora */}
+                <GeminiApiKeyCard onNotify={addNotification} />
 
                 {/* Charvis IA — Próximamente */}
                 <div className="bento-card" data-settings-title="Charvis IA" style={{ padding: '18px 22px', border: '1px solid var(--border-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 14, flexWrap: 'wrap', opacity: 0.78 }}>
@@ -1899,7 +2108,7 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
                   <h3 style={{ margin: '0 0 12px', fontSize: 14 }}>Letras sincronizadas</h3>
                   <div role="group" aria-label="Iluminación de la letra" style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                     {([['phrase', 'Frase por frase'], ['word', 'Palabra por palabra'], ['character', 'Carácter por carácter']] as const).map(([mode, label]) => {
-                      const active = (settings.lyricsHighlightMode || 'character') === mode;
+                      const active = (settings.lyricsHighlightMode || 'word') === mode;
                       return <button key={mode} type="button" aria-pressed={active} className={active ? 'btn-primary' : 'btn-secondary'} onClick={() => updateSettings({ lyricsHighlightMode: mode })}>{label}</button>;
                     })}
                   </div>
@@ -2623,15 +2832,23 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
                 </button>
               </div>
             ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                <p style={{ fontSize: 12.5, color: 'var(--text-tertiary)', lineHeight: 1.5, margin: 0 }}>
-                  Conecta tu cuenta de Google para usar tu identidad en West.
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <p style={{ fontSize: 12.5, color: 'var(--text-tertiary)', lineHeight: 1.5, margin: '0 0 4px' }}>
+                  Elige iniciar sesión solo con tu perfil de West o autorizar también Calendar, Tasks, Classroom y Drive.
                 </p>
-                <button data-ui-control="" className="btn-primary" disabled={!!googleBusy} onClick={handleGoogleSignIn} style={{ width: '100%', height: 36, fontSize: 12.5, fontWeight: 600, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+                {!account.connected && (
+                  <button data-ui-control="" className="btn-primary" disabled={!!googleBusy} onClick={() => void handleAccountOnlySignIn()} style={{ width: '100%', height: 36, fontSize: 12.5, fontWeight: 600, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+                    <svg viewBox="0 0 24 24" style={{ width: 16, height: 16 }}>
+                      <path fill="currentColor" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.1z"/>
+                    </svg>
+                    {googleBusy === 'account' ? 'Esperando a Google…' : 'Conectar con Google (solo cuenta)'}
+                  </button>
+                )}
+                <button data-ui-control="" className={account.connected ? 'btn-primary' : 'btn-secondary'} disabled={!!googleBusy} onClick={() => void handleGoogleSignIn()} style={{ width: '100%', height: 36, fontSize: 12.5, fontWeight: 600, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
                   <svg viewBox="0 0 24 24" style={{ width: 16, height: 16 }}>
                     <path fill="currentColor" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.1z"/>
                   </svg>
-                  {googleBusy === 'sign-in' ? 'Esperando a Google…' : 'Iniciar sesión con Google'}
+                  {googleBusy === 'sign-in' ? 'Esperando a Google…' : 'Autorizar servicios de Google'}
                 </button>
                 {isGoogleAuthBusy && (
                   <button

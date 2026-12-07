@@ -6,6 +6,7 @@ import { youtubeLink } from '../../lib/mediaSource';
 import { extractYouTubeId } from '../../lib/ytEngine';
 import { findPublicYouTubeCopy } from '../../lib/youtubePlayback';
 import { extractArtistAndTitleFromYouTube } from '../../lib/trackMetadataEnrich';
+import { cleanMusicDisplayText } from '../../lib/textSanitize';
 import toast from 'react-hot-toast';
 
 const unavailableSource = /(?:video (?:is )?(?:unavailable|private|removed)|private video|this video has been removed)/i;
@@ -16,6 +17,8 @@ export default function MediaDownloadBridge() {
   const [listening, setListening] = useState<'waiting' | 'ready' | 'failed'>('waiting');
   const started = useRef<string | null>(null);
   const retried = useRef(new Set<string>());
+  const recordedFiles = useRef(new Set<string>());
+  const recordedDownloads = useRef(new Set<string>());
   const retrySearch = useRef<AbortController | null>(null);
 
   const start = async (job: DownloadItem, url = job.url) => {
@@ -39,14 +42,21 @@ export default function MediaDownloadBridge() {
         const job = state.downloadQueue.find(item => item.id === data.downloadId && item.status === 'downloading');
         if (data.type !== 'completed' || !job) return;
         state.recordDownloadFile(job.id, data.file);
-        window.dispatchEvent(new CustomEvent('west:download-recorded', { detail: 1 }));
+        const fileKey = `${job.id}|${data.file}`;
+        if (!recordedFiles.current.has(fileKey)) {
+          recordedFiles.current.add(fileKey);
+          recordedDownloads.current.add(job.id);
+          window.dispatchEvent(new CustomEvent('west:download-recorded', { detail: 1 }));
+        }
         if (job.format === 'mp4') return;
         const existing = state.tracks.find(track => track.url === job.url || track.localAudioPath === data.file);
         if (existing) void state.updateTrack(existing.id, { localAudioPath: data.file, librarySaved: true }, true);
         else {
           const parsed = extractArtistAndTitleFromYouTube(job.title, job.artist);
           state.addTrack({
-            title: parsed.title, artist: parsed.artist, duration: job.duration || 0,
+            title: cleanMusicDisplayText(parsed.title) || 'Sin título',
+            artist: cleanMusicDisplayText(parsed.artist) || 'Artista desconocido',
+            duration: job.duration || 0,
             source: youtubeLink(job.url) ? 'youtube' : 'local', url: youtubeLink(job.url) ? job.url : data.file,
             localAudioPath: data.file, coverUrl: job.thumbnail, isFavorite: false, listenedTime: 0,
           });
@@ -60,8 +70,17 @@ export default function MediaDownloadBridge() {
           const current = snapshot();
           if (!current.downloadQueue.some(item => item.id === job.id && item.status === 'downloading')) return;
           current.updateDownloadStatus(job.id, data.success ? 'completed' : 'error', data.errorMessage);
-          if (data.success && !current.downloadQueue.some(item => item.id !== job.id && item.status === 'queued')) {
-            toast.success('Descarga completada');
+          if (data.success) {
+            if (!recordedDownloads.current.has(job.id)) {
+              recordedDownloads.current.add(job.id);
+              window.dispatchEvent(new CustomEvent('west:download-recorded', { detail: 1 }));
+            }
+            if (!current.downloadQueue.some(item => item.id !== job.id && item.status === 'queued')) {
+              toast.success('Descarga completada');
+            }
+          } else {
+            const msg = data.errorMessage || 'No se pudo completar la descarga.';
+            current.addNotification(`Error al descargar "${job.title}": ${msg}`, 'error');
           }
         };
         if (data.success || job.type !== 'video' || job.outputFile || !youtubeLink(job.url) ||
@@ -104,7 +123,9 @@ export default function MediaDownloadBridge() {
         void start(active).catch(error => {
           const state = snapshot();
           if (state.downloadQueue.some(job => job.id === active.id && job.status === 'downloading')) {
-            state.updateDownloadStatus(active.id, 'error', String(error).slice(0, 300));
+            const msg = String(error).slice(0, 300);
+            state.updateDownloadStatus(active.id, 'error', msg);
+            state.addNotification(`Error al descargar "${active.title}": ${msg.slice(0, 180)}`, 'error');
           }
         });
       }

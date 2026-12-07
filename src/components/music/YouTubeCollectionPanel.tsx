@@ -8,7 +8,7 @@ import { openUrl } from '@tauri-apps/plugin-opener';
 import { isTauri } from '@tauri-apps/api/core';
 import toast from 'react-hot-toast';
 import { useAppSlice, useAppSnapshot } from '../../store/AppContext';
-import { artistKey } from '../../lib/artistIdentity';
+import { artistKey, savedArtistMatches } from '../../lib/artistIdentity';
 import { recordRecentMusicPlay, sequentialContextOrder } from '../../lib/musicRadio';
 import {
   browseYouTube, cancelWestAccountConnect, connectWestAccount, isWestAuthCancelled,
@@ -32,6 +32,7 @@ import {
   isJunkUploaderArtist,
 } from '../../lib/trackMetadataEnrich';
 import { SmoothArtworkImage } from './SongArtwork';
+import CatalogSongArtwork from './CatalogSongArtwork';
 import { YouTubeMusicMark } from './YouTubeAccountSettings';
 
 type YouTubeTab = 'favorites' | 'lists' | 'artists' | 'discover';
@@ -290,11 +291,11 @@ export default function YouTubeCollectionPanel({ view: initialView, onSettings }
   const canSyncPersonal = Boolean(account.youtubeReady || account.youtubeCanRefresh);
   const snapshot = useAppSnapshot();
   const {
-    tracks, playlists, artists: savedArtists, trackHistory, playCounts,
+    hydrated, tracks, playlists, artists: savedArtists, trackHistory, playCounts,
     addTrack, updateTrack, addPlaylist, updatePlaylist, addArtist, playTrack,
     setQueueSource, setMusicQueue, addToUpNext, resetMusicCycle, currentTrackId, isPlayingMusic, repeatMode, settings,
   } = useAppSlice([
-    'tracks', 'playlists', 'artists', 'trackHistory', 'playCounts',
+    'hydrated', 'tracks', 'playlists', 'artists', 'trackHistory', 'playCounts',
     'addTrack', 'updateTrack', 'addPlaylist', 'updatePlaylist', 'addArtist', 'playTrack',
     'setQueueSource', 'setMusicQueue', 'addToUpNext', 'resetMusicCycle', 'currentTrackId', 'isPlayingMusic', 'repeatMode', 'settings',
   ]);
@@ -530,18 +531,22 @@ export default function YouTubeCollectionPanel({ view: initialView, onSettings }
   const savedArtistKeys = useMemo(() => {
     const ids = new Set<string>();
     const names = new Set<string>();
+    const namesWithoutId = new Set<string>();
     for (const art of savedArtists) {
       if (art.catalogId) ids.add(art.catalogId);
       const k = artistKey(art.name);
-      if (k) names.add(k);
+      if (k) {
+        names.add(k);
+        if (!art.catalogId) namesWithoutId.add(k);
+      }
     }
-    return { ids, names };
+    return { ids, names, namesWithoutId };
   }, [savedArtists]);
 
   const isArtistSavedInWest = useCallback((item: { channelId?: string; name: string }) => {
     if (item.channelId && savedArtistKeys.ids.has(item.channelId)) return true;
     const k = artistKey(item.name);
-    return Boolean(k && savedArtistKeys.names.has(k));
+    return item.channelId ? savedArtistKeys.namesWithoutId.has(k) : savedArtistKeys.names.has(k);
   }, [savedArtistKeys]);
 
   const artists = useMemo(() => {
@@ -618,10 +623,7 @@ export default function YouTubeCollectionPanel({ view: initialView, onSettings }
     const name = cleanChannelArtist(item.channel || item.title);
     if (!name || name === 'YouTube Music') return false;
     const liveArtists = snapshot().artists;
-    const key = artistKey(name);
-    const exists = liveArtists.some(
-      a => (item.channelId && a.catalogId === item.channelId) || (key && artistKey(a.name) === key)
-    );
+    const exists = liveArtists.some(artist => savedArtistMatches(artist, name, item.channelId));
     if (exists) return false;
     addArtist(name, item.thumbnail || undefined, item.channelId || undefined);
     if (!silent) toast.success(`«${name}» guardado en Artistas.`);
@@ -670,7 +672,12 @@ export default function YouTubeCollectionPanel({ view: initialView, onSettings }
   const importVisibleArtists = () => {
     if (!artists.length) return;
     let added = 0;
+    const batchSeen = new Set<string>();
     for (const art of artists) {
+      const name = cleanChannelArtist(art.channel || art.title);
+      const batchKey = art.channelId || artistKey(name);
+      if (!batchKey || batchSeen.has(batchKey)) continue;
+      batchSeen.add(batchKey);
       if (saveArtistToWest(art, true)) added++;
     }
     toast.success(
@@ -730,7 +737,12 @@ export default function YouTubeCollectionPanel({ view: initialView, onSettings }
       let artistsAdded = 0;
       if (artRes.status === 'fulfilled') {
         writeYtCache(`artists:::${musicOnly ?? 1}`, { items: artRes.value.items, next: artRes.value.next, ts: Date.now() });
+        const batchSeen = new Set<string>();
         for (const art of artRes.value.items) {
+          const name = cleanChannelArtist(art.channel || art.title);
+          const batchKey = art.channelId || artistKey(name);
+          if (!batchKey || batchSeen.has(batchKey)) continue;
+          batchSeen.add(batchKey);
           if (saveArtistToWest(art, true)) artistsAdded++;
         }
       }
@@ -890,11 +902,6 @@ export default function YouTubeCollectionPanel({ view: initialView, onSettings }
     const isPlayingThis = isCurrent && isPlayingMusic;
     const isSaved = savedByYtId.has(item.id);
     const durText = fmtDur(item.duration);
-    const cardSources = [
-      getCachedOfficialArtwork(titleText, artistText, item.duration) || '',
-      item.thumbnail || '',
-      `https://i.ytimg.com/vi/${item.id}/hqdefault.jpg`,
-    ].filter(Boolean);
     return (
       <article
         key={item.id}
@@ -909,7 +916,7 @@ export default function YouTubeCollectionPanel({ view: initialView, onSettings }
             aria-label={`Reproducir ${titleText}`}
             onClick={() => playFromPool(songs, item, queueLabel)}
           >
-            <SmoothArtworkImage sources={cardSources} rejectTinyYt fallback={<Music2 size={28} />} />
+            <CatalogSongArtwork title={titleText} artist={artistText} cover={item.thumbnail} duration={item.duration} youtube size={28} />
             <span className="west-yt-card-scrim" aria-hidden="true">
               <span className="west-yt-card-play">
                 {isPlayingThis ? <Pause size={18} fill="currentColor" /> : <Play size={18} fill="currentColor" style={{ marginLeft: 1 }} />}
@@ -1095,7 +1102,7 @@ export default function YouTubeCollectionPanel({ view: initialView, onSettings }
       {list && (
         <div className="west-yt-playlist-hero">
           <span className="west-yt-hero-art">
-            {list.thumbnail ? <img src={list.thumbnail} alt="" referrerPolicy="no-referrer" /> : <ListMusic size={34} />}
+            <SmoothArtworkImage sources={list.thumbnail ? [list.thumbnail] : []} fallback={<ListMusic size={34} />} />
           </span>
           <div className="west-yt-hero-copy">
             <span className="west-yt-hero-kicker"><YouTubeMusicMark size={13} /> Lista de YouTube Music</span>
@@ -1159,7 +1166,7 @@ export default function YouTubeCollectionPanel({ view: initialView, onSettings }
           </button>
           <div className="west-yt-playlist-hero">
             <span className="west-yt-hero-art">
-              {exploreAlbum.cover ? <img src={exploreAlbum.cover} alt="" referrerPolicy="no-referrer" /> : <Disc3 size={34} />}
+              <SmoothArtworkImage sources={exploreAlbum.cover ? [exploreAlbum.cover] : []} fallback={<Disc3 size={34} />} />
             </span>
             <div className="west-yt-hero-copy">
               <span className="west-yt-hero-kicker"><YouTubeMusicMark size={13} /> {exploreAlbum.kind === 'album' ? 'Álbum en YouTube Music' : 'Lista de YouTube Music'}</span>
@@ -1207,7 +1214,7 @@ export default function YouTubeCollectionPanel({ view: initialView, onSettings }
                     >
                       <span className="west-yt-index" aria-hidden="true">{idx + 1}</span>
                       <span className="west-youtube-thumb">
-                        <SmoothArtworkImage sources={[song.cover]} rejectTinyYt fallback={<Music2 size={18} />} />
+                        <CatalogSongArtwork title={song.title} artist={song.artist} cover={song.cover} duration={song.duration} youtube size={18} />
                         <span className="west-yt-thumb-play" aria-hidden="true"><Play size={15} fill="currentColor" /></span>
                       </span>
                       <span className="west-yt-meta">
@@ -1266,7 +1273,7 @@ export default function YouTubeCollectionPanel({ view: initialView, onSettings }
               {exploreMoodData.playlists.map(pl => (
                 <button key={pl.id} type="button" className="west-yt-playlist-card" onClick={() => void openExploreAlbum(pl)}>
                   <span className="west-yt-playlist-cover">
-                    {pl.cover ? <img loading="lazy" src={pl.cover} alt="" referrerPolicy="no-referrer" /> : <ListMusic size={28} />}
+                    <SmoothArtworkImage sources={pl.cover ? [pl.cover] : []} fallback={<ListMusic size={28} />} />
                     <span className="west-yt-card-scrim" aria-hidden="true">
                       <span className="west-yt-card-play"><ListMusic size={17} /></span>
                     </span>
@@ -1422,7 +1429,7 @@ export default function YouTubeCollectionPanel({ view: initialView, onSettings }
                 }}
               >
                 <span className="west-yt-playlist-cover">
-                  {item.thumbnail ? <img loading="lazy" src={item.thumbnail} alt="" referrerPolicy="no-referrer" /> : <ListMusic size={28} />}
+                  <SmoothArtworkImage sources={item.thumbnail ? [item.thumbnail] : []} fallback={<ListMusic size={28} />} />
                   <span className="west-yt-card-scrim" aria-hidden="true">
                     <span className="west-yt-card-play"><ListMusic size={17} /></span>
                   </span>
@@ -1455,7 +1462,7 @@ export default function YouTubeCollectionPanel({ view: initialView, onSettings }
                   }}
                 >
                   <span className="west-yt-artist-avatar">
-                    {item.thumbnail ? <img loading="lazy" src={item.thumbnail} alt="" referrerPolicy="no-referrer" /> : <Music2 size={26} />}
+                    <SmoothArtworkImage sources={item.thumbnail ? [item.thumbnail] : []} fallback={<Music2 size={26} />} />
                   </span>
                   <strong title={artistText}>{artistText}</strong>
                   <small>YouTube Music</small>
@@ -1464,7 +1471,7 @@ export default function YouTubeCollectionPanel({ view: initialView, onSettings }
                   <button
                     type="button"
                     className="btn-secondary west-yt-artist-save"
-                    disabled={inWest}
+                    disabled={!hydrated || inWest}
                     onClick={() => saveArtistToWest(item)}
                   >
                     {inWest ? <><UserCheck size={13} /> En Artistas</> : <><UserPlus size={13} /> Guardar</>}
@@ -1498,11 +1505,6 @@ export default function YouTubeCollectionPanel({ view: initialView, onSettings }
             const isCurrent = !!mappedTrackId && mappedTrackId === currentTrackId;
             const isSaved = savedByYtId.has(item.id);
             const durText = fmtDur(item.duration);
-            const rowSources = [
-              getCachedOfficialArtwork(titleText, artistText, item.duration) || '',
-              item.thumbnail || '',
-              `https://i.ytimg.com/vi/${item.id}/hqdefault.jpg`,
-            ].filter(Boolean);
             return (
               <div key={item.id} className="west-yt-row" data-current={isCurrent || undefined}>
                 <button
@@ -1512,7 +1514,7 @@ export default function YouTubeCollectionPanel({ view: initialView, onSettings }
                 >
                   <span className="west-yt-index" aria-hidden="true">{idx + 1}</span>
                   <span className="west-youtube-thumb">
-                    <SmoothArtworkImage sources={rowSources} rejectTinyYt fallback={<Music2 size={18} />} />
+                    <CatalogSongArtwork title={titleText} artist={artistText} cover={item.thumbnail} duration={item.duration} youtube size={18} />
                     <span className="west-yt-thumb-play" aria-hidden="true"><Play size={15} fill="currentColor" /></span>
                   </span>
                   <span className="west-yt-meta">

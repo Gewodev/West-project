@@ -1,11 +1,12 @@
 import { useAppSlice } from '../../store/AppContext';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Bell, X, Info, CheckCircle2, AlertCircle, Download, RefreshCw, Loader2 } from 'lucide-react';
+import { Bell, X, Info, CheckCircle2, AlertCircle, Download, RefreshCw, Loader2, Flag } from 'lucide-react';
 import { format } from 'date-fns';
 import { fmtClock } from '../../store/AppContext';
 import { updaterStore, openUpdateDialog } from '../../lib/updaterStore';
 import { applyUpdate, relaunchApp } from '../../lib/appUpdate';
+import { openQuickReport } from '../../lib/quickReport';
 import WestLogo from './WestLogo';
 
 export default function NotificationBell({ compact = false }: { compact?: boolean } = {}) {
@@ -190,15 +191,36 @@ export default function NotificationBell({ compact = false }: { compact?: boolea
                           <span>{busy ? 'Actualizando…' : n.action.label}</span>
                         </button>
                       )}
-                      <time>
-                        {(() => {
-                          try {
-                            return fmtClock(format(new Date(n.timestamp), 'HH:mm'), settings.timeFormat);
-                          } catch {
-                            return '—';
-                          }
-                        })()}
-                      </time>
+                      <div className="notification-item-footer">
+                        <time>
+                          {(() => {
+                            try {
+                              return fmtClock(format(new Date(n.timestamp), 'HH:mm'), settings.timeFormat);
+                            } catch {
+                              return '—';
+                            }
+                          })()}
+                        </time>
+                        {n.type === 'error' && (
+                          <button
+                            type="button"
+                            className="notification-report-btn"
+                            aria-label={`Reportar error: ${n.message}`}
+                            onClick={() => {
+                              setOpen(false);
+                              requestAnimationFrame(() => {
+                                void openQuickReport({
+                                  kind: 'problem',
+                                  errorMessage: n.message,
+                                });
+                              });
+                            }}
+                          >
+                            <Flag size={10.5} />
+                            <span>Reportar</span>
+                          </button>
+                        )}
+                      </div>
                     </div>
                     <button
                       type="button"

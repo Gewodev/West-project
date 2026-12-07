@@ -122,7 +122,7 @@ export default function WindowTitleBar({ title }: WindowTitleBarProps) {
     import('@tauri-apps/api/window')
       .then(async ({ getCurrentWindow }) => {
         const win = getCurrentWindow();
-        if (await win.isFullscreen()) {
+        if (windowFullscreen.getSnapshot().active) {
           await windowFullscreen.exit();
           return;
         }

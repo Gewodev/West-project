@@ -9,6 +9,7 @@ import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import { isTauri } from './tauri';
 import { getAllTracksMetadata, saveTrackMetadata, unmarkDeletedTrackIds } from './musicDb';
 import { safeSet } from './safeStorage';
+import { parseSavedArtists, persistSavedArtists, SAVED_ARTISTS_KEY } from './savedArtists';
 import type { Track } from '../store/AppContext';
 
 const STATE_KEY = 'owa_studio_data';
@@ -93,7 +94,7 @@ export async function collectBackup(): Promise<OwaBackupFile> {
     format: 'owa-studio-backup',
     version: 2,
     exportedAt: new Date().toISOString(),
-    appVersion: '6.39.0',
+    appVersion: '6.50.0',
     localStorage: localEntries,
     idb: idbValue !== null && idbValue !== undefined ? { key: STATE_KEY, value: idbValue } : null,
     plannerV3,
@@ -141,6 +142,7 @@ export async function applyBackup(backup: OwaBackupFile): Promise<{ ok: boolean;
   try { sessionStorage.setItem(RESTORE_MARKER, '1'); } catch { /* noop */ }
   const ls = backup.localStorage || {};
   for (const [k, v] of Object.entries(ls)) {
+    if (k === SAVED_ARTISTS_KEY) continue;
     // safeSet con auto-liberación: con la cuota llena el setItem crudo fallaba
     // en silencio y el planificador quedaba sin sus eventos (solo se veían
     // las tareas, que viajan por IDB). Compat v1: misma lectura.
@@ -199,6 +201,8 @@ export async function applyBackup(backup: OwaBackupFile): Promise<{ ok: boolean;
   } else if (backup.idb) {
     try { await set(backup.idb.key, backup.idb.value); } catch { /* noop */ }
   }
+  const restoredArtists = parseSavedArtists(ls[SAVED_ARTISTS_KEY])?.data ?? mergedState?.artists;
+  if (Array.isArray(restoredArtists)) persistSavedArtists(restoredArtists);
   // Música: UPSERT por ID (el respaldo manda: actualiza nombre/artista/portada
   // si el ID ya existe, agrega si es nuevo; nunca borra ni duplica).
   // Respaldos viejos sin musicTracks se saltan este paso sin errores.

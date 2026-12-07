@@ -20,6 +20,7 @@ import { open as openFileDialog } from '@tauri-apps/plugin-dialog';
 import { fmtClock, useAppSlice } from '../../store/AppContext';
 import { parseScheduleImagePathWithAi, parseScheduleImageWithAi } from '../../lib/westAi';
 import WestTimePicker from './WestTimePicker';
+import ScheduleImportPreviewModal from './ScheduleImportPreviewModal';
 import './study-workspace.css';
 import WestSelect from './WestSelect';
 import {
@@ -30,52 +31,23 @@ import {
   SCHEDULE_BLOCK_COLORS,
   SCHEDULE_PROMPT_TEMPLATE,
   SCHEDULE_STORE_EVENT,
+  applyScheduleImportWithCourses,
+  compressScheduleImageDataUrl,
   hydrateScheduleStoreFromBackup,
   loadScheduleStore,
   parseScheduleJsonImport,
   parseTimeToMinutes,
   saveScheduleStore,
+  setActiveScheduleProfile,
+  type ParsedScheduleImportResult,
   type ScheduleBlock,
   type ScheduleProfile,
   type ScheduleStoreState,
   type ScheduleTemporalities,
 } from '../../lib/scheduleProfiles';
 
-function compressImageToDataUrl(file: File, maxW = 640): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error('No se pudo leer la imagen.'));
-    reader.onload = () => {
-      const src = String(reader.result || '');
-      const img = new Image();
-      img.onerror = () => resolve(src);
-      img.onload = () => {
-        const scale = Math.min(1, maxW / Math.max(1, img.width));
-        const w = Math.max(1, Math.round(img.width * scale));
-        const h = Math.max(1, Math.round(img.height * scale));
-        const canvas = document.createElement('canvas');
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          resolve(src);
-          return;
-        }
-        ctx.drawImage(img, 0, 0, w, h);
-        try {
-          resolve(canvas.toDataURL('image/jpeg', 0.8));
-        } catch {
-          resolve(src);
-        }
-      };
-      img.src = src;
-    };
-    reader.readAsDataURL(file);
-  });
-}
-
 export default function ScheduleManagerSettings() {
-  const { courses, settings } = useAppSlice(['courses', 'settings']);
+  const { courses, settings, addCourse } = useAppSlice(['courses', 'settings', 'addCourse']);
   const [store, setStore] = useState<ScheduleStoreState>(() => loadScheduleStore());
   const storeRef = useRef<ScheduleStoreState>(store);
   storeRef.current = store;
@@ -95,6 +67,7 @@ export default function ScheduleManagerSettings() {
   const [pasteError, setPasteError] = useState<string | null>(null);
   const [copiedPrompt, setCopiedPrompt] = useState(false);
   const [extractingImage, setExtractingImage] = useState(false);
+  const [aiPreview, setAiPreview] = useState<Extract<ParsedScheduleImportResult, { ok: true }> | null>(null);
   const scheduleImageInputRef = useRef<HTMLInputElement>(null);
 
   // Add / Edit block form
@@ -232,7 +205,7 @@ export default function ScheduleManagerSettings() {
   };
 
   const handlePasteImport = () => {
-    const res = parseScheduleJsonImport(pasteDraft);
+    const res = parseScheduleJsonImport(pasteDraft, courses);
     if (!res.ok) {
       setPasteError(res.error);
       return;
@@ -250,7 +223,7 @@ export default function ScheduleManagerSettings() {
   };
 
   const applyParsedScheduleResult = (parsed: unknown, toastId: string) => {
-    const res = parseScheduleJsonImport(JSON.stringify(parsed));
+    const res = parseScheduleJsonImport(JSON.stringify(parsed), courses);
     if (!res.ok) {
       setPasteDraft(JSON.stringify(parsed, null, 2));
       setPasteOpen(true);
@@ -258,25 +231,22 @@ export default function ScheduleManagerSettings() {
       toast.error(res.error, { id: toastId });
       return;
     }
-    const normalizedBlocks: ScheduleBlock[] = res.blocks.map(blk => {
-      const lowerTitle = blk.title.trim().toLowerCase();
-      const matched = courses.find(
-        c =>
-          c.name.trim().toLowerCase() === lowerTitle ||
-          lowerTitle.includes(c.name.trim().toLowerCase()) ||
-          c.name.trim().toLowerCase().includes(lowerTitle),
-      );
-      return matched
-        ? { ...blk, courseId: matched.id, color: matched.color || blk.color }
-        : blk;
+    toast.success(`Se detectaron ${res.blocks.length} bloques. Revisa antes de aplicar.`, { id: toastId });
+    setAiPreview(res);
+  };
+
+  const confirmAiPreview = (createMissingCourses: boolean) => {
+    if (!aiPreview) return;
+    const applied = applyScheduleImportWithCourses(aiPreview, {
+      createMissingCourses,
+      addCourse,
     });
-    updateActiveProfile(p => ({
-      ...p,
-      name: res.name || p.name,
-      blocks: normalizedBlocks,
-      temporalities: res.temporalities || p.temporalities || { ...DEFAULT_TEMPORALITIES },
-    }));
-    toast.success(`Horario generado (${normalizedBlocks.length} bloques sincronizados)`, { id: toastId });
+    storeRef.current = applied.savedStore;
+    setStore(applied.savedStore);
+    setLastSavedAt(Date.now());
+    setAiPreview(null);
+    const coursesNote = applied.createdCourseCount > 0 ? ` y ${applied.createdCourseCount} cursos creados` : '';
+    toast.success(`Horario importado (${applied.blocks.length} bloques${coursesNote})`);
   };
 
   const handlePickScheduleImage = async () => {
@@ -317,7 +287,13 @@ export default function ScheduleManagerSettings() {
     setPasteError(null);
     const toastId = toast.loading('Analizando imagen de horario…');
     try {
-      const dataUrl = await compressImageToDataUrl(file, 1400);
+      const fileSrc = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error('No se pudo leer la imagen.'));
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.readAsDataURL(file);
+      });
+      const dataUrl = await compressScheduleImageDataUrl(fileSrc, 1600, 0.86);
       const parsed = await parseScheduleImageWithAi(dataUrl, courses);
       applyParsedScheduleResult(parsed, toastId);
     } catch (err) {
@@ -419,6 +395,20 @@ export default function ScheduleManagerSettings() {
     if (editingBlockId === blockId) resetBlockForm();
   };
 
+  const compressImageFile = (file: File, maxW: number) =>
+    new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('No se pudo leer la imagen.'));
+      reader.onload = async () => {
+        if (typeof reader.result !== 'string') {
+          reject(new Error('Formato no válido.'));
+          return;
+        }
+        resolve(await compressScheduleImageDataUrl(reader.result, maxW));
+      };
+      reader.readAsDataURL(file);
+    });
+
   const handlePickBlockCover = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -428,7 +418,7 @@ export default function ScheduleManagerSettings() {
       return;
     }
     try {
-      const dataUrl = await compressImageToDataUrl(file, 640);
+      const dataUrl = await compressImageFile(file, 640);
       setFormCover(dataUrl);
     } catch {
       toast.error('No se pudo procesar la portada.');
@@ -440,7 +430,7 @@ export default function ScheduleManagerSettings() {
     e.target.value = '';
     if (!file) return;
     try {
-      const dataUrl = await compressImageToDataUrl(file, 720);
+      const dataUrl = await compressImageFile(file, 720);
       updateActiveProfile(p => ({
         ...p,
         temporalities: {
@@ -597,7 +587,12 @@ export default function ScheduleManagerSettings() {
                 <button
                   type="button"
                   className="unstyled-btn"
-                  onClick={() => commit({ ...store, activeProfileId: p.id })}
+                  onClick={() => {
+                    const saved = setActiveScheduleProfile(p.id);
+                    storeRef.current = saved;
+                    setStore(saved);
+                    setLastSavedAt(Date.now());
+                  }}
                   style={{
                     fontSize: 12.5,
                     fontWeight: isActive ? 620 : 500,
@@ -1175,6 +1170,13 @@ export default function ScheduleManagerSettings() {
           </div>
         )}
       </div>
+      {aiPreview && (
+        <ScheduleImportPreviewModal
+          parsed={aiPreview}
+          onCancel={() => setAiPreview(null)}
+          onConfirm={confirmAiPreview}
+        />
+      )}
     </div>
   );
 }

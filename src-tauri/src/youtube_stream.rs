@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 
 const VISITOR_TTL: Duration = Duration::from_secs(1500);
 const VISIONOS_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
+const ANDROID_VR_UA: &str = "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip";
 const WEB_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 static VISITOR_CACHE: OnceLock<Mutex<Option<(Instant, String, String)>>> = OnceLock::new();
@@ -134,8 +135,8 @@ fn build_client(proxy_mode: Option<&str>, proxy_url: Option<&str>) -> Result<req
     }
     let builder = reqwest::Client::builder()
         .https_only(true)
-        .connect_timeout(Duration::from_secs(4))
-        .timeout(Duration::from_secs(8));
+        .connect_timeout(Duration::from_secs(3))
+        .timeout(Duration::from_secs(5));
     let client = crate::music_network::apply_proxy(builder, proxy_mode, proxy_url)?
         .build()
         .map_err(|e| format!("No se pudo preparar el cliente de YouTube: {e}"))?;
@@ -240,6 +241,49 @@ async fn request_visionos_player(
         .map_err(|e| format!("Respuesta JSON inválida desde YouTube: {e}"))
 }
 
+async fn request_android_vr_player(
+    client: &reqwest::Client,
+    video_id: &str,
+    visitor_data: &str,
+) -> Result<Value, String> {
+    let endpoint = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false";
+    let res = client
+        .post(endpoint)
+        .header("User-Agent", ANDROID_VR_UA)
+        .header("Origin", "https://www.youtube.com")
+        .header("Referer", "https://www.youtube.com/")
+        .header("X-Goog-Visitor-Id", visitor_data)
+        .header("X-YouTube-Client-Name", "28")
+        .header("X-YouTube-Client-Version", "1.61.48")
+        .json(&json!({
+            "videoId": video_id,
+            "context": {
+                "client": {
+                    "clientName": "ANDROID_VR",
+                    "clientVersion": "1.61.48",
+                    "deviceMake": "Oculus",
+                    "deviceModel": "Quest 3",
+                    "osName": "Android",
+                    "osVersion": "12L",
+                    "androidSdkVersion": 32,
+                    "hl": "es",
+                    "visitorData": visitor_data
+                }
+            },
+            "contentCheckOk": true,
+            "racyCheckOk": true
+        }))
+        .send()
+        .await
+        .map_err(|e| format!("Error de red consultando respaldo VR de YouTube: {e}"))?
+        .error_for_status()
+        .map_err(|e| format!("YouTube devolvió error HTTP en respaldo VR: {e}"))?;
+
+    res.json()
+        .await
+        .map_err(|e| format!("Respuesta JSON inválida desde respaldo VR de YouTube: {e}"))
+}
+
 async fn try_hosts_visionos(
     client: &reqwest::Client,
     video_id: &str,
@@ -269,6 +313,27 @@ async fn try_hosts_visionos(
             Err(err) => {
                 last_err = Some(err);
             }
+        }
+    }
+
+    match request_android_vr_player(client, video_id, visitor_data).await {
+        Ok(payload) => {
+            if let Some(stream_url) = select_best_audio_url(&payload) {
+                return Ok(stream_url);
+            }
+            if let Some(status) = payload["playabilityStatus"]["status"].as_str() {
+                if !status.is_empty() {
+                    last_status = status.to_string();
+                }
+            }
+            if let Some(reason) = payload["playabilityStatus"]["reason"].as_str() {
+                if !reason.trim().is_empty() {
+                    last_reason = reason.trim().to_string();
+                }
+            }
+        }
+        Err(err) => {
+            last_err = Some(err);
         }
     }
 

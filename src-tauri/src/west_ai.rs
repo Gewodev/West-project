@@ -4,6 +4,7 @@ use std::path::Path;
 use std::time::Duration;
 
 const GEMINI_MODEL: &str = "gemini-3.5-flash-lite";
+const GEMINI_FALLBACK_MODEL: &str = "gemini-2.5-flash-lite";
 const ALLOWED_ACTION_TYPES: &[&str] = &[
     "create_task",
     "update_task",
@@ -31,7 +32,7 @@ fn resolve_api_key(override_key: Option<&str>) -> Result<String, String> {
             return Ok(trimmed.to_string());
         }
     }
-    Err("Guarda tu clave de Google Gemini en la configuración de Charvis y vuelve a intentarlo.".into())
+    Err("Guarda tu clave de Google Gemini en Ajustes → Conexiones → Google Gemini IA y vuelve a intentarlo.".into())
 }
 
 fn infer_image_mime_from_path(path: &Path) -> &'static str {
@@ -76,28 +77,39 @@ fn extract_json_payload(raw: &str) -> Result<Value, String> {
     if let Ok(v) = serde_json::from_str::<Value>(trimmed) {
         return Ok(v);
     }
-    // Strip markdown code fences if present
-    let stripped = trimmed
-        .strip_prefix("```json")
-        .or_else(|| trimmed.strip_prefix("```JSON"))
-        .or_else(|| trimmed.strip_prefix("```"))
-        .unwrap_or(trimmed);
-    let stripped = stripped.strip_suffix("```").unwrap_or(stripped).trim();
-    if let Ok(v) = serde_json::from_str::<Value>(stripped) {
-        return Ok(v);
+    // Extract content inside any markdown code fence even if preceded/followed by prose
+    if let Some(fence_start) = trimmed.find("```") {
+        let after_ticks = &trimmed[fence_start + 3..];
+        let after_lang = after_ticks
+            .split_once('\n')
+            .map(|(_, rest)| rest)
+            .unwrap_or_else(|| {
+                after_ticks
+                    .strip_prefix("json")
+                    .or_else(|| after_ticks.strip_prefix("JSON"))
+                    .unwrap_or(after_ticks)
+            });
+        let inner = after_lang
+            .rsplit_once("```")
+            .map(|(content, _)| content)
+            .unwrap_or(after_lang)
+            .trim();
+        if let Ok(v) = serde_json::from_str::<Value>(inner) {
+            return Ok(v);
+        }
     }
     // Locate first balanced JSON object
-    if let (Some(start), Some(end)) = (stripped.find('{'), stripped.rfind('}')) {
+    if let (Some(start), Some(end)) = (trimmed.find('{'), trimmed.rfind('}')) {
         if end > start {
-            if let Ok(v) = serde_json::from_str::<Value>(&stripped[start..=end]) {
+            if let Ok(v) = serde_json::from_str::<Value>(&trimmed[start..=end]) {
                 return Ok(v);
             }
         }
     }
     // Locate first balanced JSON array
-    if let (Some(start), Some(end)) = (stripped.find('['), stripped.rfind(']')) {
+    if let (Some(start), Some(end)) = (trimmed.find('['), trimmed.rfind(']')) {
         if end > start {
-            if let Ok(v) = serde_json::from_str::<Value>(&stripped[start..=end]) {
+            if let Ok(v) = serde_json::from_str::<Value>(&trimmed[start..=end]) {
                 return Ok(v);
             }
         }
@@ -185,23 +197,18 @@ fn sanitize_voice_plan(mut parsed: Value) -> Value {
     }
 }
 
-async fn call_gemini_json(api_key: &str, body: Value) -> Result<Value, String> {
-    let url = format!(
-        "https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent"
-    );
-    let client = reqwest::Client::builder()
-        .https_only(true)
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(60))
-        .connect_timeout(Duration::from_secs(12))
-        .build()
-        .map_err(|_| "No se pudo inicializar el cliente de red.")?;
-
+async fn post_gemini_request(
+    client: &reqwest::Client,
+    api_key: &str,
+    model: &str,
+    body: &Value,
+) -> Result<(reqwest::StatusCode, Value), String> {
+    let url = format!("https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent");
     let resp = client
         .post(&url)
         .header("x-goog-api-key", api_key)
         .header("Content-Type", "application/json")
-        .json(&body)
+        .json(body)
         .send()
         .await
         .map_err(|e| {
@@ -214,6 +221,39 @@ async fn call_gemini_json(api_key: &str, body: Value) -> Result<Value, String> {
         .json()
         .await
         .map_err(|_| format!("Respuesta no válida del servicio (HTTP {}).", status.as_u16()))?;
+    Ok((status, payload))
+}
+
+async fn call_gemini_json(
+    api_key: &str,
+    mut body: Value,
+    thinking_level: Option<&str>,
+) -> Result<Value, String> {
+    let client = reqwest::Client::builder()
+        .https_only(true)
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(60))
+        .connect_timeout(Duration::from_secs(12))
+        .build()
+        .map_err(|_| "No se pudo inicializar el cliente de red.")?;
+
+    if let Some(cfg) = body.get_mut("generationConfig").and_then(|v| v.as_object_mut()) {
+        cfg.entry("temperature").or_insert_with(|| json!(0.1));
+        if let Some(level) = thinking_level {
+            // Gemini 3.5 expects thinkingConfig.thinkingLevel (never thinkingBudget)
+            cfg.insert("thinkingConfig".into(), json!({ "thinkingLevel": level }));
+        }
+    }
+
+    let (mut status, mut payload) = post_gemini_request(&client, api_key, GEMINI_MODEL, &body).await?;
+
+    if status.as_u16() == 404 {
+        let mut fallback_body = body.clone();
+        if let Some(cfg) = fallback_body.get_mut("generationConfig").and_then(|v| v.as_object_mut()) {
+            cfg.remove("thinkingConfig");
+        }
+        (status, payload) = post_gemini_request(&client, api_key, GEMINI_FALLBACK_MODEL, &fallback_body).await?;
+    }
 
     if !status.is_success() {
         let msg = payload
@@ -223,16 +263,27 @@ async fn call_gemini_json(api_key: &str, body: Value) -> Result<Value, String> {
         return Err(format!("Servicio no disponible (HTTP {}): {}", status.as_u16(), msg.replace(api_key, "[clave]")));
     }
 
+    let finish_reason = payload
+        .pointer("/candidates/0/finishReason")
+        .or_else(|| payload.pointer("/promptFeedback/blockReason"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("sin contenido");
+
     let text = collect_candidate_text(&payload).ok_or_else(|| {
-        let reason = payload
-            .pointer("/candidates/0/finishReason")
-            .or_else(|| payload.pointer("/promptFeedback/blockReason"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("sin contenido");
-        format!("El análisis no devolvió contenido utilizable ({reason}).")
+        if finish_reason == "MAX_TOKENS" {
+            "La respuesta superó el límite de salida. Prueba con una imagen o fragmento más concreto.".to_string()
+        } else {
+            format!("El análisis no devolvió contenido utilizable ({finish_reason}).")
+        }
     })?;
 
-    extract_json_payload(&text)
+    extract_json_payload(&text).map_err(|err| {
+        if finish_reason == "MAX_TOKENS" {
+            "La respuesta quedó incompleta (MAX_TOKENS). Intenta con una imagen más nítida o dividida.".to_string()
+        } else {
+            err
+        }
+    })
 }
 
 #[tauri::command]
@@ -297,24 +348,36 @@ pub async fn west_ai_parse_schedule_image(
          Estructura exacta requerida:\n\
          {{\n\
            \"name\": \"Nombre corto del horario (ej. Horario Ciclo 2026)\",\n\
+           \"detectedCourses\": [\n\
+             {{\n\
+               \"name\": \"Nombre limpio del curso sin código ni aula\",\n\
+               \"code\": \"Código visible opcional o cadena vacía\",\n\
+               \"teacher\": \"Docente si aparece o cadena vacía\",\n\
+               \"color\": \"#5468d4\"\n\
+             }}\n\
+           ],\n\
            \"blocks\": [\n\
              {{\n\
-               \"title\": \"Nombre claro del curso o clase\",\n\
+               \"title\": \"Nombre claro y consistente del curso o clase\",\n\
                \"day\": 0,\n\
                \"startTime\": \"08:00\",\n\
                \"endTime\": \"09:30\",\n\
-               \"room\": \"Aula, salón o modalidad si aparece, o cadena vacía\",\n\
-               \"courseName\": \"Nombre exacto de uno de los cursos del usuario si coincide, o cadena vacía\",\n\
+               \"room\": \"Aula, salón, edificio o modalidad si aparece, o cadena vacía\",\n\
+               \"teacher\": \"Docente si aparece en la celda o leyenda, o cadena vacía\",\n\
+               \"courseName\": \"Nombre exacto de uno de los cursos existentes si coincide, o el nombre limpio detectado\",\n\
                \"color\": \"#5468d4\"\n\
              }}\n\
            ]\n\
          }}\n\
          Reglas estrictas:\n\
          - day: número entero 0=Lunes, 1=Martes, 2=Miércoles, 3=Jueves, 4=Viernes, 5=Sábado, 6=Domingo.\n\
-         - startTime y endTime: siempre formato 24h HH:MM (dos dígitos, ej. \"07:30\", \"14:00\"). Asegúrate de que endTime > startTime.\n\
-         - Si una clase se repite varios días, crea un objeto separado en blocks por cada día.\n\
-         - Usa colores distintos y agradables de esta paleta para diferenciar materias: #5468d4, #e07a5f, #2a9d8f, #d97706, #8b5cf6, #ec4899, #0ea5e9, #10b981.\n\
-         - No inventes clases que no estén visibles en la imagen.\n\
+         - startTime y endTime: SIEMPRE formato 24h HH:MM (dos dígitos). Convierte horarios de 12 horas (ej. \"1:30 PM\" -> \"13:30\", \"12:15 PM\" -> \"12:15\", \"12:00 AM\" -> \"00:00\"). Asegúrate de que endTime > startTime.\n\
+         - Inspecciona primero los encabezados de los días y las etiquetas/franjas horarias de filas. Si una celda abarca varias horas combinadas, cubre toda la duración real.\n\
+         - Si una clase se repite varios días, crea un objeto separado por día manteniendo exactamente el mismo nombre y color del curso.\n\
+         - Omite recreos, almuerzos, encabezados, celdas vacías y texto ilegible. No inventes ni completes clases que no estén visibles.\n\
+         - Separa el nombre limpio de la materia (title / detectedCourses.name) de su docente (teacher), código (code) y aula/modalidad (room).\n\
+         - En detectedCourses lista los cursos distintos realmente visibles en la imagen; si alguno corresponde sin ambigüedad a un curso existente del usuario, reutiliza exactamente su nombre en courseName y title.\n\
+         - Usa colores distintos y agradables de esta paleta por materia: #5468d4, #e07a5f, #2a9d8f, #d97706, #8b5cf6, #ec4899, #0ea5e9, #10b981.\n\
          - Cursos existentes del usuario para vincular (courseName): {courses_hint}."
     );
 
@@ -328,17 +391,55 @@ pub async fn west_ai_parse_schedule_image(
         }],
         "generationConfig": {
             "maxOutputTokens": 8192,
-            "responseMimeType": "application/json"
+            "responseMimeType": "application/json",
+            "responseJsonSchema": {
+                "type": "object",
+                "required": ["name", "detectedCourses", "blocks"],
+                "properties": {
+                    "name": { "type": "string" },
+                    "detectedCourses": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": ["name", "color"],
+                            "properties": {
+                                "name": { "type": "string" },
+                                "code": { "type": "string" },
+                                "teacher": { "type": "string" },
+                                "color": { "type": "string" }
+                            }
+                        }
+                    },
+                    "blocks": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": ["title", "day", "startTime", "endTime", "courseName", "room", "color"],
+                            "properties": {
+                                "title": { "type": "string" },
+                                "day": { "type": "integer", "minimum": 0, "maximum": 6 },
+                                "startTime": { "type": "string", "description": "HH:MM, formato 24 horas" },
+                                "endTime": { "type": "string", "description": "HH:MM, posterior a startTime" },
+                                "courseName": { "type": "string" },
+                                "room": { "type": "string" },
+                                "teacher": { "type": "string" },
+                                "color": { "type": "string" }
+                            }
+                        }
+                    }
+                }
+            }
         }
     });
 
-    let parsed = call_gemini_json(&api_key, body).await?;
+    let parsed = call_gemini_json(&api_key, body, Some("low")).await?;
     if parsed.get("blocks").and_then(|v| v.as_array()).is_some() {
         return Ok(parsed);
     }
     if let Some(arr) = parsed.as_array() {
         return Ok(json!({
             "name": "Horario importado",
+            "detectedCourses": [],
             "blocks": arr,
         }));
     }
@@ -436,7 +537,7 @@ pub async fn west_ai_transcribe_voice(
         }
     });
 
-    let parsed = call_gemini_json(&api_key, body).await?;
+    let parsed = call_gemini_json(&api_key, body, Some("minimal")).await?;
     let text = parsed
         .get("transcript")
         .and_then(|v| v.as_str())
@@ -487,7 +588,7 @@ pub async fn west_ai_plan_voice_actions(
         }
     });
 
-    let parsed = call_gemini_json(&api_key, body).await?;
+    let parsed = call_gemini_json(&api_key, body, Some("low")).await?;
     Ok(sanitize_voice_plan(parsed))
 }
 
@@ -542,7 +643,7 @@ pub async fn west_ai_plan_voice_audio(
         }
     });
 
-    let parsed = call_gemini_json(&api_key, body).await?;
+    let parsed = call_gemini_json(&api_key, body, Some("low")).await?;
     Ok(sanitize_voice_plan(parsed))
 }
 
@@ -560,6 +661,9 @@ mod tests {
 
         let arr = "```json\n[{\"title\":\"Cálculo\",\"day\":0,\"startTime\":\"08:00\",\"endTime\":\"09:30\"}]\n```";
         assert_eq!(extract_json_payload(arr).unwrap().as_array().unwrap().len(), 1);
+
+        let wrapped = "Aquí tienes tu horario en JSON:\n```json\n{\"name\":\"Semestre I\",\"blocks\":[{\"title\":\"Álgebra\",\"day\":0,\"startTime\":\"08:00\",\"endTime\":\"09:30\"}]}\n```\nEspero te sirva.";
+        assert_eq!(extract_json_payload(wrapped).unwrap()["name"], "Semestre I");
     }
 
     #[test]

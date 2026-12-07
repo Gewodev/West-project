@@ -104,3 +104,17 @@
 .artist-add-dialog .playlist-song-picker>label>span{min-width:0;flex:1;display:grid;gap:2px}
 .artist-add-dialog .playlist-song-picker>label>span>strong{font:500 13.5px/1.35 var(--font-primary);color:var(--text-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .artist-add-dialog .playlist-song-picker>label>span>small{font:11.5px/1.35 var(--font-primary);color:var(--text-tertiary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.music-artists .music-library-controls{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.music-artists .music-library-controls .music-local-search{flex:1 1 240px}
+.artist-add-open-btn{display:inline-flex;align-items:center;gap:7px;min-height:36px;padding:0 14px;flex-shrink:0}
+.artist-card-remove{position:absolute;top:10px;right:10px;width:28px;height:28px;border-radius:50%;border:1px solid var(--border-subtle);background:color-mix(in srgb,var(--canvas) 82%,transparent);color:var(--text-tertiary);display:grid;place-items:center;cursor:pointer;opacity:0;transition:opacity 140ms ease,color 140ms ease,border-color 140ms ease}
+.artist-library-grid>article:hover .artist-card-remove,.artist-library-grid>article:focus-within .artist-card-remove{opacity:1}
+.artist-card-remove:hover{color:#ef4444;border-color:color-mix(in srgb,#ef4444 45%,transparent)}
+.artist-quick-pick-list{display:grid;gap:6px;max-height:240px;overflow-y:auto;margin-top:10px}
+.artist-quick-pick-row{display:grid;grid-template-columns:36px minmax(0,1fr) auto;align-items:center;gap:10px;padding:8px 10px;border:1px solid var(--border-subtle);border-radius:9px;background:var(--bg-surface);color:var(--text-primary);text-align:left;cursor:pointer}
+.artist-quick-pick-row:hover{border-color:var(--accent);background:var(--bg-hover)}
+.artist-quick-pick-row .music-identity-artist{width:36px!important;height:36px!important;inline-size:36px!important;block-size:36px!important}
+.artist-quick-pick-row .music-identity-artist>svg{width:18px;height:18px}
+.artist-quick-pick-row>span:nth-child(2){min-width:0;display:grid;gap:1px}
+.artist-quick-pick-row strong{font:560 13px/1.3 var(--font-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.artist-quick-pick-row small{font:11px/1.3 var(--font-primary);color:var(--text-tertiary)}

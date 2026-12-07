@@ -16,9 +16,10 @@ import {
   RotateCcw,
   FileText,
   Sparkles,
+  Flag,
 } from 'lucide-react';
 import { useAppSlice } from '../../store/AppContext';
-import { generalYtControl } from '../../lib/ytEngine';
+import { openQuickReport } from '../../lib/quickReport';
 import {
   buildLyricsFromCandidate,
   buildLyricsFromManualInput,
@@ -30,9 +31,11 @@ import {
   savePersistedLyricsOffset,
   saveTrackLyricsOverride,
   searchLyricsCandidates,
+  type LyricWord,
   type Lyrics,
   type LyricsSearchCandidate,
 } from '../../lib/lyrics';
+import type { LyricGapState } from '../../lib/lyricsTiming';
 import {
   translateLyricsLines,
   type LyricsTranslateTarget,
@@ -43,9 +46,13 @@ const TRANSLATE_LANG_KEY = 'west_lyrics_translate_lang_v1';
 const LYRICS_OVERRIDE_EVENT = 'west:lyrics-override-changed';
 const graphemes = new Intl.Segmenter('es', { granularity: 'grapheme' });
 
+type RenderToken = { text: string; isBg?: boolean };
+
 const LyricLine = memo(function LyricLine({
   index,
   text,
+  words,
+  singer,
   translated,
   showTranslation,
   time,
@@ -57,6 +64,8 @@ const LyricLine = memo(function LyricLine({
 }: {
   index: number;
   text: string;
+  words?: LyricWord[];
+  singer?: string;
   translated?: string;
   showTranslation: boolean;
   time: number;
@@ -68,11 +77,33 @@ const LyricLine = memo(function LyricLine({
 }) {
   const handle = useCallback(() => onSeek(time), [onSeek, time]);
   const isActive = state === 'active';
-  const tokens = useMemo(() => {
+  const wordClusters = useMemo(() => {
     if (!isActive || highlightMode === 'phrase') return null;
-    if (highlightMode === 'word') return text.match(/\S+\s*/g);
-    return Array.from(graphemes.segment(text), token => token.segment);
-  }, [isActive, text, highlightMode]);
+    if (highlightMode === 'word') {
+      let pieces: RenderToken[];
+      if (words?.length && words.map(w => w.text).join('').replace(/\s+/g, ' ').trim() === text.replace(/\s+/g, ' ').trim()) {
+        pieces = words.map(w => ({ text: w.text, isBg: w.isBackground }));
+      } else {
+        pieces = (text.match(/\S+\s*/g) || [text]).map(t => ({ text: t }));
+      }
+      // Keep multi-syllable words ("e" + "nough") together so lines never break mid-word.
+      const clusters: RenderToken[][] = [];
+      let current: RenderToken[] = [];
+      for (const piece of pieces) {
+        current.push(piece);
+        if (/\s$/.test(piece.text)) {
+          clusters.push(current);
+          current = [];
+        }
+      }
+      if (current.length) clusters.push(current);
+      return clusters;
+    }
+    const wordUnits = text.match(/\S+\s*/g) || [text];
+    return wordUnits.map((unit): RenderToken[] =>
+      Array.from(graphemes.segment(unit), token => ({ text: token.segment }))
+    );
+  }, [isActive, text, words, highlightMode]);
   const clampedDist = Math.min(4, Math.max(0, distance));
   return (
     <button
@@ -81,17 +112,30 @@ const LyricLine = memo(function LyricLine({
       data-active={isActive}
       data-state={state}
       data-dist={clampedDist}
+      data-singer={singer || undefined}
       disabled={disabled}
       onClick={handle}
       className={`lyrics-row ${isActive ? 'lyrics-line-active' : 'lyrics-line'} ${showTranslation ? 'is-split' : ''}`}
     >
       <span className="lyrics-col-original">
-        {tokens
-          ? tokens.map((ch, ci) => (
-              <span key={ci} className="lyric-char">
-                {ch}
-              </span>
-            ))
+        {wordClusters
+          ? wordClusters.map((cluster, gi) => {
+              const items = cluster.map((tok, ti) => (
+                <span
+                  key={ti}
+                  className={`${highlightMode === 'word' ? 'lyric-char lyric-word' : 'lyric-char'}${tok.isBg ? ' is-bg' : ''}`}
+                >
+                  {tok.text}
+                </span>
+              ));
+              return cluster.length > 1 || highlightMode === 'character' ? (
+                <span key={gi} className="lyric-word-join">
+                  {items}
+                </span>
+              ) : (
+                <React.Fragment key={gi}>{items}</React.Fragment>
+              );
+            })
           : text}
       </span>
       {showTranslation && (
@@ -117,6 +161,7 @@ function LyricsFixModal({
   online,
   onApplied,
   onReset,
+  onReport,
   onClose,
 }: {
   trackId: string;
@@ -127,6 +172,7 @@ function LyricsFixModal({
   online: boolean;
   onApplied: (next: Lyrics) => void;
   onReset: () => void;
+  onReport?: () => void;
   onClose: () => void;
 }) {
   const cleanId = useMemo(() => lyricsLookupIdentity(initialTitle, initialArtist), [initialTitle, initialArtist]);
@@ -293,7 +339,7 @@ function LyricsFixModal({
             {searchError && <p className="lyrics-fix-status">{searchError}</p>}
 
             <div className="lyrics-fix-results custom-scroll">
-              {results.map(cand => {
+              {results.map((cand, idx) => {
                 const snippet = (cand.plainLyrics || cand.syncedLyrics || '')
                   .replace(/\[[^\]]*\]/g, '')
                   .split(/\r?\n/)
@@ -301,13 +347,14 @@ function LyricsFixModal({
                   .filter(Boolean)
                   .slice(0, 2)
                   .join(' · ');
+                const isWordSynced = Boolean(cand.preparsedLines?.some(l => l.words && l.words.length >= 2));
                 return (
-                  <article key={cand.id || `${cand.trackName}-${cand.duration}`} className="lyrics-fix-result">
+                  <article key={`${cand.sourceName || 'lrc'}-${cand.id || idx}-${cand.trackName}-${cand.duration}`} className="lyrics-fix-result">
                     <div className="lyrics-fix-result-meta">
                       <div className="lyrics-fix-result-top">
                         <strong>{cand.trackName}</strong>
                         <span className={`lyrics-fix-badge ${cand.hasSynced ? 'is-synced' : ''}`}>
-                          {cand.hasSynced ? 'Sincronizada' : cand.instrumental ? 'Instrumental' : 'Texto'}
+                          {isWordSynced ? 'Palabra por palabra' : cand.hasSynced ? 'Sincronizada' : cand.instrumental ? 'Instrumental' : 'Texto'}
                         </span>
                         {cand.duration > 0 && (
                           <span className="lyrics-fix-dur">{formatSec(cand.duration)}</span>
@@ -328,6 +375,13 @@ function LyricsFixModal({
                 );
               })}
             </div>
+            {onReport && (
+              <div className="lyrics-fix-footer-actions">
+                <button type="button" className="btn-ghost" disabled={saving} onClick={onReport} style={{ marginRight: 'auto' }}>
+                  <Flag size={13} /> Reportar falla en esta letra
+                </button>
+              </div>
+            )}
           </div>
         ) : (
           <div className="lyrics-fix-body">
@@ -343,6 +397,11 @@ function LyricsFixModal({
               rows={11}
             />
             <div className="lyrics-fix-footer-actions">
+              {onReport && (
+                <button type="button" className="btn-ghost" disabled={saving} onClick={onReport} style={{ marginRight: 'auto' }}>
+                  <Flag size={13} /> Reportar falla en esta letra
+                </button>
+              )}
               <button type="button" className="btn-secondary" disabled={saving} onClick={onClose}>
                 Cancelar
               </button>
@@ -369,12 +428,14 @@ function LyricsPanel({
   fullscreen = false,
   dockTarget,
   onTranslationActiveChange,
+  videoPlayback,
 }: {
   onHide?: () => void;
   suspended?: boolean;
   fullscreen?: boolean;
   dockTarget?: HTMLElement | null;
   onTranslationActiveChange?: (active: boolean) => void;
+  videoPlayback?: { time: () => number; seek: (seconds: number) => void; playing: boolean; duration: number; revision: number };
 }) {
   const a = useAppSlice([
     'tracks',
@@ -388,12 +449,14 @@ function LyricsPanel({
     'isPlayingMusic',
   ]);
   const track = a.tracks.find(t => t.id === a.currentTrackId);
-  const highlightMode = a.settings.lyricsHighlightMode || 'character';
+  const highlightMode = a.settings.lyricsHighlightMode || 'word';
   const [lyrics, setLyrics] = useState<Lyrics | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
   const [active, setActive] = useState(-1);
+  const [interlude, setInterlude] = useState<LyricGapState>({ active: false, beforeIndex: -1, progress: 0 });
+  const paneRef = useRef<HTMLElement>(null);
 
   // Side-by-side translation is session/track-transient (never persisted across reopen or track change)
   const [translateOn, setTranslateOn] = useState<boolean>(false);
@@ -457,7 +520,14 @@ function LyricsPanel({
   }, [track?.id, track?.title, track?.artist, track?.lyricsOffsetSeconds]);
   const offset = localOffset;
   const seekDuration = a.musicDuration || duration;
+  const isPlaying = videoPlayback ? videoPlayback.playing : a.isPlayingMusic;
   const lookupIdentity = useRef('');
+  const fetchedDurationRef = useRef<{ identity: string; duration: number; hasSynced: boolean; retry: number }>({
+    identity: '',
+    duration: 0,
+    hasSynced: false,
+    retry: -1,
+  });
 
   // Keep synced with overrides saved from another mounted LyricsPanel
   useEffect(() => {
@@ -483,6 +553,7 @@ function LyricsPanel({
     if (changed) {
       setLyrics(null);
       setActive(-1);
+      setInterlude({ active: false, beforeIndex: -1, progress: 0 });
       setTranslateOn(false);
       setTranslatedLines(null);
       setTranslateError('');
@@ -490,6 +561,17 @@ function LyricsPanel({
     setError('');
     if (!track) {
       setBusy(false);
+      return;
+    }
+    const prevFetch = fetchedDurationRef.current;
+    const isDurationRefineOnly =
+      !changed &&
+      prevFetch.identity === identity &&
+      prevFetch.retry === retry &&
+      retryTrack.current !== track.id &&
+      prevFetch.hasSynced &&
+      Math.abs(prevFetch.duration - duration) <= 6;
+    if (isDurationRefineOnly) {
       return;
     }
     const controller = new AbortController();
@@ -504,7 +586,15 @@ function LyricsPanel({
       track.id
     )
       .then(value => {
-        if (!controller.signal.aborted) setLyrics(value);
+        if (!controller.signal.aborted) {
+          fetchedDurationRef.current = {
+            identity,
+            duration,
+            hasSynced: Boolean(value?.lines?.length),
+            retry,
+          };
+          setLyrics(value);
+        }
       })
       .catch(() => {
         if (!controller.signal.aborted) {
@@ -586,6 +676,7 @@ function LyricsPanel({
   }, [active, lyrics, track?.id, highlightMode]);
 
   const lastCharPaintRef = useRef(0);
+  const pendingLinePaint = useRef<{ index: number; progress: number } | undefined>(undefined);
   const handleLineProgress = useCallback((lineIdx: number, progress: number) => {
     const el = scroller.current;
     if (!el) return;
@@ -599,8 +690,11 @@ function LyricsPanel({
     lastCharPaintRef.current = now;
     if (lineSwitched) {
       const row = el.querySelector<HTMLElement>(`button.lyrics-row[data-line-index="${lineIdx}"][data-active="true"]`);
-      if (!row) return;
-      const nodes = Array.from(row.querySelectorAll<HTMLElement>('.lyric-char'));
+      if (!row) {
+        pendingLinePaint.current = { index: lineIdx, progress };
+        return;
+      }
+      const nodes = Array.from(row.querySelectorAll<HTMLElement>('.lyric-word, .lyric-char'));
       if (!nodes.length) return;
       const cumWeights = new Float32Array(nodes.length);
       let acc = 0;
@@ -617,21 +711,36 @@ function LyricsPanel({
       };
       charCacheRef.current = cache;
     }
+    pendingLinePaint.current = undefined;
     const total = cache.nodes.length;
     if (!total) return;
     const clampedProgress = Math.max(0, Math.min(1, progress));
     const head = clampedProgress * cache.totalWeight;
     for (let i = 0; i < total; i++) {
-      const end = i + 1 < total ? cache.cumWeights[i + 1] : cache.totalWeight;
-      const feather = Math.max(1, end - cache.cumWeights[i]);
-      const raw = (head - cache.cumWeights[i]) / feather;
-      const lit = raw <= 0 ? 0 : raw >= 1 ? 1 : raw * raw * (3 - 2 * raw); // smoothstep
+      const startW = cache.cumWeights[i];
+      const endW = i + 1 < total ? cache.cumWeights[i + 1] : cache.totalWeight;
+      const spanW = Math.max(1, endW - startW);
+      const raw = (head - startW) / spanW;
+      const clamped = Math.max(0, Math.min(1, raw));
+      const lit = highlightMode === 'word' ? clamped : (clamped <= 0 ? 0 : clamped >= 1 ? 1 : clamped * clamped * (3 - 2 * clamped));
       if (Math.abs(lit - cache.values[i]) > 0.006) {
         cache.values[i] = lit;
-        cache.nodes[i].style.setProperty('--c', lit.toFixed(3));
+        const node = cache.nodes[i];
+        if (highlightMode === 'word') {
+          node.style.setProperty('--w', lit.toFixed(3));
+          const lift = lit > 0.01 && lit < 0.99 ? Math.sin(lit * Math.PI) : 0;
+          node.style.setProperty('--w-lift', lift.toFixed(3));
+        } else {
+          node.style.setProperty('--c', lit.toFixed(3));
+        }
       }
     }
   }, [highlightMode]);
+
+  useLayoutEffect(() => {
+    const pending = pendingLinePaint.current;
+    if (pending?.index === active) handleLineProgress(active, pending.progress);
+  }, [active, handleLineProgress]);
 
   const recenter = useCallback((smooth = false) => {
     const el = scroller.current;
@@ -736,11 +845,15 @@ function LyricsPanel({
   const songArtist = track?.artist || '';
   const handleSeekLine = useCallback(
     (t: number) => {
-      if (!seekDuration) return;
       userScrollingRef.current = false;
+      if (videoPlayback) {
+        videoPlayback.seek(Math.max(0, t + offset));
+        return;
+      }
+      if (!seekDuration) return;
       a.setMusicProgress(Math.max(0, Math.min(1, (t + offset) / seekDuration)));
     },
-    [a.setMusicProgress, offset, seekDuration]
+    [a.setMusicProgress, offset, seekDuration, videoPlayback]
   );
 
   const nudgeOffset = useCallback(
@@ -764,14 +877,55 @@ function LyricsPanel({
     void a.updateTrack(track.id, { lyricsOffsetSeconds: 0 }, true);
   }, [track, a.updateTrack]);
 
+  const handleAudioEnergy = useCallback((rms: number, bass: number, db = rms, vocalIntensity = rms) => {
+    const pane = paneRef.current;
+    if (!pane) return;
+    const energy = Math.min(1, Math.max(0, vocalIntensity * 0.5 + db * 0.3 + bass * 0.2));
+    pane.style.setProperty('--lyric-energy', energy.toFixed(3));
+  }, []);
+
+  const reportLyricsIssue = useCallback((missing = false) => {
+    if (!track) return;
+    const hasWordSync = Boolean(lyrics?.lines?.some(l => l.words && l.words.length >= 2));
+    const activeSample = active >= 0 && lyrics?.lines?.[active]?.text ? lyrics.lines[active].text : '';
+    void openQuickReport({
+      kind: missing ? 'suggestion' : 'problem',
+      area: 'Música',
+      title: missing ? 'Sugerir letra' : 'Reportar falla en la letra',
+      summary: missing
+        ? `Letra faltante: ${track.title} — ${track.artist || 'artista desconocido'}`
+        : `Falla de letra o sincronización en "${track.title}"`,
+      detail: missing
+        ? `Sugiero agregar letra sincronizada para "${track.title}" de ${track.artist || 'artista desconocido'}.`
+        : `La letra de "${track.title}" (${track.artist || 'artista desconocido'}) presenta desfase, palabras incorrectas o mala sincronización.`,
+      metadata: {
+        Canción: track.title,
+        Artista: track.artist || 'Artista desconocido',
+        Duración: formatSec(duration),
+        Fuente: track.source,
+        Proveedor: lyrics?.source || 'Sin letra',
+        'Palabra a palabra': hasWordSync ? 'Sí' : 'No',
+        Modo: highlightMode,
+        Desfase: `${offset}s`,
+        ...(activeSample ? { 'Línea actual': activeSample.slice(0, 80) } : {}),
+      },
+    });
+  }, [track, lyrics, active, duration, highlightMode, offset]);
+
+  const cycleHighlightMode = useCallback(() => {
+    const next = highlightMode === 'word' ? 'character' : highlightMode === 'character' ? 'phrase' : 'word';
+    a.updateSettings({ lyricsHighlightMode: next });
+  }, [highlightMode, a.updateSettings]);
+
   const cycleTranslateLang = useCallback(() => {
     setTranslateTarget(prev => (prev === 'auto' ? 'es' : prev === 'es' ? 'en' : 'auto'));
   }, []);
 
   return (
     <section
+      ref={paneRef}
       className={`lyrics-pane ${fullscreen ? 'is-fullscreen' : ''} ${showSplitTranslation ? 'has-translation' : ''}`}
-      data-ambient={!suspended && visible && a.isPlayingMusic}
+      data-ambient={!suspended && visible && isPlaying}
       data-translated={showSplitTranslation}
       style={
         {
@@ -794,13 +948,16 @@ function LyricsPanel({
       {track && !!lyrics?.lines.length && !suspended && (
         <LyricsPlaybackClock
           trackId={track.id}
-          youtube={!!a.youtubeVideoUrl && generalYtControl.directAudioTrackId !== track.id}
-          enabled={visible && a.isPlayingMusic && !fixModalOpen}
+          youtube={!!a.youtubeVideoUrl}
+          enabled={visible && isPlaying && !fixModalOpen}
           lines={lyrics.lines}
-          duration={a.musicDuration || duration}
-          recordingDuration={lyrics.recordingDuration}
+          duration={videoPlayback?.duration || a.musicDuration || duration}
+          externalTime={videoPlayback?.time}
+          revision={videoPlayback?.revision}
           offset={offset}
           onActive={setActive}
+          onGapChange={setInterlude}
+          onAudioEnergy={handleAudioEnergy}
           onLineProgress={highlightMode === 'phrase' ? undefined : handleLineProgress}
         />
       )}
@@ -832,6 +989,17 @@ function LyricsPanel({
               onClick={() => setFixModalOpen(true)}
             >
               <Wand2 size={14} />
+            </button>
+          )}
+          {!fullscreen && track && (
+            <button
+              type="button"
+              className="btn-ghost"
+              title="Reportar error o desfase en esta letra"
+              aria-label="Reportar falla en la letra"
+              onClick={() => reportLyricsIssue(!lyrics || !!error)}
+            >
+              <Flag size={13.5} />
             </button>
           )}
           {!lyrics && !busy && (
@@ -910,8 +1078,19 @@ function LyricsPanel({
         >
           {lyrics.lines.map((line, i) => {
             const text = (line.text || '').trim() || '♪';
-            const state: 'past' | 'active' | 'upcoming' =
-              active < 0 ? 'upcoming' : i < active ? 'past' : i === active ? 'active' : 'upcoming';
+            const inBreak = interlude.active;
+            const effectiveRef = inBreak ? interlude.beforeIndex : active;
+            const state: 'past' | 'active' | 'upcoming' = inBreak
+              ? i < interlude.beforeIndex
+                ? 'past'
+                : 'upcoming'
+              : active < 0
+                ? 'upcoming'
+                : i < active
+                  ? 'past'
+                  : i === active
+                    ? 'active'
+                    : 'upcoming';
             const translated =
               showSplitTranslation && translatedLines && translatedLines[i] !== undefined
                 ? translatedLines[i]
@@ -919,19 +1098,33 @@ function LyricsPanel({
                   ? '…'
                   : undefined;
             return (
-              <LyricLine
-                key={i}
-                index={i}
-                text={text}
-                translated={translated}
-                showTranslation={showSplitTranslation}
-                time={line.time}
-                state={state}
-                highlightMode={highlightMode}
-                distance={active < 0 ? i : Math.abs(i - active)}
-                disabled={!seekDuration}
-                onSeek={handleSeekLine}
-              />
+              <React.Fragment key={i}>
+                {inBreak && interlude.beforeIndex === i && (
+                  <div
+                    className="lyrics-interlude"
+                    aria-hidden="true"
+                    style={{ '--gap-p': interlude.progress } as React.CSSProperties}
+                  >
+                    <span className={interlude.progress >= 0.08 ? 'is-on' : ''} />
+                    <span className={interlude.progress >= 0.42 ? 'is-on' : ''} />
+                    <span className={interlude.progress >= 0.76 ? 'is-on' : ''} />
+                  </div>
+                )}
+                <LyricLine
+                  index={i}
+                  text={text}
+                  words={line.words}
+                  singer={line.singer}
+                  translated={translated}
+                  showTranslation={showSplitTranslation}
+                  time={line.time}
+                  state={state}
+                  highlightMode={highlightMode}
+                  distance={effectiveRef < 0 ? i : Math.abs(i - effectiveRef)}
+                  disabled={!seekDuration}
+                  onSeek={handleSeekLine}
+                />
+              </React.Fragment>
             );
           })}
         </div>
@@ -975,6 +1168,12 @@ function LyricsPanel({
                 )}
                 <button
                   type="button"
+                  onClick={() => reportLyricsIssue(true)}
+                >
+                  <Flag size={13.5} /> Sugerir letra
+                </button>
+                <button
+                  type="button"
                   onClick={() => {
                     void a.updateTrack(track.id, { lyricsHidden: true }, true);
                     onHide?.();
@@ -992,6 +1191,9 @@ function LyricsPanel({
         <div className="lyrics-recovery is-centered">
           <button type="button" onClick={() => setFixModalOpen(true)}>
             <Wand2 size={14} /> Arreglar o buscar letra
+          </button>
+          <button type="button" onClick={() => reportLyricsIssue(true)}>
+            <Flag size={13.5} /> Sugerir letra
           </button>
           {online && (
             <button
@@ -1062,12 +1264,33 @@ function LyricsPanel({
 
             <button
               type="button"
+              className="lyrics-dock-btn"
+              onClick={cycleHighlightMode}
+              title="Cambiar animación de lectura (Palabra / Carácter / Frase)"
+            >
+              <Sparkles size={14} />
+              <span>{highlightMode === 'word' ? 'Palabra' : highlightMode === 'character' ? 'Carácter' : 'Frase'}</span>
+            </button>
+
+            <button
+              type="button"
               className={`lyrics-dock-btn ${lyrics?.isOverride ? 'is-active' : ''}`}
               onClick={() => setFixModalOpen(true)}
               title="Buscar otra versión o pegar letra persistente"
             >
               <Wand2 size={14} />
               <span>Arreglar letra</span>
+            </button>
+
+            <button
+              type="button"
+              className="lyrics-dock-btn"
+              onClick={() => reportLyricsIssue(!lyrics || !!error)}
+              title="Reportar error o desfase en esta letra"
+              aria-label="Reportar falla en la letra"
+            >
+              <Flag size={13.5} />
+              <span>Reportar</span>
             </button>
 
             {lyrics && !lyrics.instrumental && (
@@ -1116,6 +1339,10 @@ function LyricsPanel({
           onReset={() => {
             retryTrack.current = track.id;
             setRetry(v => v + 1);
+          }}
+          onReport={() => {
+            setFixModalOpen(false);
+            requestAnimationFrame(() => reportLyricsIssue(!lyrics || !!error));
           }}
           onClose={() => setFixModalOpen(false)}
         />

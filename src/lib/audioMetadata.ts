@@ -1,5 +1,16 @@
 import { readFile } from '@tauri-apps/plugin-fs';
 import * as mm from 'music-metadata-browser';
+import { cleanMusicDisplayText } from './textSanitize';
+
+function decodeUtf8OrWin1252(data: Uint8Array): string {
+  const utf8 = new TextDecoder('utf-8').decode(data);
+  if (!utf8.includes('\uFFFD')) return utf8;
+  try {
+    return new TextDecoder('windows-1252').decode(data);
+  } catch {
+    return new TextDecoder('latin1').decode(data);
+  }
+}
 
 function toDataUrl(mime: string, data: Uint8Array): string {
   const binary = Array.from(data).map(b => String.fromCharCode(b)).join('');
@@ -33,13 +44,7 @@ function decodeId3Text(enc: number, raw: Uint8Array): string {
     return new TextDecoder('utf-16le').decode(data);
   }
   if (enc === 0x02) return new TextDecoder('utf-16be').decode(data);
-  if (enc === 0x03) return new TextDecoder('utf-8').decode(data);
-  // enc === 0x00 (ISO-8859-1 / Latin-1):
-  // Many encoders write UTF-8 but forget to set encoding byte to $03.
-  // Try UTF-8 first — if result has no U+FFFD, it was valid UTF-8.
-  const utf8 = new TextDecoder('utf-8').decode(data);
-  if (!utf8.includes('\uFFFD')) return utf8;
-  return new TextDecoder('latin1').decode(data);
+  return decodeUtf8OrWin1252(data);
 }
 
 function parseId3v2Tags(buf: Uint8Array): { coverUrl?: string; title?: string; artist?: string; lyrics?: string } | null {
@@ -157,17 +162,7 @@ function decodeId3v1Text(raw: Uint8Array): string {
     if (raw[i] === 0) { end = i; break; }
   }
   const data = raw.subarray(0, end);
-  const latin1 = new TextDecoder('latin1').decode(data).trim();
-  if (!latin1) return latin1;
-  // Check for high bytes: some encoders write UTF-8 into ID3v1 fields
-  for (let i = 0; i < data.length; i++) {
-    if (data[i] >= 0x80) {
-      const utf8 = new TextDecoder('utf-8').decode(data).trim();
-      if (utf8 && !utf8.includes('\uFFFD')) return utf8;
-      break;
-    }
-  }
-  return latin1;
+  return cleanMusicDisplayText(decodeUtf8OrWin1252(data));
 }
 
 function parseId3v1Tags(buf: Uint8Array): { title?: string; artist?: string } | null {
@@ -247,7 +242,9 @@ export function parseMp4Metadata(buf: Uint8Array): { coverUrl?: string; title?: 
               if (dataBox && dataBox.length > 8) {
                 const typeCode = read32BE(dataBox, 0) & 0x00ffffff;
                 const raw = dataBox.slice(8);
-                title = new TextDecoder(typeCode === 2 ? 'utf-16be' : 'utf-8').decode(raw).replace(/\0/g, '').trim();
+                title = cleanMusicDisplayText(
+                  (typeCode === 2 ? new TextDecoder('utf-16be').decode(raw) : decodeUtf8OrWin1252(raw)).replace(/\0/g, '')
+                );
               }
             }
             if (box.type === '\u00a9ART' || (box.type === 'aART' && !artist)) {
@@ -255,7 +252,9 @@ export function parseMp4Metadata(buf: Uint8Array): { coverUrl?: string; title?: 
               if (dataBox && dataBox.length > 8) {
                 const typeCode = read32BE(dataBox, 0) & 0x00ffffff;
                 const raw = dataBox.slice(8);
-                artist = new TextDecoder(typeCode === 2 ? 'utf-16be' : 'utf-8').decode(raw).replace(/\0/g, '').trim();
+                artist = cleanMusicDisplayText(
+                  (typeCode === 2 ? new TextDecoder('utf-16be').decode(raw) : decodeUtf8OrWin1252(raw)).replace(/\0/g, '')
+                );
               }
             }
             if (box.type === '\u00a9lyr' && !lyrics) {
@@ -263,7 +262,7 @@ export function parseMp4Metadata(buf: Uint8Array): { coverUrl?: string; title?: 
               if (dataBox && dataBox.length > 8) {
                 const typeCode = read32BE(dataBox, 0) & 0x00ffffff;
                 const raw = dataBox.slice(8);
-                const parsedLyr = new TextDecoder(typeCode === 2 ? 'utf-16be' : 'utf-8').decode(raw).replace(/\0/g, '').trim();
+                const parsedLyr = (typeCode === 2 ? new TextDecoder('utf-16be').decode(raw) : decodeUtf8OrWin1252(raw)).replace(/\0/g, '').trim();
                 if (parsedLyr.length >= 12) lyrics = parsedLyr;
               }
             }
@@ -317,11 +316,11 @@ function parseFlacMetadata(buf: Uint8Array): { coverUrl?: string; title?: string
         const tagLen = read32BE(buf, tagPos);
         tagPos += 4;
         if (tagPos + tagLen > pos + blockSize) break;
-        const tagStr = new TextDecoder('utf-8').decode(buf.slice(tagPos, tagPos + tagLen));
+        const tagStr = decodeUtf8OrWin1252(buf.slice(tagPos, tagPos + tagLen));
         const eq = tagStr.indexOf('=');
         if (eq > 0) {
           const key = tagStr.slice(0, eq).toUpperCase();
-          const val = tagStr.slice(eq + 1);
+          const val = cleanMusicDisplayText(tagStr.slice(eq + 1));
           if (key === 'TITLE') title = val;
           if (key === 'ARTIST') artist = val;
         }
@@ -474,10 +473,12 @@ export async function extractAudioMetadata(
           duration = await probeDurationLocal(data, mimeType);
         } catch { /* queda 0 */ }
       }
+      const cleanTitleOut = cleanMusicDisplayText(title) || cleanMusicDisplayText(fileName.replace(/\.[^/.]+$/, "")) || undefined;
+      const cleanArtistOut = cleanMusicDisplayText(artist) || undefined;
       return {
         coverUrl,
-        title: title || fileName.replace(/\.[^/.]+$/, ""),
-        artist,
+        title: cleanTitleOut,
+        artist: cleanArtistOut,
         lyrics,
         duration: Math.round(duration),
       };
@@ -531,8 +532,8 @@ export async function extractAudioMetadata(
 
     return {
       coverUrl,
-      title,
-      artist,
+      title: cleanMusicDisplayText(title) || undefined,
+      artist: cleanMusicDisplayText(artist) || undefined,
       lyrics,
       duration: Math.round(duration),
     };

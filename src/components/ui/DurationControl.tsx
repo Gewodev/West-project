@@ -14,7 +14,7 @@ export default function DurationControl({label,value,min,max,step=1,unit='min',o
  return <div className="duration-control">
   <div className="duration-control-heading"><div><label>{label}</label>{description && <p>{description}</p>}</div>
    <div className="duration-value-block">
-    <input type="number" inputMode="numeric" aria-label={label} min={min} max={max} step={step} value={draft} onChange={event=>setDraft(event.target.value)} onBlur={()=>{if(skipBlur.current){skipBlur.current=false;return;}commit();}}
+    <input className="unstyled-input" type="number" inputMode="numeric" aria-label={label} min={min} max={max} step={step} value={draft} onChange={event=>setDraft(event.target.value)} onBlur={()=>{if(skipBlur.current){skipBlur.current=false;return;}commit();}}
       onKeyDown={event=>{if(event.key==='Enter'){event.preventDefault();commit();skipBlur.current=true;event.currentTarget.blur();}if(event.key==='Escape'){event.stopPropagation();setDraft(String(value));skipBlur.current=true;event.currentTarget.blur();}if(event.key==='ArrowUp'||event.key==='ArrowDown'){event.preventDefault();adjust((event.key==='ArrowUp'?step:-step)*(event.shiftKey?5:1));}}}/>
     <span>{unit}</span><div className="duration-arrows">
      <button type="button" aria-label={`Aumentar ${label}`} disabled={value>=max} onMouseDown={event=>event.preventDefault()} onClick={event=>adjust(step*(event.shiftKey?5:1))}><ChevronUp size={14}/></button>

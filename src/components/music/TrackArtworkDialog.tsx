@@ -1,10 +1,11 @@
 import { createPortal } from 'react-dom';
 import { useEffect, useRef, useState } from 'react';
-import { ImagePlus, Search, X } from 'lucide-react';
+import { ImagePlus, Search, X, Flag } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useAppSlice } from '../../store/AppContext';
 import { useDialogFocus } from '../../hooks/useDialogFocus';
 import { resolveOfficialArtwork } from '../../lib/trackMetadataEnrich';
+import { openQuickReport } from '../../lib/quickReport';
 import SongArtwork from './SongArtwork';
 
 export default function TrackArtworkDialog() {
@@ -78,6 +79,38 @@ export default function TrackArtworkDialog() {
           <button type="button" className="btn-secondary" disabled={busy || settings.musicOffline} onClick={() => void search()}><Search size={15} /> {busy ? 'Actualizando…' : 'Buscar portada'}</button>
           <button type="button" className="btn-primary" onClick={close}>Listo</button>
         </footer>
+        <button
+          type="button"
+          className="track-artwork-suggest-btn"
+          disabled={busy}
+          onClick={() => {
+            const info = {
+              title: track.title,
+              artist: track.artist || 'Artista desconocido',
+              source: track.source,
+              coverUrl: track.coverUrl || 'sin portada',
+            };
+            close();
+            requestAnimationFrame(() => {
+              void openQuickReport({
+                kind: 'suggestion',
+                area: 'Música',
+                title: 'Sugerir portada',
+                summary: `Portada para "${info.title}" — ${info.artist}`,
+                detail: `La portada de "${info.title}" (${info.artist}) no cambia o no coincide con la oficial.`,
+                metadata: {
+                  Canción: info.title,
+                  Artista: info.artist,
+                  Fuente: info.source,
+                  Portada: info.coverUrl.slice(0, 140),
+                },
+              });
+            });
+          }}
+        >
+          <Flag size={12} />
+          <span>¿No cambia o no es la oficial? Sugerir portada</span>
+        </button>
       </div>
     </div>,
     document.body,

@@ -90,10 +90,13 @@ export async function downloadFile(fileId: string): Promise<string> {
   return (res as unknown as string);
 }
 
+const PRIMARY_BACKUP_FOLDER = 'West_Backup';
+const LEGACY_BACKUP_FOLDER = 'OWA_Studio_Backup';
+
 export async function backupAppData(
   data: Record<string, unknown>,
 ): Promise<string> {
-  const folderId = await findOrCreateFolder('OWA_Studio_Backup');
+  const folderId = await findOrCreateFolder(PRIMARY_BACKUP_FOLDER);
   const timestamp = new Date().toISOString().split('.')[0].replace(/[:]/g, '-');
   const file = await uploadFile(
     `backup_${timestamp}.json`,
@@ -105,12 +108,33 @@ export async function backupAppData(
 }
 
 export async function listBackups(): Promise<{ id: string; name: string; modifiedTime: string }[]> {
-  const folderId = await findOrCreateFolder('OWA_Studio_Backup');
-  const files = await listFiles(
-    `'${folderId}' in parents and trashed=false`,
-    20,
-  );
-  return files.map(f => ({ id: f.id, name: f.name, modifiedTime: f.modifiedTime }));
+  const primaryId = await findOrCreateFolder(PRIMARY_BACKUP_FOLDER);
+  const primaryFiles = await listFiles(`'${primaryId}' in parents and trashed=false`, 20);
+  const combined: DriveFile[] = [...primaryFiles];
+
+  try {
+    const legacyFolders = await listFiles(
+      `name='${LEGACY_BACKUP_FOLDER}' and mimeType='${FOLDER_MIME}' and trashed=false`,
+      1,
+    );
+    if (legacyFolders.length > 0 && legacyFolders[0].id !== primaryId) {
+      const legacyFiles = await listFiles(`'${legacyFolders[0].id}' in parents and trashed=false`, 20);
+      combined.push(...legacyFiles);
+    }
+  } catch {
+    /* ignore legacy folder lookup failures */
+  }
+
+  const seen = new Set<string>();
+  return combined
+    .filter(f => {
+      if (seen.has(f.id)) return false;
+      seen.add(f.id);
+      return true;
+    })
+    .sort((a, b) => b.modifiedTime.localeCompare(a.modifiedTime))
+    .slice(0, 20)
+    .map(f => ({ id: f.id, name: f.name, modifiedTime: f.modifiedTime }));
 }
 
 export async function restoreFromBackup(

@@ -374,11 +374,22 @@ function getDefaultConfigs(): PluginConfigMap {
   return configs;
 }
 
+function readInitialActiveSubTool(installedIds: string[]): string | null {
+  try {
+    if (typeof sessionStorage === 'undefined') return null;
+    const saved = sessionStorage.getItem('west_active_tool_plugin')?.trim();
+    return saved && installedIds.includes(saved) ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
 function createDefaultState(): PluginsStoreState {
+  const installedIds = WORKSPACE_PLUGINS_CATALOG.filter(p => p.defaultInstalled && !p.comingSoon).map(p => p.id);
   return {
-    installedIds: WORKSPACE_PLUGINS_CATALOG.filter(p => p.defaultInstalled && !p.comingSoon).map(p => p.id),
+    installedIds,
     sidebarOrder: WORKSPACE_PLUGINS_CATALOG.map(p => p.id),
-    activeSubToolId: null,
+    activeSubToolId: readInitialActiveSubTool(installedIds),
     configs: getDefaultConfigs(),
     pendingRemovals: {},
     errors: {},
@@ -467,7 +478,7 @@ function parseSerializedPayload(parsed: unknown): { loaded: PluginsStoreState; s
   const loaded: PluginsStoreState = {
     installedIds,
     sidebarOrder: [...savedOrder, ...missingOrder],
-    activeSubToolId: null,
+    activeSubToolId: readInitialActiveSubTool(installedIds),
     configs: mergedConfigs,
     pendingRemovals,
     errors: {},
@@ -544,11 +555,14 @@ function loadInitialState(): PluginsStoreState {
     hasLocalStorageRecord = true;
     lastUpdatedAt = result.updatedAt || 1;
     if (result.swept) {
+      lastUpdatedAt = Date.now();
+      const sweptPayload = serializeState(result.loaded, lastUpdatedAt);
       try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(serializeState(result.loaded, Date.now())));
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(sweptPayload));
       } catch {
         /* ignore */
       }
+      mirrorToIndexedDb(sweptPayload);
     }
     return result.loaded;
   } catch {
@@ -857,6 +871,14 @@ export const pluginsStore = {
     persistAndEmit();
   },
   setActiveSubTool(id: string | null) {
+    try {
+      if (typeof sessionStorage !== 'undefined') {
+        if (id) sessionStorage.setItem('west_active_tool_plugin', id);
+        else sessionStorage.removeItem('west_active_tool_plugin');
+      }
+    } catch {
+      /* ignore */
+    }
     if (state.activeSubToolId === id) return;
     state = { ...state, activeSubToolId: id };
     listeners.forEach(l => l());
