@@ -8,7 +8,7 @@ import {createStore,get,set,update} from 'idb-keyval';
 const store=createStore('apheka-music-services','cache');
 const OVERRIDES_KEY='lyrics_overrides_v1';
 const OFFSETS_STORAGE_KEY='west_lyrics_offsets_v1';
-const CACHE_REVISION=16;
+const CACHE_REVISION=17;
 export const LYRICS_OFFSETS_CHANGED = 'west:lyrics-offsets-changed';
 let offsetMirrorTimer: number | undefined;
 
@@ -386,7 +386,7 @@ export function scoreLyricsCandidate(row:any,title:string,artist:string,duration
 
  let score=titleSim*55+artistSim*35;
  if(hasValidSynced)score+=58;
- if(hasWordSync)score+=42;
+ if(hasWordSync)score+=64;
  if(duration>0&&rowDur>0){
   if(durDiff<=1.5)score+=56;
   else if(durDiff<=3.5)score+=38;
@@ -765,9 +765,19 @@ export function parseLyricsPlusPayload(json:any,fallbackTitle:string,fallbackArt
   }
   const sylJoined=words.map(w=>w.text).join('').replace(/\s+/g,' ').trim();
   const rawText=cleanLyricText(String(item.text||'')).replace(/\s+/g,' ').trim();
-  const useJoined=Boolean(words.length&&sylJoined&&(!rawText||sylJoined.replace(/\s+/g,'').toLowerCase()===rawText.replace(/\s+/g,'').toLowerCase()));
+  const sylCore=sylJoined.normalize('NFD').replace(/\p{M}/gu,'').replace(/[^\p{L}\p{N}]/gu,'').toLowerCase();
+  const rawCore=rawText.normalize('NFD').replace(/\p{M}/gu,'').replace(/[^\p{L}\p{N}]/gu,'').toLowerCase();
+  const overlapRatio=sylCore&&rawCore?Math.min(sylCore.length,rawCore.length)/Math.max(sylCore.length,rawCore.length):0;
+  const useJoined=Boolean(words.length&&sylJoined&&(!rawText||sylCore===rawCore||(words.length>=2&&overlapRatio>=0.65&&(sylCore.includes(rawCore)||rawCore.includes(sylCore)||tokenSimilarity(sylCore,rawCore)>=0.72))));
   const text=(useJoined?sylJoined:rawText);
   if(!text)continue;
+  if(useJoined){
+   for(let i=1;i<words.length;i++){
+    if(words[i].time<words[i-1].time&&!words[i].isBackground){
+     words[i]={...words[i],time:words[i-1].time};
+    }
+   }
+  }
   const lineEnd=rawDur>0
    ? Math.round(((item.time+rawDur)/1000)*1000)/1000
    : words.length&&words[words.length-1]?.endTime;

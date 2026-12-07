@@ -2400,10 +2400,9 @@ export default function Inicio() {
         if (months === heatmapMonths) return;
         commitBento({ ...bento, heatmapMonths: months });
       };
-      const isCompactW = w <= 4;
+      const isCompactW = w <= 4 || (widgetPx > 0 && widgetPx < 340);
       const isShortMap = h <= 2;
-      const desiredWeeks = heatmapMonths === 2 ? 8 : heatmapMonths === 6 ? 24 : 16;
-      const visibleCols = isCompactW ? Math.min(desiredWeeks, 10) : desiredWeeks;
+      const visibleCols = heatmapMonths === 2 ? 8 : heatmapMonths === 6 ? 24 : 16;
       const colStart = Math.max(0, 24 - visibleCols);
       const slicedRows = heatmapData.map(row => row.slice(colStart));
       const dayLetters = ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
@@ -2416,27 +2415,19 @@ export default function Inicio() {
       ];
 
       return (
-        <div
-          className={`west-frame-rhythm-card ${isCompactW ? 'is-narrow' : ''} ${isShortMap ? 'is-short' : ''}`}
-          style={{ gap: isShortMap ? 8 : 11, justifyContent: 'space-between', height: '100%' }}
+        <section
+          aria-label="Actividad de estudio"
+          className={`west-home-activity west-frame-rhythm-card ${isCompactW ? 'is-narrow' : ''} ${isShortMap ? 'is-short' : ''}`}
+          data-months={heatmapMonths}
         >
-          <div className="west-frame-card-head" style={{ gap: 8, minWidth: 0 }}>
-            <span className="west-bento-label" style={{ letterSpacing: '0.07em', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          <div className="west-frame-card-head west-home-activity-head">
+            <span className="west-bento-label west-home-activity-title">
               ACTIVIDAD
             </span>
             <div
               role="radiogroup"
               aria-label="Rango del mapa de calor"
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 2,
-                padding: 2,
-                borderRadius: 7,
-                background: 'var(--surface-2)',
-                border: '1px solid var(--line-soft)',
-                flexShrink: 0,
-              }}
+              className="west-home-activity-ranges"
             >
               {rangeOptions.map(opt => {
                 const active = heatmapMonths === opt.value;
@@ -2446,20 +2437,11 @@ export default function Inicio() {
                     type="button"
                     role="radio"
                     aria-checked={active}
-                    className="unstyled-btn"
-                    onClick={() => setHeatmapRange(opt.value)}
-                    style={{
-                      padding: '2px 7px',
-                      borderRadius: 5,
-                      fontSize: 10.5,
-                      fontFamily: 'var(--font-mono)',
-                      fontWeight: active ? 650 : 500,
-                      color: active ? 'var(--ink)' : 'var(--ink-3)',
-                      background: active ? 'var(--canvas)' : 'transparent',
-                      border: active ? '1px solid var(--line-soft)' : '1px solid transparent',
-                      cursor: 'pointer',
-                      lineHeight: 1.35,
-                      transition: 'background 140ms ease, color 140ms ease',
+                    className={`unstyled-btn west-home-activity-range ${active ? 'is-active' : ''}`}
+                    onPointerDown={e => e.stopPropagation()}
+                    onClick={e => {
+                      e.stopPropagation();
+                      setHeatmapRange(opt.value);
                     }}
                   >
                     {opt.label}
@@ -2469,22 +2451,9 @@ export default function Inicio() {
             </div>
           </div>
 
-          <div style={{ flex: 1, minHeight: 0, display: 'flex', alignItems: 'stretch', gap: 8 }}>
+          <div className="west-home-activity-body">
             {!isShortMap && (
-              <div
-                style={{
-                  display: 'grid',
-                  gridTemplateRows: 'repeat(7, minmax(0, 1fr))',
-                  gap: visibleCols >= 20 ? 3 : 4,
-                  fontSize: 9.5,
-                  fontFamily: 'var(--font-mono)',
-                  color: 'var(--ink-3)',
-                  alignItems: 'center',
-                  userSelect: 'none',
-                  paddingRight: 2,
-                }}
-                aria-hidden="true"
-              >
+              <div className="west-home-activity-days" aria-hidden="true">
                 {dayLetters.map((lbl, idx) => (
                   <span key={idx}>{lbl}</span>
                 ))}
@@ -2493,23 +2462,26 @@ export default function Inicio() {
             <div
               role="grid"
               aria-label={`Mapa de calor de actividad (${heatmapMonths} meses)`}
-              style={{
-                flex: 1,
-                display: 'grid',
-                gridTemplateColumns: `repeat(${visibleCols}, minmax(0, 1fr))`,
-                gridTemplateRows: 'repeat(7, minmax(0, 1fr))',
-                gap: isShortMap || visibleCols >= 20 ? 3 : 4,
-                minHeight: 0,
-              }}
+              data-months={heatmapMonths}
+              data-cols={visibleCols}
+              className="west-home-activity-grid"
+              style={
+                {
+                  '--hm-cols': visibleCols,
+                  '--hm-gap': visibleCols >= 20 ? '2px' : visibleCols >= 14 ? '2.5px' : '3.5px',
+                  '--hm-radius': visibleCols >= 20 ? '2px' : '3px',
+                } as React.CSSProperties
+              }
             >
               {slicedRows.flatMap((r, ri) =>
                 r.map((cell, ci) => (
                   <div
                     key={`${ri}-${ci}`}
+                    role="gridcell"
+                    className="west-home-activity-cell"
                     data-level={cell.level}
                     title={cell.tooltip}
                     style={{
-                      borderRadius: visibleCols >= 20 ? 2.5 : 3.5,
                       background: hl(cell.level),
                       border: cell.level === 0 ? '1px solid var(--line-soft)' : 'none',
                     }}
@@ -2518,28 +2490,19 @@ export default function Inicio() {
               )}
             </div>
           </div>
+
           {!isShortMap && (
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 8,
-                fontSize: 10.5,
-                color: 'var(--ink-3)',
-                fontFamily: 'var(--font-mono)',
-              }}
-            >
-              <span>Hoy: <strong style={{ color: 'var(--ink)', fontWeight: 620 }}>{todayStudyMin} min</strong> · Semana: {weekTotalMin} min · {weeklyRhythm.activeDays}/7 d</span>
-              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+            <div className="west-home-activity-foot">
+              <span className="west-home-activity-summary">
+                Hoy: <strong>{todayStudyMin} min</strong> · Sem: {weekTotalMin} min · {weeklyRhythm.activeDays}/7 d
+              </span>
+              <div className="west-home-activity-legend" aria-hidden="true">
                 <span>Menos</span>
                 {[0, 1, 2, 3, 4].map(lvl => (
                   <span
                     key={lvl}
+                    className="west-home-activity-legend-dot"
                     style={{
-                      width: 8,
-                      height: 8,
-                      borderRadius: 2,
                       background: hl(lvl),
                       border: lvl === 0 ? '1px solid var(--line-soft)' : 'none',
                     }}
@@ -2549,7 +2512,7 @@ export default function Inicio() {
               </div>
             </div>
           )}
-        </div>
+        </section>
       );
     }
 

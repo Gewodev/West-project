@@ -23,7 +23,7 @@ export default function LyricsPlaybackClock({
   duration: number;
   offset: number;
   onActive: (index: number) => void;
-  onLineProgress?: (index: number, progress: number) => void;
+  onLineProgress?: (index: number, progress: number, adjustedSeconds?: number) => void;
   onGapChange?: (gap: LyricGapState) => void;
   onAudioEnergy?: (rms: number, bass: number, db?: number, vocalIntensity?: number) => void;
   enabled: boolean;
@@ -139,7 +139,7 @@ export default function LyricsPlaybackClock({
         const rawProg = lyricSweepProgress(sweep, adjusted);
         const currentLine = lines[index];
         if (currentLine && !currentLine.words?.length && energySample) {
-          const isQuietVocal = energySample.isSilent || (!energySample.vocalActive && energySample.db < -42);
+          const isQuietVocal = energySample.isSilent || (!energySample.vocalActive && energySample.db < 0.22);
           silenceMs = isQuietVocal ? Math.min(2500, silenceMs + frameDtMs) : 0;
           const elapsedSinceEntry = now - lineEnteredAt;
           if (rawProg < prevRawProg - 0.04) {
@@ -150,23 +150,23 @@ export default function LyricsPlaybackClock({
           } else {
             const dProg = Math.max(0, rawProg - prevRawProg);
             if (silenceMs >= 85) {
-              visualProg = Math.min(1, visualProg + dProg * 0.08);
+              visualProg = Math.min(1, visualProg + dProg * 0.12);
             } else {
-              const dbBoost = Number.isFinite(energySample.db) ? Math.max(0, Math.min(0.25, (energySample.db + 40) / 100)) : 0;
-              const pace = 0.88 + energySample.vocalIntensity * 0.55 + energySample.vocalOnset * 0.34 + dbBoost;
-              const catchup = Math.max(0, rawProg - visualProg) * (energySample.vocalActive ? 0.34 : 0.16);
+              const dbBoost = Number.isFinite(energySample.db)
+                ? Math.max(0, Math.min(0.16, (energySample.db - 0.34) * 0.34))
+                : 0;
+              const pace = 0.86 + energySample.vocalIntensity * 0.26 + energySample.vocalOnset * 0.16 + dbBoost;
+              const catchup = Math.max(0, rawProg - visualProg) * (energySample.vocalActive ? 0.34 : 0.18);
               visualProg = Math.min(1, visualProg + dProg * pace + catchup);
-              if (visualProg > rawProg + 0.06) {
-                visualProg = rawProg + (visualProg - rawProg) * 0.65;
-              }
+              visualProg = Math.max(rawProg - 0.09, Math.min(rawProg + 0.025, visualProg));
             }
           }
           prevRawProg = rawProg;
-          onLineProgressRef.current(index, Math.max(0, Math.min(1, visualProg)));
+          onLineProgressRef.current(index, Math.max(0, Math.min(1, visualProg)), adjusted);
         } else {
           prevRawProg = rawProg;
           visualProg = rawProg;
-          onLineProgressRef.current(index, rawProg);
+          onLineProgressRef.current(index, rawProg, adjusted);
         }
       }
     };

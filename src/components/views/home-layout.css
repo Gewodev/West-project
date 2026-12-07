@@ -92,7 +92,7 @@
 .west-bento-grid .west-racha-wave-front,
 .west-bento-grid .west-racha-wave-back { animation: none; }
 
-.west-bento-card:is([data-widget-id="pomodoro_rapido"], [data-widget-id="agua_ejercicio"], [data-widget-id="horario_tiempo_real"], [data-widget-id="clima_hora"], [data-widget-id="meta_diaria"], [data-widget-id="racha"], [data-widget-id="destacado_eventos"], [data-widget-id="notas_recientes"]) {
+.west-bento-card:is([data-widget-id="pomodoro_rapido"], [data-widget-id="agua_ejercicio"], [data-widget-id="horario_tiempo_real"], [data-widget-id="clima_hora"], [data-widget-id="meta_diaria"], [data-widget-id="racha"], [data-widget-id="destacado_eventos"], [data-widget-id="notas_recientes"], [data-widget-id="constancia"]) {
   container-type: inline-size;
 }
 .west-home-pomo, .west-home-metrics {
@@ -1053,4 +1053,159 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   max-width: 100%;
+}
+
+.west-home-activity {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 9px;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+.west-home-activity-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+  flex-shrink: 0;
+}
+.west-home-activity-title {
+  letter-spacing: 0.07em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.west-home-activity-ranges {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--surface-2);
+  border: 1px solid var(--line-soft);
+  flex-shrink: 0;
+  position: relative;
+  z-index: 2;
+}
+.west-home-activity-range {
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-size: 10.5px;
+  font-family: var(--font-mono);
+  font-weight: 500;
+  color: var(--ink-3);
+  background: transparent;
+  border: 1px solid transparent;
+  cursor: pointer;
+  line-height: 1.35;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+.west-home-activity-range:hover {
+  color: var(--ink);
+}
+.west-home-activity-range.is-active {
+  font-weight: 650;
+  color: var(--ink);
+  background: var(--canvas);
+  border-color: var(--line-soft);
+}
+.west-home-activity-range:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.west-home-activity-body {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+.west-home-activity-days {
+  display: grid;
+  grid-template-rows: repeat(7, minmax(0, 1fr));
+  gap: 2.5px;
+  font-size: 9px;
+  font-family: var(--font-mono);
+  color: var(--ink-3);
+  align-items: center;
+  user-select: none;
+  flex-shrink: 0;
+}
+.west-home-activity-grid {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(var(--hm-cols, 16), minmax(0, 1fr));
+  grid-template-rows: repeat(7, minmax(0, 1fr));
+  gap: var(--hm-gap, 3px);
+}
+.west-home-activity-cell {
+  min-width: 0;
+  min-height: 0;
+  border-radius: var(--hm-radius, 3px);
+  box-sizing: border-box;
+}
+.west-home-activity-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  flex-shrink: 0;
+  font-size: 10.5px;
+  color: var(--ink-3);
+  font-family: var(--font-mono);
+}
+.west-home-activity-summary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.west-home-activity-summary strong {
+  color: var(--ink);
+  font-weight: 620;
+}
+.west-home-activity-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+.west-home-activity-legend-dot {
+  width: 7.5px;
+  height: 7.5px;
+  border-radius: 2px;
+}
+[data-widget-h="3"] .west-home-activity {
+  gap: 6px;
+}
+[data-widget-h="2"] .west-home-activity {
+  gap: 5px;
+}
+@container (width < 340px) {
+  .west-home-activity-legend {
+    display: none;
+  }
+  .west-home-activity-range {
+    padding: 2px 5.5px;
+    font-size: 10px;
+  }
+  .west-home-activity-grid {
+    gap: 2px;
+  }
+}
+@container (width < 250px) {
+  .west-home-activity-days {
+    display: none;
+  }
+  .west-home-activity-foot {
+    font-size: 9.5px;
+  }
 }

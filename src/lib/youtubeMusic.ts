@@ -789,41 +789,60 @@ export async function fetchPersonalizedMoodCategory(
 }
 
 const officialVideoCache=new Map<string,string|null>();
+const NON_VIDEO_HINT_RE=/\b(?:official\s+audio|audio\s+oficial|\(audio\)|\[audio\]|lyric\s+video|lyrics?|letra|karaoke|instrumental|slowed|reverb|nightcore|sped\s+up)\b/i;
+
 export async function findOfficialMusicVideo(
  trackTitle:string,
  trackArtist:string,
  duration?:number,
- signal?:AbortSignal
+ signal?:AbortSignal,
+ excludeId?:string
 ):Promise<string|null>{
  const cleanT=cleanMusicQuery(trackTitle);
  if(!cleanT)return null;
  const cleanA=cleanArtistName(trackArtist);
- const key=`${cleanT}|${cleanA}`;
+ const key=`${cleanT}|${cleanA}|${excludeId||''}`;
  if(officialVideoCache.has(key))return officialVideoCache.get(key)??null;
  try{
   const yt=await client();
   signal?.throwIfAborted();
-  const q=[cleanT,cleanA].filter(Boolean).join(' ').slice(0,160);
-  const page=await yt.music.search(q,{type:'video'});
-  signal?.throwIfAborted();
+  const baseQ=[cleanT,cleanA].filter(Boolean).join(' ').slice(0,160);
   const {YTNodes}=await import('youtubei.js/web.bundle');
-  const memo=page.contents_memo;
-  const nodes=[...(memo?.getType(YTNodes.MusicResponsiveListItem)||[]),...(Array.isArray(page.contents)?page.contents:[])];
-  const scored:Array<{id:string;score:number}>=[];
-  for(const n of nodes){
-   const vid=String(n.id||n.endpoint?.payload?.videoId||'').trim();
-   if(!/^[\w-]{11}$/.test(vid)||recordingUnavailable(vid))continue;
-   const candTitle=title(n.title||n.name||'');
-   const candArtist=(n.artists||[]).map((v:any)=>v.name).filter(Boolean).join(', ');
-   const candDur=Number(n.duration?.seconds||0);
-   if(candDur>0&&duration&&duration>15&&Math.abs(candDur-duration)>35)continue;
-   const rel=musicRelevance(q,candTitle,candArtist);
-   if(rel<=0)continue;
-   const cfg=n.flex_columns?.[0]?.title?.runs?.[0]?.endpoint?.payload?.watchEndpointMusicSupportedConfigs?.watchEndpointMusicConfig;
-   const isOmv=cfg?.musicVideoType==='MUSIC_VIDEO_TYPE_OMV';
-   scored.push({id:vid,score:rel+(isOmv?25:0)});
+
+  const searchBatch=async(query:string)=>{
+   const page=await yt.music.search(query,{type:'video'});
+   signal?.throwIfAborted();
+   const memo=page.contents_memo;
+   const nodes=[...(memo?.getType(YTNodes.MusicResponsiveListItem)||[]),...(Array.isArray(page.contents)?page.contents:[])];
+   const scored:Array<{id:string;score:number;isOmv:boolean}>=[];
+   for(const n of nodes){
+    const vid=String(n.id||n.endpoint?.payload?.videoId||'').trim();
+    if(!/^[\w-]{11}$/.test(vid)||recordingUnavailable(vid)||(excludeId&&vid===excludeId))continue;
+    const candTitle=title(n.title||n.name||'');
+    const candArtist=(n.artists||[]).map((v:any)=>v.name).filter(Boolean).join(', ');
+    if(/\s-\s*Topic$/i.test(candArtist)||NON_VIDEO_HINT_RE.test(candTitle))continue;
+    const candDur=Number(n.duration?.seconds||0);
+    if(candDur>0&&duration&&duration>15&&Math.abs(candDur-duration)>45)continue;
+    const rel=musicRelevance(baseQ,candTitle,candArtist);
+    if(rel<=0)continue;
+    const cfg=n.flex_columns?.[0]?.title?.runs?.[0]?.endpoint?.payload?.watchEndpointMusicSupportedConfigs?.watchEndpointMusicConfig;
+    const mvt=cfg?.musicVideoType;
+    if(mvt==='MUSIC_VIDEO_TYPE_ATV')continue;
+    const isOmv=mvt==='MUSIC_VIDEO_TYPE_OMV';
+    const officialHint=/\b(?:official\s+(?:music\s+)?video|video\s+oficial|videoclip)\b/i.test(candTitle)?14:0;
+    scored.push({id:vid,score:rel+(isOmv?40:0)+officialHint,isOmv});
+   }
+   scored.sort((a,b)=>b.score-a.score);
+   return scored;
+  };
+
+  let scored=await searchBatch(baseQ);
+  if(!scored.some(item=>item.isOmv)){
+   const extra=await searchBatch(`${cleanT} ${cleanA} official video`.trim().slice(0,160)).catch(()=>[]);
+   if(extra.length){
+    scored=[...scored,...extra].sort((a,b)=>b.score-a.score);
+   }
   }
-  scored.sort((a,b)=>b.score-a.score);
   const picked=scored[0]?.id||null;
   if(officialVideoCache.size>=60)officialVideoCache.delete(officialVideoCache.keys().next().value!);
   officialVideoCache.set(key,picked);

@@ -189,7 +189,52 @@ async function run() {
     await clockPage.getByRole('button', { name: 'Registrar sesión' }).click();
     await clockPage.getByText('Te espera un descanso', { exact: true }).waitFor({ state: 'hidden' });
     await clockPage.locator('[data-apheka-view="estudio"]').waitFor();
-    console.log('PASS Inicio: agua migrada, ubicación persistente desde Ajustes, horario actual y siguiente, y controles dentro del margen en cuatro anchos.');
+
+    // Verify small Activity heatmap widget (w:4, h:3) works across 2m / 4m / 6m at narrow viewports
+    const heatPage = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+    heatPage.on('pageerror', error => errors.push(error.message));
+    await heatPage.route('**/*', route => route.request().url().startsWith(base) ? route.continue() : route.abort());
+    await heatPage.addInitScript(() => {
+      if (sessionStorage.getItem('west-heat-sample')) return;
+      sessionStorage.setItem('west-heat-sample', '1');
+      localStorage.setItem('owa_studio_data', JSON.stringify({ _savedAt: Date.now(), settings: { notifications: false, musicOffline: true } }));
+      localStorage.setItem('west_home_bento_v9', JSON.stringify({
+        density: 'balanced',
+        layoutMode: 'custom',
+        heatmapMonths: 4,
+        updatedAt: Date.now(),
+        widgets: [
+          { id: 'constancia', enabled: true, x: 0, y: 0, w: 4, h: 3 },
+        ],
+      }));
+    });
+    await heatPage.goto(base, { waitUntil: 'domcontentloaded' });
+    const heatCard = heatPage.locator('[data-widget-id="constancia"]');
+    await heatCard.waitFor();
+    for (const width of [1200, 720, 520]) {
+      await heatPage.setViewportSize({ width, height: 760 });
+      await heatCard.getByRole('radio', { name: '2m', exact: true }).click();
+      assert.equal(await heatCard.locator('[role="gridcell"]').count(), 56, `2m en vista pequeña ${width}px`);
+      await heatCard.getByRole('radio', { name: '4m', exact: true }).click();
+      assert.equal(await heatCard.locator('[role="gridcell"]').count(), 112, `4m en vista pequeña ${width}px`);
+      await heatCard.getByRole('radio', { name: '6m', exact: true }).click();
+      assert.equal(await heatCard.locator('[role="gridcell"]').count(), 168, `6m en vista pequeña ${width}px`);
+      const clippedHeat = await heatCard.evaluate(card => {
+        const cb = card.getBoundingClientRect();
+        return [...card.querySelectorAll('button, [role="grid"]')].some(el => {
+          const r = el.getBoundingClientRect();
+          return r.left < cb.left || r.right > cb.right + 1 || r.top < cb.top || r.bottom > cb.bottom + 1;
+        });
+      });
+      assert.equal(clippedHeat, false, `Actividad recortada a ${width}px`);
+    }
+    await heatPage.reload({ waitUntil: 'domcontentloaded' });
+    await heatCard.waitFor();
+    assert.equal(await heatCard.locator('[role="gridcell"]').count(), 168, 'Rango 6m persiste al recargar');
+    await heatPage.close();
+    assert.deepEqual(errors, []);
+
+    console.log('PASS Inicio: agua migrada, Actividad 2m/4m/6m en vista pequeña, ubicación persistente, horario y márgenes.');
   } finally { await browser.close(); }
 }
 run().catch(error => { console.error(error); process.exitCode = 1; });
