@@ -174,6 +174,19 @@ fn sync_webview_client_bounds(window: &tauri::WebviewWindow, width: i32, height:
     });
 }
 
+#[cfg(windows)]
+pub(crate) fn sync_main_webview_bounds(window: &tauri::WebviewWindow) {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect;
+    let Ok(hwnd) = window.hwnd() else {
+        return;
+    };
+    let mut cr: RECT = unsafe { std::mem::zeroed() };
+    if unsafe { GetClientRect(hwnd.0 as *mut core::ffi::c_void, &mut cr) } != 0 {
+        sync_webview_client_bounds(window, cr.right - cr.left, cr.bottom - cr.top);
+    }
+}
+
 /// True monitor-wide fullscreen for frameless Windows windows (covers the taskbar via rcMonitor).
 #[tauri::command]
 pub fn set_workspace_fullscreen(window: tauri::WebviewWindow, active: bool) -> Result<bool, String> {
@@ -307,26 +320,19 @@ pub fn set_workspace_fullscreen(window: tauri::WebviewWindow, active: bool) -> R
             }
         }).map_err(|e| e.to_string())?;
         let res = rx.recv().map_err(|e| e.to_string())?;
-        if matches!(res, Ok(true)) {
+        if let Ok(is_fs) = res {
             let win_deferred = window.clone();
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_millis(65));
-                if !workspace_fullscreen_active() {
+                if workspace_fullscreen_active() != is_fs {
                     return;
                 }
-                let Ok(raw_hwnd) = win_deferred.hwnd() else { return; };
-                let raw_handle = raw_hwnd.0 as usize;
                 let win_apply = win_deferred.clone();
-                let _ = win_deferred.run_on_main_thread(move || unsafe {
-                    use windows_sys::Win32::Foundation::RECT;
-                    use windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect;
-                    if !workspace_fullscreen_active() {
+                let _ = win_deferred.run_on_main_thread(move || {
+                    if workspace_fullscreen_active() != is_fs {
                         return;
                     }
-                    let mut cr: RECT = std::mem::zeroed();
-                    if GetClientRect(raw_handle as *mut core::ffi::c_void, &mut cr) != 0 {
-                        sync_webview_client_bounds(&win_apply, cr.right - cr.left, cr.bottom - cr.top);
-                    }
+                    sync_main_webview_bounds(&win_apply);
                 });
             });
         }

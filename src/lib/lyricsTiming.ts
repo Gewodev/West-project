@@ -146,28 +146,153 @@ export interface LyricGapState {
   active: boolean;
   beforeIndex: number;
   progress: number;
+  kind?: 'intro' | 'interlude' | 'outro';
+  remainingSeconds?: number;
 }
 
-export function detectLyricGap(lines: LyricLine[], activeIndex: number, seconds: number, duration: number): LyricGapState {
+export interface AcousticGapHint {
+  silentOrInstrumentalMs?: number;
+  vocalActive?: boolean;
+  latchedStart?: number | null;
+}
+
+export function estimateLineNaturalDuration(line: LyricLine): number {
+  if (line.endTime && line.endTime > line.time) {
+    return Math.max(0.4, line.endTime - line.time);
+  }
+  const words = Array.from(line.text.matchAll(/\S+\s*/g));
+  if (!words.length) return 1.6;
+  const totalWeight = words.reduce((acc, [w]) => acc + estimateWordWeight(w), 0);
+  return Math.max(1.3, Math.min(9.2, totalWeight * 0.36 + 0.35));
+}
+
+export function detectLyricGap(
+  lines: LyricLine[],
+  activeIndex: number,
+  seconds: number,
+  duration: number,
+  acoustic?: AcousticGapHint
+): LyricGapState {
   if (!lines.length) return { active: false, beforeIndex: -1, progress: 0 };
   if (activeIndex < 0) {
     const first = lines[0]?.time ?? 0;
-    if (first >= 3.2 && seconds >= 0 && seconds < first) {
-      return { active: true, beforeIndex: 0, progress: Math.max(0, Math.min(1, seconds / first)) };
+    if (first >= 3.0 && seconds >= 0 && seconds < first) {
+      return {
+        active: true,
+        beforeIndex: 0,
+        progress: Math.max(0, Math.min(1, seconds / first)),
+        kind: 'intro',
+        remainingSeconds: Math.max(0, first - seconds),
+      };
     }
     return { active: false, beforeIndex: -1, progress: 0 };
   }
   const current = lines[activeIndex];
+  if (!current) return { active: false, beforeIndex: -1, progress: 0 };
   const next = lines[activeIndex + 1];
-  if (!current?.endTime || !next) return { active: false, beforeIndex: -1, progress: 0 };
-  const gapStart = current.endTime + 0.45;
-  const gapSpan = next.time - current.endTime;
-  if (gapSpan >= 3.6 && seconds >= gapStart && seconds < next.time && next.time <= (duration || Infinity)) {
-    return {
-      active: true,
-      beforeIndex: activeIndex + 1,
-      progress: Math.max(0, Math.min(1, (seconds - gapStart) / Math.max(0.5, next.time - gapStart))),
-    };
+
+  // 1. Third-party provider with explicit line endTime (Apple TTML, Netease YRC, Kugou KRC, annotated LRC)
+  if (current.endTime && current.endTime > current.time) {
+    if (next) {
+      const gapStart = current.endTime + 0.35;
+      const gapSpan = next.time - current.endTime;
+      if (gapSpan >= 3.0 && seconds >= gapStart && seconds < next.time && next.time <= (duration || Infinity)) {
+        return {
+          active: true,
+          beforeIndex: activeIndex + 1,
+          progress: Math.max(0, Math.min(1, (seconds - gapStart) / Math.max(0.5, next.time - gapStart))),
+          kind: 'interlude',
+          remainingSeconds: Math.max(0, next.time - seconds),
+        };
+      }
+      return { active: false, beforeIndex: -1, progress: 0 };
+    }
+    // Instrumental outro after the last sung line
+    if (duration > current.endTime + 4.5 && seconds >= current.endTime + 0.5 && seconds < duration) {
+      const gapStart = current.endTime + 0.5;
+      return {
+        active: true,
+        beforeIndex: lines.length,
+        progress: Math.max(0, Math.min(1, (seconds - gapStart) / Math.max(0.5, duration - gapStart))),
+        kind: 'outro',
+        remainingSeconds: Math.max(0, duration - seconds),
+      };
+    }
+    return { active: false, beforeIndex: -1, progress: 0 };
   }
+
+  // 2. Hybrid acoustic decibel + natural phrase-duration detection for LRC without explicit endTime
+  const estEnd = current.time + estimateLineNaturalDuration(current);
+  const nextBoundary = next ? next.time : (duration > current.time ? duration : 0);
+  const beforeIdx = next ? activeIndex + 1 : lines.length;
+  const kind: 'interlude' | 'outro' = next ? 'interlude' : 'outro';
+  if (nextBoundary > current.time && nextBoundary <= (duration || Infinity)) {
+    if (
+      acoustic?.latchedStart !== null &&
+      acoustic?.latchedStart !== undefined &&
+      seconds >= acoustic.latchedStart &&
+      seconds < nextBoundary
+    ) {
+      const start = acoustic.latchedStart;
+      return {
+        active: true,
+        beforeIndex: beforeIdx,
+        progress: Math.max(0, Math.min(1, (seconds - start) / Math.max(0.5, nextBoundary - start))),
+        kind,
+        remainingSeconds: Math.max(0, nextBoundary - seconds),
+      };
+    }
+
+    const nonVocalMs = acoustic?.silentOrInstrumentalMs ?? 0;
+    if (
+      nonVocalMs >= 1350 &&
+      seconds >= current.time + 1.15 &&
+      nextBoundary - seconds >= 2.0 &&
+      seconds >= Math.min(estEnd - 0.85, current.time + 1.5)
+    ) {
+      const start = Math.min(seconds, estEnd);
+      return {
+        active: true,
+        beforeIndex: beforeIdx,
+        progress: Math.max(0, Math.min(1, (seconds - start) / Math.max(0.5, nextBoundary - start))),
+        kind,
+        remainingSeconds: Math.max(0, nextBoundary - seconds),
+      };
+    }
+
+    const minDeterministicGap = next ? 4.5 : 5.5;
+    if (nextBoundary - estEnd >= minDeterministicGap && seconds >= estEnd + 0.6 && seconds < nextBoundary) {
+      const start = estEnd + 0.6;
+      return {
+        active: true,
+        beforeIndex: beforeIdx,
+        progress: Math.max(0, Math.min(1, (seconds - start) / Math.max(0.5, nextBoundary - start))),
+        kind,
+        remainingSeconds: Math.max(0, nextBoundary - seconds),
+      };
+    }
+  }
+
   return { active: false, beforeIndex: -1, progress: 0 };
+}
+
+/**
+ * Computes a bounded automatic intro shift (seconds) from the first sustained vocal onset
+ * when master intro silence differs slightly from catalog timestamps, rejecting shifts that violate outro bounds.
+ */
+export function computeAutoIntroAlignment(firstVocalSeconds: number, lines: LyricLine[], duration: number): number {
+  if (!lines.length || !Number.isFinite(firstVocalSeconds) || firstVocalSeconds < 0.4) return 0;
+  const firstLyric = lines[0]?.time ?? 0;
+  if (firstLyric < 1.5) return 0;
+  const delta = firstVocalSeconds - firstLyric;
+  if (Math.abs(delta) < 0.85 || Math.abs(delta) > 4.2) return 0;
+
+  const last = lines[lines.length - 1];
+  const lastEnd = last.endTime && last.endTime > last.time
+    ? last.endTime
+    : last.time + estimateLineNaturalDuration(last);
+  if (duration > 20 && (lastEnd + delta > duration + 1.8 || lastEnd + delta < duration * 0.50)) {
+    return 0;
+  }
+  return Math.round(delta * 100) / 100;
 }

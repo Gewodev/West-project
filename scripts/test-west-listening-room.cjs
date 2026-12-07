@@ -73,10 +73,15 @@ async function main() {
       const vid = document.querySelector('.quiet-room-video');
       const frame = document.querySelector('.quiet-room-video-frame');
       const titleEl = document.querySelector('.quiet-room-video-title-bare');
+      const navEl = document.querySelector('.quiet-room-video-nav');
+      const lyricsEl = document.querySelector('.quiet-room-lyrics');
       const afterBg = vid ? getComputedStyle(vid, '::after').content : 'none';
       const dlgRect = dlg.getBoundingClientRect();
       const vidRect = vid.getBoundingClientRect();
       const frameRect = frame.getBoundingClientRect();
+      const titleRect = titleEl.getBoundingClientRect();
+      const navRect = navEl.getBoundingClientRect();
+      const lyricsRect = lyricsEl.getBoundingClientRect();
       return {
         dlgBottom: dlgRect.bottom,
         frameBottom: frameRect.bottom,
@@ -85,9 +90,17 @@ async function main() {
         titleCursor: getComputedStyle(titleEl).cursor,
         afterContent: afterBg,
         hostEvents: getComputedStyle(document.querySelector('.quiet-room-video-host')).pointerEvents,
+        hasSwitchCoverBtn: Boolean(navEl?.querySelector('button[aria-label="Cambiar a portada"]')),
+        navRightOfTitle: navRect.left > titleRect.right - 2,
+        lyricsPadLeft: parseFloat(getComputedStyle(lyricsEl).paddingLeft),
+        lyricsClearFromDissolve: lyricsRect.left + parseFloat(getComputedStyle(lyricsEl).paddingLeft) > vidRect.right * 0.86 + 32,
       };
     });
     assert.equal(layoutGeom.hostEvents, 'none');
+    assert.equal(layoutGeom.hasSwitchCoverBtn, false, 'El botón Cambiar a portada ya no debe aparecer en la barra de video');
+    assert.equal(layoutGeom.navRightOfTitle, true, 'La píldora de controles debe ir a la derecha del título');
+    assert.ok(layoutGeom.lyricsPadLeft >= 70, `Mayor margen izquierdo para letras en modo video (paddingLeft=${layoutGeom.lyricsPadLeft})`);
+    assert.equal(layoutGeom.lyricsClearFromDissolve, true, 'Las letras deben quedar separadas del borde difuminado del video');
     assert.ok(layoutGeom.vidLeft <= 1, `Sin margen vacío izquierdo en vista de video (left=${layoutGeom.vidLeft})`);
     assert.ok(layoutGeom.vidWidthRatio >= 0.50 && layoutGeom.vidWidthRatio <= 0.58, `Video proporcionado en columna izquierda (${layoutGeom.vidWidthRatio})`);
     assert.ok(Math.abs(layoutGeom.frameBottom - layoutGeom.dlgBottom) <= 2, 'Sin franja negra debajo del video');
@@ -166,7 +179,8 @@ async function main() {
     await canvasPage.getByRole('heading', { name: 'Biblioteca' }).waitFor();
     await canvasPage.evaluate(() => window.dispatchEvent(new Event('apheka:music-room')));
     const canvasRoom = canvasPage.getByRole('dialog', { name: 'Sala de escucha' });
-    const switchBtn = canvasRoom.getByRole('button', { name: 'Cambiar a video', exact: true });
+    await canvasRoom.locator('.quiet-room-cover-stage').hover();
+    const switchBtn = canvasRoom.locator('.quiet-room-cover-overlay').getByRole('button', { name: 'Cambiar a video', exact: true });
     await switchBtn.waitFor();
     await switchBtn.click();
     const canvasVideo = canvasRoom.locator('video.quiet-room-canvas-video[src*="qa-canvas.1920w.h264lc"]');

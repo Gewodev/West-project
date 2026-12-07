@@ -20,6 +20,7 @@ export default function MusicRoomCanvasClip({
   const videoRef = useRef<HTMLVideoElement>(null);
   const [fading, setFading] = useState(false);
   const [ready, setReady] = useState(false);
+  const [cropScale, setCropScale] = useState(1.12);
   const failedRef = useRef(false);
   const loopLockRef = useRef(false);
 
@@ -33,6 +34,7 @@ export default function MusicRoomCanvasClip({
     loopLockRef.current = false;
     setFading(false);
     setReady(false);
+    setCropScale(1.12);
   }, [clip.url]);
 
   useEffect(() => {
@@ -62,6 +64,7 @@ export default function MusicRoomCanvasClip({
       <video
         ref={videoRef}
         className={`quiet-room-canvas-video ${ready && !fading ? 'is-visible' : ''}`}
+        style={{ transform: `scale(${cropScale})` }}
         src={clip.url}
         muted
         playsInline
@@ -72,6 +75,10 @@ export default function MusicRoomCanvasClip({
         onLoadedMetadata={() => {
           const v = videoRef.current;
           if (!v) return;
+          if (v.videoWidth > 0 && v.videoHeight > 0) {
+            const ratio = v.videoWidth / v.videoHeight;
+            setCropScale(ratio >= 1.65 ? 1.16 : ratio >= 1.25 ? 1.08 : 1.04);
+          }
           const dur = Number.isFinite(v.duration) ? v.duration : 0;
           const safeStart = dur > 4 ? Math.min(clipStart, Math.max(0, dur - 6)) : 0;
           if (safeStart > 0.2) {

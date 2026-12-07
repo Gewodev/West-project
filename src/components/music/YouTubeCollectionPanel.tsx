@@ -38,29 +38,29 @@ import { YouTubeMusicMark } from './YouTubeAccountSettings';
 type YouTubeTab = 'favorites' | 'lists' | 'artists' | 'discover';
 
 const TABS: { id: YouTubeTab; label: string }[] = [
+  { id: 'discover', label: 'Explorar' },
   { id: 'favorites', label: 'Me gusta' },
   { id: 'lists', label: 'Tus listas' },
   { id: 'artists', label: 'Artistas' },
-  { id: 'discover', label: 'Explorar' },
 ];
 
 const YT_CACHE_KEY = 'west_yt_cache_v1';
-const YT_EXPLORE_CACHE_KEY = 'west_yt_explore_v3';
-const YT_ACTIVE_TAB_KEY = 'west_yt_active_tab_v1';
+const YT_EXPLORE_CACHE_KEY = 'west_yt_explore_v4';
+const YT_ACTIVE_TAB_KEY = 'west_yt_active_tab_v2';
 const YT_ACTIVE_LIST_KEY = 'west_yt_active_list_v1';
 const YT_CACHE_MAX_CHARS = 160_000;
 
 function readInitialYouTubeTab(initialView?: YouTubePageView): YouTubeTab {
-  if (initialView === 'lists' || initialView === 'artists' || initialView === 'discover' || initialView === 'favorites') {
+  if (initialView === 'discover' || initialView === 'favorites' || initialView === 'lists' || initialView === 'artists') {
     return initialView;
   }
   try {
     const saved = localStorage.getItem(YT_ACTIVE_TAB_KEY);
-    if (saved === 'lists' || saved === 'artists' || saved === 'discover' || saved === 'favorites') {
+    if (saved === 'discover' || saved === 'favorites' || saved === 'lists' || saved === 'artists') {
       return saved;
     }
   } catch { /* ignore */ }
-  return 'favorites';
+  return 'discover';
 }
 
 function readInitialYouTubeList(startTab: YouTubeTab): YouTubeItem | null {
@@ -452,33 +452,53 @@ export default function YouTubeCollectionPanel({ view: initialView, onSettings }
       }
       return;
     }
-    if (!canSyncPersonal) {
-      if (!isLinked) {
-        setItems([]);
-        setNext(undefined);
-        return;
-      }
-      if (tab === 'discover' && !list && !page && search.trim()) {
-        const controller = new AbortController();
-        let active = true;
-        setLoading(true);
-        setError('');
-        void searchMusicCatalog(search.trim(), 'song', controller.signal)
-          .then(result => {
-            if (!active) return;
-            const mapped: YouTubeItem[] = result.songs.slice(0, 30).map(songToYouTubeItem);
-            if (mapped.length) {
-              setItems(mapped);
-              writeYtCache(cacheKey, { items: mapped, next: undefined, ts: Date.now() });
-            }
-            setNext(undefined);
-          })
-          .catch(() => { /* keep cached Explorar items when offline */ })
-          .finally(() => { if (active) setLoading(false); });
-        return () => { active = false; controller.abort(); };
-      }
+    if (!isLinked) {
+      setItems([]);
+      setNext(undefined);
       return;
     }
+    // Always search YouTube Music catalog first so official square album covers appear instead of 16:9 video thumbnails.
+    if (tab === 'discover' && !list && !page && search.trim()) {
+      const controller = new AbortController();
+      let active = true;
+      setLoading(true);
+      setError('');
+      void searchMusicCatalog(search.trim(), 'song', controller.signal)
+        .then(async result => {
+          if (!active) return;
+          const mapped: YouTubeItem[] = result.songs.slice(0, 30).map(songToYouTubeItem);
+          if (mapped.length) {
+            setItems(mapped);
+            writeYtCache(cacheKey, { items: mapped, next: undefined, ts: Date.now() });
+            setNext(undefined);
+            return;
+          }
+          if (canSyncPersonal) {
+            const res = await browseYouTube({ view: 'discover', query: search, musicOnly: musicOnly ?? true });
+            if (active) {
+              setItems(res.items);
+              writeYtCache(cacheKey, { items: res.items, next: res.next, ts: Date.now() });
+              setNext(res.next);
+            }
+          } else {
+            setNext(undefined);
+          }
+        })
+        .catch(async () => {
+          if (!active || controller.signal.aborted || !canSyncPersonal) return;
+          try {
+            const res = await browseYouTube({ view: 'discover', query: search, musicOnly: musicOnly ?? true });
+            if (active) {
+              setItems(res.items);
+              writeYtCache(cacheKey, { items: res.items, next: res.next, ts: Date.now() });
+              setNext(res.next);
+            }
+          } catch { /* keep cached results */ }
+        })
+        .finally(() => { if (active) setLoading(false); });
+      return () => { active = false; controller.abort(); };
+    }
+    if (!canSyncPersonal) return;
     if (musicOnly === undefined) return;
     // Skip personal browse when we are on Discover home (Explore feed handles it cleanly unless empty/search)
     if (tab === 'discover' && !list && !search.trim()) return;
@@ -882,8 +902,8 @@ export default function YouTubeCollectionPanel({ view: initialView, onSettings }
   const showingOfficialExploreHome = showingExplore && !search.trim() && !exploreAlbum && !exploreMood && Boolean(
     exploreFeed && (
       exploreFeed.forYou.length ||
-      exploreFeed.artistShelves.length ||
-      exploreFeed.moods.length
+      exploreFeed.newSongs?.length ||
+      exploreFeed.artistShelves.length
     )
   );
   const rows = showingArtists ? artists : items;
@@ -1331,7 +1351,29 @@ export default function YouTubeCollectionPanel({ view: initialView, onSettings }
             );
           })()}
 
-          {exploreFeed.artistShelves.map(shelf => {
+          {exploreFeed.newSongs && exploreFeed.newSongs.length > 0 && (() => {
+            const newItems = exploreFeed.newSongs!.map(songToYouTubeItem);
+            return (
+              <ExploreCarousel
+                title="Nuevas canciones para ti"
+                subtitle="Descubrimientos y estrenos seleccionados para tu estilo"
+                ariaLabel="Nuevas canciones para ti"
+                actions={
+                  <button
+                    type="button"
+                    className="btn-ghost west-yt-shelf-cta"
+                    onClick={() => playFromPool(newItems, newItems[0], 'Nuevas canciones · YouTube Music')}
+                  >
+                    <Play size={13} fill="currentColor" /> Reproducir todo
+                  </button>
+                }
+              >
+                {newItems.map(ytItem => renderTrackCard(ytItem, newItems, 'Nuevas canciones · YouTube Music', 'carousel'))}
+              </ExploreCarousel>
+            );
+          })()}
+
+          {exploreFeed.artistShelves.slice(0, 2).map(shelf => {
             if (!shelf.songs.length) return null;
             const shelfItems = shelf.songs.map(songToYouTubeItem);
             return (
@@ -1355,42 +1397,6 @@ export default function YouTubeCollectionPanel({ view: initialView, onSettings }
               </ExploreCarousel>
             );
           })}
-
-          {exploreFeed.moods.length > 0 && (
-            <section className="west-yt-shelf" aria-label="Géneros y estados de ánimo">
-              <header className="west-yt-shelf-head">
-                <div className="west-yt-shelf-title">
-                  <h3>Géneros y estados de ánimo</h3>
-                  <span className="west-yt-shelf-sub">
-                    Recomendados según los géneros y artistas que escuchas
-                  </span>
-                </div>
-              </header>
-              <div className="west-yt-moods-grid">
-                {exploreFeed.moods.slice(0, 12).map(mood => (
-                  <button
-                    key={mood.label + (mood.params || mood.browseId || '')}
-                    type="button"
-                    className="west-yt-mood-card"
-                    data-personalized={mood.personalized || undefined}
-                    style={{ '--mood-accent': mood.accent } as React.CSSProperties}
-                    onClick={() => void openExploreMood(mood)}
-                  >
-                    <div className="west-yt-mood-card-top">
-                      <strong className="west-yt-mood-title">{mood.label}</strong>
-                      {mood.personalized && <span className="west-yt-mood-badge">Tu estilo</span>}
-                    </div>
-                    <div className="west-yt-mood-card-bottom">
-                      <small className="west-yt-mood-sub">
-                        {mood.subtitle || 'Explorar listas y canciones'}
-                      </small>
-                      <ChevronRight size={14} className="west-yt-mood-arrow" aria-hidden="true" />
-                    </div>
-                  </button>
-                ))}
-              </div>
-            </section>
-          )}
         </div>
       )}
 

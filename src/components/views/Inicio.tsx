@@ -1955,7 +1955,7 @@ export default function Inicio() {
                             <small className="west-home-schedule-pct">{Math.round(progressPct)}%</small>
                           </span>
                         )}
-                        <progress className="west-home-progress" aria-label="Progreso del bloque en curso" value={elapsed} max={duration} />
+                        <progress className="west-home-progress" aria-label="Progreso del bloque en curso" value={exactElapsed} max={duration} />
                       </span>
                     ) : remaining > 0 && slot === nextSlot ? (
                       <small>En {relative}</small>

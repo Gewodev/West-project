@@ -32,11 +32,60 @@ export interface WestOwnerSummary {
 }
 
 type KindFilter = 'all' | 'problem' | 'suggestion' | 'proposal';
+type FeedbackSort = 'recent' | 'priority' | 'area';
 type OwnerTab = 'feedback' | 'usage';
 type PeriodDays = 7 | 14 | 30;
 type ChartSeriesMode = 'time' | 'users' | 'downloads';
 type DayRow = WestOwnerSummary['days'][number];
 type FeedbackRow = WestOwnerSummary['feedback'][number];
+
+const REPORT_META_KEY_RE = /^(Versi[oó]n|Vista|Canci[oó]n|Artista|Fuente|Error|Resumen|Apartado|Sincronizaci[oó]n)\s*:\s*(.+)$/i;
+
+function fmtRelativeDateTime(iso: string): string {
+  try {
+    const dt = new Date(iso);
+    if (!Number.isFinite(dt.getTime())) return iso;
+    const diffMs = Date.now() - dt.getTime();
+    if (diffMs >= 0 && diffMs < 60_000) return 'Ahora mismo';
+    if (diffMs >= 0 && diffMs < 3600_000) return `Hace ${Math.max(1, Math.floor(diffMs / 60_000))} min`;
+    const now = new Date();
+    const sameDay = dt.toDateString() === now.toDateString();
+    const hm = dt.toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' });
+    if (sameDay) return `Hoy · ${hm}`;
+    const yest = new Date(now.getTime() - 86_400_000);
+    if (dt.toDateString() === yest.toDateString()) return `Ayer · ${hm}`;
+    return fmtDateTime(iso);
+  } catch {
+    return iso;
+  }
+}
+
+function parseStructuredReportDetail(raw: string): { metaChips: { label: string; value: string }[]; body: string } {
+  const lines = String(raw || '').split(/\r?\n/);
+  const metaChips: { label: string; value: string }[] = [];
+  const bodyLines: string[] = [];
+  const seenKeys = new Set<string>();
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (trimmed === '---') continue;
+    const m = trimmed.match(REPORT_META_KEY_RE);
+    if (m && m[2].trim()) {
+      const label = m[1].trim();
+      const value = m[2].trim();
+      const normKey = label.toLowerCase();
+      if (!seenKeys.has(normKey) && metaChips.length < 6) {
+        seenKeys.add(normKey);
+        metaChips.push({ label, value: value.slice(0, 72) });
+        continue;
+      }
+    }
+    bodyLines.push(line);
+  }
+
+  const body = bodyLines.join('\n').replace(/\n{3,}/g, '\n\n').trim() || String(raw || '').trim();
+  return { metaChips, body };
+}
 
 const KIND_META: Record<'problem' | 'suggestion' | 'proposal', { label: string; Icon: typeof AlertCircle; color: string }> = {
   problem: { label: 'Error', Icon: AlertCircle, color: '#ef4444' },
@@ -709,25 +758,29 @@ const OwnerInsightsColumn = memo(function OwnerInsightsColumn({
 
       <article className="west-owner-insight-card">
         <h3>Desglose de reportes</h3>
-        <div className="west-owner-hbars">
-          {kindBreakdown.rows.map(row => (
-            <button
-              key={row.id}
-              type="button"
-              className={`west-owner-hbar-btn ${kindFilter === row.id ? 'is-active' : ''}`}
-              onClick={() => onFilterKind(row.id)}
-              title={`Filtrar reportes por ${row.label.toLowerCase()}`}
-            >
-              <div className="west-owner-hbar-head">
-                <span>{row.label}</span>
-                <strong>{row.count}</strong>
-              </div>
-              <div className="west-owner-hbar-track">
-                <span style={{ width: `${row.count > 0 ? Math.max(6, row.pct) : 0}%`, background: row.color }} />
-              </div>
-            </button>
-          ))}
-        </div>
+        {feedback.length === 0 ? (
+          <p className="west-owner-empty-note">Sin reportes registrados todavía.</p>
+        ) : (
+          <div className="west-owner-hbars">
+            {kindBreakdown.rows.map(row => (
+              <button
+                key={row.id}
+                type="button"
+                className={`west-owner-hbar-btn ${kindFilter === row.id ? 'is-active' : ''}`}
+                onClick={() => onFilterKind(row.id)}
+                title={`Filtrar reportes por ${row.label.toLowerCase()}`}
+              >
+                <div className="west-owner-hbar-head">
+                  <span>{row.label}</span>
+                  <strong>{row.count} <small>({row.pct}%)</small></strong>
+                </div>
+                <div className="west-owner-hbar-track">
+                  <span style={{ width: `${row.count > 0 ? Math.max(6, row.pct) : 0}%`, background: row.color }} />
+                </div>
+              </button>
+            ))}
+          </div>
+        )}
         {kindBreakdown.topAreas.length > 0 && (
           <div className="west-owner-top-areas">
             {kindBreakdown.topAreas.map(([area, count]) => (
@@ -800,6 +853,9 @@ const OwnerReportCard = memo(function OwnerReportCard({ item }: { item: Feedback
   const senderInitial = (item.name || item.email || 'U').trim().charAt(0).toUpperCase();
   const mailSubject = encodeURIComponent(`[West · ${meta.label}] Sobre tu reporte en ${item.area}`);
   const mailBody = encodeURIComponent(`\n\n--- Reporte original (${item.area}) ---\n${item.detail}`);
+  const parsed = useMemo(() => parseStructuredReportDetail(item.detail), [item.detail]);
+  const [expanded, setExpanded] = useState(false);
+  const isLong = parsed.body.length > 320 || parsed.body.split('\n').length > 6;
 
   return (
     <article className="west-owner-report-card" data-kind={kindKey}>
@@ -811,10 +867,33 @@ const OwnerReportCard = memo(function OwnerReportCard({ item }: { item: Feedback
           </span>
           <span className="west-owner-area-chip">{item.area}</span>
         </div>
-        <time className="west-owner-report-date">{fmtDateTime(item.received_at)}</time>
+        <time className="west-owner-report-date" title={fmtDateTime(item.received_at)}>
+          {fmtRelativeDateTime(item.received_at)}
+        </time>
       </div>
 
-      <p className="west-owner-report-body">{item.detail}</p>
+      {parsed.metaChips.length > 0 && (
+        <div className="west-owner-report-meta-chips" aria-label="Contexto técnico del reporte">
+          {parsed.metaChips.map(chip => (
+            <span key={`${chip.label}-${chip.value}`} className="west-owner-report-meta-chip">
+              <b>{chip.label}:</b> {chip.value}
+            </span>
+          ))}
+        </div>
+      )}
+
+      <p className={`west-owner-report-body ${isLong && !expanded ? 'is-clamped' : ''}`}>
+        {parsed.body}
+      </p>
+      {isLong && (
+        <button
+          type="button"
+          className="west-owner-report-expand"
+          onClick={() => setExpanded(v => !v)}
+        >
+          {expanded ? 'Mostrar menos' : 'Ver completo'}
+        </button>
+      )}
 
       <footer className="west-owner-report-foot">
         <div className="west-owner-sender">
@@ -843,7 +922,7 @@ const OwnerReportCard = memo(function OwnerReportCard({ item }: { item: Feedback
               onClick={() => void openMailto(`mailto:${item.email}?subject=${mailSubject}&body=${mailBody}`)}
             >
               <Mail size={12} />
-              <span>Responder por correo</span>
+              <span>Responder</span>
             </button>
           )}
         </div>
@@ -872,6 +951,7 @@ export default function WestOwnerPanel({
   const [selectedWeekday, setSelectedWeekday] = useState<number | null>(null);
   const [kindFilter, setKindFilter] = useState<KindFilter>('all');
   const [areaFilter, setAreaFilter] = useState<string>('all');
+  const [feedbackSort, setFeedbackSort] = useState<FeedbackSort>('recent');
   const [query, setQuery] = useState('');
   const tabsRef = useRef<HTMLDivElement>(null);
 
@@ -1000,7 +1080,7 @@ export default function WestOwnerPanel({
   const filteredFeedback = useMemo(() => {
     const list = summary?.feedback || [];
     const q = query.trim().toLowerCase();
-    return list.filter(item => {
+    const filtered = list.filter(item => {
       if (kindFilter !== 'all' && item.kind !== kindFilter) return false;
       if (areaFilter !== 'all' && item.area !== areaFilter) return false;
       if (!q) return true;
@@ -1011,7 +1091,32 @@ export default function WestOwnerPanel({
         (item.name || '').toLowerCase().includes(q)
       );
     });
-  }, [summary?.feedback, kindFilter, areaFilter, query]);
+    if (feedbackSort === 'priority') {
+      const rank = { problem: 0, suggestion: 1, proposal: 2 } as const;
+      return [...filtered].sort((a, b) => {
+        const ra = rank[(a.kind as keyof typeof rank)] ?? 1;
+        const rb = rank[(b.kind as keyof typeof rank)] ?? 1;
+        return ra - rb || String(b.received_at || '').localeCompare(String(a.received_at || ''));
+      });
+    }
+    if (feedbackSort === 'area') {
+      return [...filtered].sort(
+        (a, b) =>
+          (a.area || '').localeCompare(b.area || '', 'es') ||
+          String(b.received_at || '').localeCompare(String(a.received_at || ''))
+      );
+    }
+    return filtered;
+  }, [summary?.feedback, kindFilter, areaFilter, feedbackSort, query]);
+
+  const topAreaSummary = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const f of summary?.feedback || []) {
+      if (f.area) counts.set(f.area, (counts.get(f.area) || 0) + 1);
+    }
+    const top = Array.from(counts.entries()).sort((a, b) => b[1] - a[1])[0];
+    return top ? { area: top[0], count: top[1] } : null;
+  }, [summary?.feedback]);
 
   const copyAllReports = useCallback(() => {
     if (!filteredFeedback.length) return;
@@ -1246,6 +1351,45 @@ export default function WestOwnerPanel({
 
           {tab === 'feedback' ? (
             <div style={{ display: 'grid', gap: 14 }}>
+              <div className="west-owner-feedback-summary" aria-label="Resumen de reportes">
+                <button
+                  type="button"
+                  className={`west-owner-summary-card ${kindFilter === 'all' ? 'is-active' : ''}`}
+                  onClick={() => setKindFilter('all')}
+                >
+                  <span>Total recibidos</span>
+                  <strong>{periodStats.counts.total}</strong>
+                  <small>{topAreaSummary ? `Más frecuente: ${topAreaSummary.area} (${topAreaSummary.count})` : 'Bandeja al día'}</small>
+                </button>
+                <button
+                  type="button"
+                  className={`west-owner-summary-card is-problem ${kindFilter === 'problem' ? 'is-active' : ''}`}
+                  onClick={() => setKindFilter(prev => (prev === 'problem' ? 'all' : 'problem'))}
+                >
+                  <span>Errores</span>
+                  <strong>{periodStats.counts.problem}</strong>
+                  <small>{periodStats.counts.total ? `${Math.round((periodStats.counts.problem / periodStats.counts.total) * 100)}% del total` : '0%'}</small>
+                </button>
+                <button
+                  type="button"
+                  className={`west-owner-summary-card is-suggestion ${kindFilter === 'suggestion' ? 'is-active' : ''}`}
+                  onClick={() => setKindFilter(prev => (prev === 'suggestion' ? 'all' : 'suggestion'))}
+                >
+                  <span>Sugerencias</span>
+                  <strong>{periodStats.counts.suggestion}</strong>
+                  <small>{periodStats.counts.total ? `${Math.round((periodStats.counts.suggestion / periodStats.counts.total) * 100)}% del total` : '0%'}</small>
+                </button>
+                <button
+                  type="button"
+                  className={`west-owner-summary-card is-proposal ${kindFilter === 'proposal' ? 'is-active' : ''}`}
+                  onClick={() => setKindFilter(prev => (prev === 'proposal' ? 'all' : 'proposal'))}
+                >
+                  <span>Propuestas</span>
+                  <strong>{periodStats.counts.proposal}</strong>
+                  <small>{periodStats.counts.total ? `${Math.round((periodStats.counts.proposal / periodStats.counts.total) * 100)}% del total` : '0%'}</small>
+                </button>
+              </div>
+
               <div className="west-owner-toolbar">
                 <div className="west-owner-pills" role="group" aria-label="Filtrar tipo de reporte">
                   {(
@@ -1288,6 +1432,19 @@ export default function WestOwnerPanel({
                     <Copy size={13} />
                     <span>Copiar reportes ({filteredFeedback.length})</span>
                   </button>
+                  <div style={{ minWidth: 148 }}>
+                    <WestSelect
+                      ariaLabel="Ordenar reportes"
+                      compact
+                      value={feedbackSort}
+                      options={[
+                        { value: 'recent', label: 'Más recientes' },
+                        { value: 'priority', label: 'Errores primero' },
+                        { value: 'area', label: 'Por apartado' },
+                      ]}
+                      onChange={v => setFeedbackSort((v as FeedbackSort) || 'recent')}
+                    />
+                  </div>
                   <div style={{ minWidth: 162 }}>
                     <WestSelect
                       ariaLabel="Filtrar por apartado"
@@ -1318,7 +1475,7 @@ export default function WestOwnerPanel({
                     : 'Ningún reporte coincide con los filtros actuales.'}
                 </div>
               ) : (
-                <div className="west-owner-report-list">
+                <div className={`west-owner-report-list ${filteredFeedback.length === 1 ? 'is-single' : ''}`}>
                   {filteredFeedback.map(item => (
                     <OwnerReportCard key={item.id} item={item} />
                   ))}

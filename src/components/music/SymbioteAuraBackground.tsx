@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, type CSSProperties } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { convertFileSrc, isTauri } from '@tauri-apps/api/core';
 import { globalAudio } from '../../store/AppContext';
 import { sampleAudioMetrics } from '../../lib/audioAnalyser';
@@ -8,6 +8,7 @@ export type RoomBackdropMode = 'mesh' | 'reactive' | 'ambient' | 'still' | 'clea
 export default function SymbioteAuraBackground({
   coverUrl,
   colors,
+  paletteFrames,
   surfaceColor,
   isPlaying,
   visible,
@@ -15,6 +16,7 @@ export default function SymbioteAuraBackground({
 }: {
   coverUrl?: string;
   colors?: string[];
+  paletteFrames?: string[][];
   surfaceColor?: string;
   isPlaying: boolean;
   visible: boolean;
@@ -23,6 +25,22 @@ export default function SymbioteAuraBackground({
   const stageRef = useRef<HTMLDivElement>(null);
   const coverCanvasRef = useRef<HTMLCanvasElement>(null);
   const reactiveCanvasRef = useRef<HTMLCanvasElement>(null);
+  const [frameIdx, setFrameIdx] = useState(0);
+  const frameCount = paletteFrames?.length || 0;
+
+  useEffect(() => {
+    setFrameIdx(0);
+  }, [coverUrl, frameCount]);
+
+  useEffect(() => {
+    if (frameCount <= 1 || !isPlaying || !visible || (mode !== 'mesh' && mode !== 'reactive')) return;
+    const id = window.setInterval(() => {
+      setFrameIdx(i => (i + 1) % frameCount);
+    }, 5500);
+    return () => window.clearInterval(id);
+  }, [frameCount, isPlaying, visible, mode]);
+
+  const activeColors = frameCount > 0 ? paletteFrames![frameIdx % frameCount] : colors;
 
   const resolvedCover = useMemo(() => {
     if (!coverUrl) return '';
@@ -141,11 +159,11 @@ export default function SymbioteAuraBackground({
   }, [mode, isPlaying, visible, colors]);
 
   const showMesh = mode === 'mesh' || mode === 'reactive';
-  const c0 = colors?.[0] || '#2b395c';
-  const c1 = colors?.[1] || '#26444a';
-  const c2 = colors?.[2] || c0;
-  const c3 = colors?.[3] || c1;
-  const c4 = colors?.[4] || c2;
+  const c0 = activeColors?.[0] || '#2b395c';
+  const c1 = activeColors?.[1] || '#26444a';
+  const c2 = activeColors?.[2] || c0;
+  const c3 = activeColors?.[3] || c1;
+  const c4 = activeColors?.[4] || c2;
 
   return (
     <div

@@ -13,7 +13,7 @@ export type YtmExploreAlbum={id:string;title:string;artist:string;subtitle:strin
 export type YtmExploreMood={label:string;browseId:string;params?:string;accent:string;subtitle?:string;personalized?:boolean;query?:string;seedArtists?:string[]};
 export type YtmExploreFeed={quickPicks:MusicSong[];newReleases:YtmExploreAlbum[];trending:MusicSong[];moods:YtmExploreMood[];newVideos:MusicSong[];fetchedAt:number};
 export type PersonalizedExploreShelf={id:string;title:string;subtitle?:string;artistName?:string;artistAvatar?:string;songs:MusicSong[]};
-export type PersonalizedExploreFeed={forYou:MusicSong[];artistShelves:PersonalizedExploreShelf[];moods:YtmExploreMood[];seedArtists:string[];rotation:number;updatedAt:number};
+export type PersonalizedExploreFeed={forYou:MusicSong[];newSongs?:MusicSong[];artistShelves:PersonalizedExploreShelf[];moods:YtmExploreMood[];seedArtists:string[];rotation:number;updatedAt:number};
 let session:Promise<any>|undefined;
 const searchInFlight=new Map<string,Promise<MusicResult>>();
 const sessions=new Map<string,any>(),cache=new Map<string,{time:number;value:MusicResult}>();
@@ -60,7 +60,7 @@ export function normalizeMusicNodes(nodes:any[]):MusicResult{
  const name=(parsedMeta?.title||rawName).trim();
  const artist=cleanArtistName(parsedMeta?.artist||rawArtist);
  if((kind==='song'||officialVideo)&&n.is_playable!==false&&n.is_available!==false&&(!n.playability_status?.status||n.playability_status.status==='OK')&&!recordingUnavailable(id)&&/^[\w-]{11}$/.test(id||'')&&name&&artist&&!isJunkUploaderArtist(artist)&&!nonMusicTitle(name,n.album?.name)&&duration>=20&&duration<=7200){
-  const artwork=officialVideo?`https://i.ytimg.com/vi/${id}/hqdefault.jpg`:image;
+  const artwork=(officialVideo&&(!image||isAvatarUrl(image)))?`https://i.ytimg.com/vi/${id}/hqdefault.jpg`:(image||`https://i.ytimg.com/vi/${id}/hqdefault.jpg`);
   if(artwork)songs.set(id,{id,title:name,artist,artistId:n.artists?.[0]?.channel_id,artistIds:(n.artists||[]).map((a:any)=>a.channel_id||a.id).filter((cid:unknown)=>typeof cid==='string'),album:n.album?.name,albumId:n.album?.id,duration,cover:artwork,provider:'youtube',playCount:catalogPlays(n)});
  }
  if(kind==='artist'&&id&&rawName&&n.endpoint?.payload?.browseEndpointContextSupportedConfigs?.browseEndpointContextMusicConfig?.pageType!=='MUSIC_PAGE_TYPE_USER_CHANNEL')artists.set(id,{id,name:rawName,artist:'',cover:image,listeners:/\d/.test(title(n.subtitle||n.subscribers))?musicPlayCount(title(n.subtitle||n.subscribers)):undefined,kind:'artist'});
@@ -584,13 +584,21 @@ export async function fetchPersonalizedYouTubeExplore(
  const rotatedSeeds=rotate(candidateSeeds,step*2);
  const activeSeeds=rotatedSeeds.slice(0,5);
  const rankedArtistNames=profile.topArtists.map(a=>a.name).filter(name=>!isJunkUploaderArtist(name));
- const shelfArtistPool=rotate(rankedArtistNames,step).slice(0,3);
+ const shelfArtistPool=rotate(rankedArtistNames,step).slice(0,2);
 
- const [seedResults,moodResult]=await Promise.all([
+ const topGenreBucket=profile.genreBuckets.find(b=>b.personalized);
+ const freshQueries=[
+  activeSeeds[0]?`${activeSeeds[0]} nueva canción`:'estrenos música latina',
+  topGenreBucket?`lanzamientos ${topGenreBucket.label}`:'nuevas canciones recomendadas',
+ ].slice(0,2);
+
+ const [seedResults,freshResults]=await Promise.all([
   Promise.allSettled(
    (activeSeeds.length?activeSeeds:['música recomendada']).map(q=>searchMusicCatalog(q,'song',signal,step>0))
   ),
-  fetchMoodChipsOnly(signal).catch(()=>[] as YtmExploreMood[]),
+  Promise.allSettled(
+   freshQueries.map(q=>searchMusicCatalog(q,'song',signal,step>0))
+  ),
  ]);
  signal?.throwIfAborted();
 
@@ -617,8 +625,8 @@ export async function fetchPersonalizedYouTubeExplore(
   throw Error('No se pudieron cargar recomendaciones personalizadas.');
  }
 
- // Balance For You carousel across top artists + fresh discoveries (up to 16 tracks)
- const startIdx=ranked.length>16?(step*6)%ranked.length:0;
+ // Balance For You carousel across top artists + fresh discoveries (up to 12 tracks)
+ const startIdx=ranked.length>12?(step*6)%ranked.length:0;
  const cycled=[...ranked.slice(startIdx),...ranked.slice(0,startIdx)];
  const perArtist=new Map<string,number>();
  const forYou:MusicSong[]=[];
@@ -630,25 +638,51 @@ export async function fetchPersonalizedYouTubeExplore(
   perArtist.set(ak,(perArtist.get(ak)||0)+1);
   forYouKeys.add(rKey);
   forYou.push(song);
-  if(forYou.length>=16)break;
+  if(forYou.length>=12)break;
  }
 
- // Up to 3 artist carousels, up to 12 tracks each, prioritizing tracks not shown in For You
+ // Algorithmic fresh tracks not already saved in library and distinct from For You
  const forYouIds=new Set(forYou.map(s=>s.id));
+ const knownLibraryKeys=new Set(mergedTracks.map(t=>`${musicText(t.title)}|${artistKey(t.artist)}`));
+ const freshPoolMap=new Map<string,MusicSong>();
+ for(const r of freshResults){
+  if(r.status!=='fulfilled')continue;
+  for(const song of r.value.songs){
+   if(!song?.id||recordingUnavailable(song.id)||nonMusicTitle(song.title,song.album)||isJunkUploaderArtist(song.artist))continue;
+   const rKey=songRecordingKey(song);
+   if(!freshPoolMap.has(rKey))freshPoolMap.set(rKey,song);
+  }
+ }
+ const freshCandidates=rankMusicRecommendations(curateSongs([...freshPoolMap.values()]),mergedPrefs,searches);
+ const newSongs:MusicSong[]=[];
+ const newSongKeys=new Set<string>();
+ const pushNewSong=(song:MusicSong)=>{
+  if(newSongs.length>=12||forYouIds.has(song.id))return;
+  const rKey=songRecordingKey(song);
+  if(!rKey||newSongKeys.has(rKey)||forYouKeys.has(rKey))return;
+  const libKey=`${musicText(song.title)}|${artistKey(song.artist)}`;
+  if(knownLibraryKeys.has(libKey))return;
+  newSongKeys.add(rKey);
+  newSongs.push(song);
+ };
+ for(const song of freshCandidates)pushNewSong(song);
+ for(const song of ranked)pushNewSong(song);
+
+ // Up to 2 artist carousels, up to 10 tracks each, prioritizing tracks not shown in For You
  const artistShelves:PersonalizedExploreShelf[]=[];
  for(let i=0;i<shelfArtistPool.length;i++){
   const artistName=shelfArtistPool[i];
   const ak=artistKey(artistName);
   const matching=ranked.filter(s=>creditedArtist(s.artist,artistName)||artistKey(s.artist)===ak);
-  const shelfOffset=matching.length>8?(step*3)%matching.length:0;
+  const shelfOffset=matching.length>6?(step*3)%matching.length:0;
   const rotMatch=[...matching.slice(shelfOffset),...matching.slice(0,shelfOffset)];
   const freshFirst=rotMatch.filter(s=>!forYouIds.has(s.id));
-  const picked=(freshFirst.length>=4?freshFirst:[...freshFirst,...rotMatch.filter(s=>forYouIds.has(s.id))]).slice(0,12);
+  const picked=(freshFirst.length>=4?freshFirst:[...freshFirst,...rotMatch.filter(s=>forYouIds.has(s.id))]).slice(0,10);
   if(picked.length>0){
    artistShelves.push({
     id:`shelf_${i}_${ak}`,
     title:`Porque escuchas a ${artistName}`,
-    subtitle:'Mezcla basada en tu historial y favoritas',
+    subtitle:'Selección basada en tu historial',
     artistName,
     artistAvatar:avatarByArtist.get(ak),
     songs:picked,
@@ -656,87 +690,11 @@ export async function fetchPersonalizedYouTubeExplore(
   }
  }
 
- // Build personalized-first Genres & Moods cards (up to 12)
- const moodsOut:YtmExploreMood[]=[];
- const seenMoodLabels=new Set<string>();
- const consumedOfficial=new Set<string>();
-
- const findOfficialForBucket=(bucketId:string,bucketLabel:string):YtmExploreMood|undefined=>{
-  const def=CURATED_GENRE_BUCKETS.find(b=>b.id===bucketId);
-  return moodResult.find(chip=>{
-   const key=musicText(chip.label);
-   if(!key||consumedOfficial.has(key))return false;
-   if(musicText(bucketLabel)===key||key.includes(musicText(bucketLabel))||musicText(bucketLabel).includes(key))return true;
-   return Boolean(def?.keywords.some(kw=>{
-    const nk=musicText(kw);
-    return nk&&(key===nk||` ${key} `.includes(` ${nk} `));
-   }));
-  });
- };
-
- for(const bucket of profile.genreBuckets.filter(b=>b.personalized).slice(0,5)){
-  const official=findOfficialForBucket(bucket.id,bucket.label);
-  const labelKey=musicText(bucket.label);
-  if(seenMoodLabels.has(labelKey))continue;
-  seenMoodLabels.add(labelKey);
-  if(official)consumedOfficial.add(musicText(official.label));
-  moodsOut.push({
-   label:bucket.label,
-   browseId:official?.browseId||`west_genre:${bucket.id}`,
-   params:official?.params,
-   accent:bucket.accent,
-   subtitle:bucket.subtitle,
-   personalized:true,
-   query:bucket.query,
-   seedArtists:bucket.matchedArtists,
-  });
- }
-
- const scoredOfficial=moodResult
-  .filter(m=>!consumedOfficial.has(musicText(m.label)))
-  .map((m,idx)=>({chip:m,idx,affinity:scoreMoodLabelAffinity(m.label,profile)}))
-  .sort((a,b)=>b.affinity.score-a.affinity.score||a.idx-b.idx);
-
- for(const entry of scoredOfficial){
-  if(moodsOut.length>=12)break;
-  const key=musicText(entry.chip.label);
-  if(!key||seenMoodLabels.has(key))continue;
-  seenMoodLabels.add(key);
-  const isPers=entry.affinity.score>=2.2;
-  const matched=entry.affinity.matchedArtists;
-  moodsOut.push({
-   ...entry.chip,
-   personalized:isPers,
-   subtitle:isPers
-    ?(matched.length>=2?`Por ${matched[0]} y ${matched[1]}`:matched[0]?`Según tu gusto en ${matched[0]}`:'Afín a tu historial musical')
-    :'Listas y mezclas de YouTube Music',
-   query:entry.chip.label,
-   seedArtists:matched,
-  });
- }
-
- for(const bucket of profile.genreBuckets){
-  if(moodsOut.length>=12)break;
-  const key=musicText(bucket.label);
-  if(!key||seenMoodLabels.has(key))continue;
-  seenMoodLabels.add(key);
-  moodsOut.push({
-   label:bucket.label,
-   browseId:`west_genre:${bucket.id}`,
-   accent:bucket.accent,
-   subtitle:bucket.personalized?bucket.subtitle:'Listas y mezclas curadas',
-   personalized:bucket.personalized,
-   query:bucket.query,
-   seedArtists:bucket.matchedArtists,
-  });
- }
-
- moodsOut.sort((a,b)=>Number(Boolean(b.personalized))-Number(Boolean(a.personalized)));
-
  return {
   forYou,
+  newSongs,
   artistShelves,
-  moods:moodsOut.slice(0,12),
+  moods:[],
   seedArtists:activeSeeds.slice(0,3),
   rotation:step,
   updatedAt:Date.now(),
@@ -797,8 +755,8 @@ export async function fetchPersonalizedMoodCategory(
  };
 }
 
-const officialVideoCache=new Map<string,string|null>();
-const NON_VIDEO_HINT_RE=/\b(?:official\s+audio|audio\s+oficial|\(audio\)|\[audio\]|lyric\s+video|lyrics?|letra|karaoke|instrumental|slowed|reverb|nightcore|sped\s+up|mashup|cover|remix|live|en\s+vivo|reacci[oó]n|reaction|tutorial|piano|8d|teaser|trailer|shorts?)\b/i;
+const officialVideosCache=new Map<string,string[]>();
+const NON_VIDEO_HINT_RE=/\b(?:official\s+audio|audio\s+oficial|\(audio\)|\[audio\]|lyric\s+video|lyrics?|letra|sub\s*esp(?:a[nñ]ol|anol)|subtitulad[oa]|karaoke|instrumental|slowed|reverb|nightcore|sped\s+up|mashup|cover|remix|live|en\s+vivo|reacci[oó]n|reaction|tutorial|piano|8d|teaser|trailer|shorts?|tiktok|edit|status|1\s*hour)\b/i;
 
 function parseDurationText(raw?:string):number{
  const clean=String(raw||'').trim();
@@ -868,16 +826,17 @@ function scoreVideoTitleArtist(
  if(relTitle<=0&&relFull<=0&&titleCoverage<0.75)return 0;
 
  let artistScore=0;
+ let ownerMatchesArtist=false;
  if(cleanWantA){
   const aWantNorm=musicText(cleanWantA);
   const aOwnerNorm=musicText(cleanOwner);
   const aCandNorm=musicText(cleanCandA);
   if(creditedArtist(cleanOwner,cleanWantA)||aOwnerNorm===aWantNorm||aOwnerNorm.includes(aWantNorm)||aWantNorm.includes(aOwnerNorm)){
    artistScore=36;
+   ownerMatchesArtist=true;
   }else if(creditedArtist(cleanCandA,cleanWantA)||aCandNorm.includes(aWantNorm)||musicText(candTitle).includes(aWantNorm)){
    artistScore=24;
   }else{
-   // Unknown uploader + unmatched artist: do not accept random reuploads unless clearly matching artist
    return 0;
   }
  }
@@ -886,6 +845,11 @@ function scoreVideoTitleArtist(
  const officialTitleHint=/\b(?:official\s*(?:music\s*)?video|video\s*oficial|videoclip)\b/i.test(candTitle)?26
   :/\b(?:visualizer|visualiser)\b/i.test(candTitle)?14:0;
  const vevoBoost=/vevo$/i.test(candOwner)?20:0;
+ // Require at least one verifiable official source signal (artist-owned channel, official/verified badge, Vevo, or explicit Official Video title)
+ // so random fan reupload channels never masquerade as official clips.
+ if(cleanWantA&&!ownerMatchesArtist&&!isOfficialBadge&&vevoBoost===0&&officialTitleHint<20){
+  return 0;
+ }
  const durBonus=candDur>0&&duration&&duration>15&&Math.abs(candDur-duration)<=12?14:candDur>0&&duration&&Math.abs(candDur-duration)<=28?6:0;
  return Math.max(relTitle,relFull)+titleCoverage*30+artistScore+(isOfficialBadge?34:0)+officialTitleHint+vevoBoost+durBonus;
 }
@@ -935,18 +899,19 @@ async function searchYouTubeOfficialVideos(
  }
 }
 
-export async function findOfficialMusicVideo(
+export async function findOfficialMusicVideos(
  trackTitle:string,
  trackArtist:string,
  duration?:number,
  signal?:AbortSignal,
  excludeId?:string
-):Promise<string|null>{
+):Promise<string[]>{
  const cleanT=cleanMusicQuery(trackTitle);
- if(!cleanT)return null;
+ if(!cleanT)return [];
  const cleanA=cleanArtistName(trackArtist);
  const key=`${cleanT}|${cleanA}|${excludeId||''}`;
- if(officialVideoCache.has(key))return officialVideoCache.get(key)??null;
+ const cached=officialVideosCache.get(key);
+ if(cached)return cached;
  try{
   signal?.throwIfAborted();
   const baseQ=[cleanT,cleanA].filter(Boolean).join(' ').slice(0,160);
@@ -992,11 +957,22 @@ export async function findOfficialMusicVideo(
    }
   }
 
-  const picked=scored[0]?.id||null;
-  if(officialVideoCache.size>=80)officialVideoCache.delete(officialVideoCache.keys().next().value!);
-  officialVideoCache.set(key,picked);
+  const picked=[...new Set(scored.map(s=>s.id))].slice(0,3);
+  if(officialVideosCache.size>=80)officialVideosCache.delete(officialVideosCache.keys().next().value!);
+  officialVideosCache.set(key,picked);
   return picked;
  }catch{
-  return null;
+  return [];
  }
+}
+
+export async function findOfficialMusicVideo(
+ trackTitle:string,
+ trackArtist:string,
+ duration?:number,
+ signal?:AbortSignal,
+ excludeId?:string
+):Promise<string|null>{
+ const list=await findOfficialMusicVideos(trackTitle,trackArtist,duration,signal,excludeId);
+ return list[0]||null;
 }

@@ -382,4 +382,61 @@ mod tests {
 
         let _ = fs::remove_dir_all(&root);
     }
+
+    #[test]
+    fn clean_roots_never_deletes_schedule_or_user_data() {
+        let root = make_temp_root("preserve_schedules");
+        fs::write(root.join("owa_studio_data.json"), vec![b's'; 900]).unwrap();
+        fs::create_dir_all(root.join("archivos")).unwrap();
+        fs::write(root.join("archivos").join("horario.png"), vec![b'h'; 2400]).unwrap();
+        fs::create_dir_all(root.join("EBWebView").join("Default").join("IndexedDB")).unwrap();
+        fs::write(
+            root.join("EBWebView")
+                .join("Default")
+                .join("IndexedDB")
+                .join("schedule.ldb"),
+            vec![b'i'; 1500],
+        )
+        .unwrap();
+        fs::create_dir_all(root.join("EBWebView").join("Default").join("Local Storage").join("leveldb")).unwrap();
+        fs::write(
+            root.join("EBWebView")
+                .join("Default")
+                .join("Local Storage")
+                .join("leveldb")
+                .join("0001.ldb"),
+            vec![b'l'; 1800],
+        )
+        .unwrap();
+
+        fs::create_dir_all(root.join("temp_files")).unwrap();
+        fs::write(root.join("temp_files").join("tmp.bin"), vec![b't'; 512]).unwrap();
+        fs::create_dir_all(root.join("EBWebView").join("Default").join("Cache")).unwrap();
+        fs::write(
+            root.join("EBWebView").join("Default").join("Cache").join("x.bin"),
+            vec![b'c'; 1024],
+        )
+        .unwrap();
+
+        let cleaned = clean_roots(&[root.clone()]);
+        assert_eq!(cleaned.freed_bytes, 1536);
+        assert_eq!(cleaned.removed_files, 2);
+        assert!(root.join("owa_studio_data.json").exists());
+        assert!(root.join("archivos").join("horario.png").exists());
+        assert!(root
+            .join("EBWebView")
+            .join("Default")
+            .join("IndexedDB")
+            .join("schedule.ldb")
+            .exists());
+        assert!(root
+            .join("EBWebView")
+            .join("Default")
+            .join("Local Storage")
+            .join("leveldb")
+            .join("0001.ldb")
+            .exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
 }
