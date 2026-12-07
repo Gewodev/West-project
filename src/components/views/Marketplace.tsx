@@ -768,14 +768,12 @@ export default function Marketplace({ onNavigateView }: MarketplaceProps) {
 
     if (activeSubToolId === 'plugin_west_owner') {
       return (
-        <div className="west-owner-page-shell" style={{ height: '100%', overflowY: 'auto', background: 'var(--canvas)', color: 'var(--ink)', padding: '28px 32px 56px', boxSizing: 'border-box' }}>
-          <div style={{ maxWidth: 1240, width: '100%', margin: '0 auto' }}>
-            <ErrorBoundary inline resetKey={activeSubToolId} title="Centro West">
-              <Suspense fallback={<div style={{ padding: 28, fontSize: 12.5, color: 'var(--ink-3)' }}>Cargando Centro West…</div>}>
-                <WestOwnerPlugin mode="plugin" />
-              </Suspense>
-            </ErrorBoundary>
-          </div>
+        <div className="west-owner-page-shell" style={{ height: '100%', overflowY: 'auto', background: 'var(--canvas)', color: 'var(--ink)', boxSizing: 'border-box' }}>
+          <ErrorBoundary inline resetKey={activeSubToolId} title="Centro West">
+            <Suspense fallback={<div style={{ padding: 28, fontSize: 12.5, color: 'var(--ink-3)' }}>Cargando Centro West…</div>}>
+              <WestOwnerPlugin mode="plugin" />
+            </Suspense>
+          </ErrorBoundary>
           {renderConfigModal()}
         </div>
       );

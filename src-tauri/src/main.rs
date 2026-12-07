@@ -186,8 +186,76 @@ async fn download_yt_dlp(app_handle: tauri::AppHandle) -> Result<String, String>
     Ok(format!("yt-dlp instalado en {}. Versión: {}", dest.display(), version))
 }
 
+fn decode_cp1252_byte(b: u8) -> char {
+    match b {
+        0x80 => '\u{20AC}',
+        0x82 => '\u{201A}',
+        0x83 => '\u{0192}',
+        0x84 => '\u{201E}',
+        0x85 => '\u{2026}',
+        0x86 => '\u{2020}',
+        0x87 => '\u{2021}',
+        0x88 => '\u{02C6}',
+        0x89 => '\u{2030}',
+        0x8A => '\u{0160}',
+        0x8B => '\u{2039}',
+        0x8C => '\u{0152}',
+        0x8E => '\u{017D}',
+        0x91 => '\u{2018}',
+        0x92 => '\u{2019}',
+        0x93 => '\u{201C}',
+        0x94 => '\u{201D}',
+        0x95 => '\u{2022}',
+        0x96 => '\u{2013}',
+        0x97 => '\u{2014}',
+        0x98 => '\u{02DC}',
+        0x99 => '\u{2122}',
+        0x9A => '\u{0161}',
+        0x9B => '\u{203A}',
+        0x9C => '\u{0153}',
+        0x9E => '\u{017E}',
+        0x9F => '\u{0178}',
+        0x81 | 0x8D | 0x8F | 0x90 | 0x9D => ' ',
+        other => char::from(other),
+    }
+}
+
+fn decode_process_bytes(bytes: &[u8]) -> String {
+    let raw = match std::str::from_utf8(bytes) {
+        Ok(valid) => valid.to_string(),
+        Err(_) => bytes
+            .iter()
+            .map(|&b| if b < 0x80 { char::from(b) } else { decode_cp1252_byte(b) })
+            .collect(),
+    };
+    raw.replace('\u{FFFD}', "")
+}
+
+fn sanitize_published_filename(raw: &str) -> String {
+    let mut cleaned = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        if ch == '\u{FFFD}' || ch.is_control() {
+            continue;
+        }
+        let mapped = match ch {
+            '？' | '＂' | '＊' | '＜' | '＞' => continue,
+            '：' | '｜' | '／' => '-',
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => ' ',
+            other => other,
+        };
+        cleaned.push(mapped);
+    }
+    let collapsed: String = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    let trimmed = collapsed.trim_matches(|c: char| c == ' ' || c == '.');
+    if trimmed.is_empty() {
+        "audio".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
 fn youtube_source(url:&str)->Result<(),String>{let url=reqwest::Url::parse(url).map_err(|_|"Enlace de música no válido")?;if url.scheme()!="https"||!url.username().is_empty()||url.password().is_some()||!matches!(url.host_str(),Some("youtube.com"|"www.youtube.com"|"music.youtube.com"|"m.youtube.com"|"youtu.be")){return Err("Usa un enlace HTTPS de YouTube o YouTube Music".into());}Ok(())}
-fn run_ytdlp(app:&tauri::AppHandle,args:&[&str],proxy:Option<&str>)->Result<String,String>{let bin=resolve_binary(app,"yt-dlp")?;let mut cmd=Command::new(&bin);cmd.args(["--ignore-config","--no-cache-dir","--no-update","--socket-timeout","15","--retries","1","--extractor-retries","1","--playlist-end","200"]);if let Some(proxy)=proxy{cmd.args(["--proxy",proxy]);}let output=quiet(cmd.args(args)).output().map_err(|_|"No se pudo iniciar la herramienta de audio")?;if !output.status.success(){return Err("No se pudo consultar ese enlace. Revisa la conexión y la disponibilidad del audio.".into());}let stdout=String::from_utf8_lossy(&output.stdout).trim().to_string();if stdout.is_empty(){return Err("El enlace no devolvió audio disponible".into());}Ok(stdout)}
+fn run_ytdlp(app:&tauri::AppHandle,args:&[&str],proxy:Option<&str>)->Result<String,String>{let bin=resolve_binary(app,"yt-dlp")?;let mut cmd=Command::new(&bin);cmd.env("PYTHONUTF8","1").env("PYTHONIOENCODING","utf-8").args(["--ignore-config","--no-cache-dir","--no-update","--encoding","utf-8","--socket-timeout","15","--retries","1","--extractor-retries","1","--playlist-end","200"]);if let Some(proxy)=proxy{cmd.args(["--proxy",proxy]);}let output=quiet(cmd.args(args)).output().map_err(|_|"No se pudo iniciar la herramienta de audio")?;if !output.status.success(){return Err("No se pudo consultar ese enlace. Revisa la conexión y la disponibilidad del audio.".into());}let stdout=decode_process_bytes(&output.stdout).trim().to_string();if stdout.is_empty(){return Err("El enlace no devolvió audio disponible".into());}Ok(stdout)}
 fn is_direct_playable_stream(line: &str) -> bool {
     (line.starts_with("https://") || line.starts_with("http://"))
         && !line.contains(".m3u8")
@@ -279,6 +347,17 @@ async fn start_download(
         output_dir
     };
     drop(download_path);
+    if out_dir.contains('\0') {
+        return Err("Carpeta de descarga inválida".into());
+    }
+    let out_path = std::path::PathBuf::from(&out_dir);
+    if !out_path.is_absolute()
+        || out_path
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err("La carpeta de descarga debe ser una ruta absoluta segura".into());
+    }
 
     let video = format == "mp4";
     let audio_format = if format == "mp3" { "mp3" } else { "m4a" };
@@ -366,7 +445,7 @@ async fn start_download(
     args.push("--");
     args.push(&url);
 
-    let mut child = quiet(Command::new(&yt_bin).args(&args))
+    let mut child = quiet(Command::new(&yt_bin).env("PYTHONUTF8", "1").env("PYTHONIOENCODING", "utf-8").args(&args))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -396,38 +475,39 @@ async fn start_download(
     let dl_id_progress = dl_id.clone();
     let emit_progress = emit.clone();
     let stderr_reader = std::thread::spawn(move || {
-        let reader = std::io::BufReader::new(stderr);
-        for line in reader.lines() {
-            if let Ok(text) = line {
-                let trimmed = text.trim();
+        let mut reader = std::io::BufReader::new(stderr);
+        let mut raw = Vec::new();
+        while reader.read_until(b'\n', &mut raw).unwrap_or(0) > 0 {
+            let text = decode_process_bytes(&raw);
+            raw.clear();
+            let trimmed = text.trim();
 
-                // Parse download progress from stderr
-                if trimmed.starts_with("[download]") {
-                    if !trimmed.contains("Destination:") && !trimmed.contains("has already been downloaded") {
-                        if let Some(pct) = parse_progress(trimmed) {
-                            // Scale download progress to 0-80% — remaining 20% is for post-processing
-                            let scaled = pct * 0.8;
-                            let _ = emit_progress.emit(
-                                "download:progress",
-                                serde_json::json!({
-                                    "downloadId": dl_id_progress,
-                                    "progress": scaled,
-                                    "line": trimmed,
-                                }),
-                            );
-                        }
+            // Parse download progress from stderr
+            if trimmed.starts_with("[download]") {
+                if !trimmed.contains("Destination:") && !trimmed.contains("has already been downloaded") {
+                    if let Some(pct) = parse_progress(trimmed) {
+                        // Scale download progress to 0-80% — remaining 20% is for post-processing
+                        let scaled = pct * 0.8;
+                        let _ = emit_progress.emit(
+                            "download:progress",
+                            serde_json::json!({
+                                "downloadId": dl_id_progress,
+                                "progress": scaled,
+                                "line": trimmed,
+                            }),
+                        );
                     }
                 }
+            }
 
-                // Capture only genuine errors (NOT metadata-replace warnings)
-                let is_metadata_error = trimmed.contains("is not a valid URL")
-                    || trimmed.contains("--replace-in-metadata")
-                    || trimmed.contains("don't self-terminate")
-                    || (trimmed.contains("not a valid URL") && trimmed.len() < 150);
-                if !is_metadata_error && (trimmed.contains("ERROR:") || trimmed.contains("Error:")) {
-                    let mut buf = stderr_buf_progress.lock().unwrap();
-                    if buf.len()<4000 {buf.push_str(&trimmed);buf.push('\n');}
-                }
+            // Capture only genuine errors (NOT metadata-replace warnings)
+            let is_metadata_error = trimmed.contains("is not a valid URL")
+                || trimmed.contains("--replace-in-metadata")
+                || trimmed.contains("don't self-terminate")
+                || (trimmed.contains("not a valid URL") && trimmed.len() < 150);
+            if !is_metadata_error && (trimmed.contains("ERROR:") || trimmed.contains("Error:")) {
+                let mut buf = stderr_buf_progress.lock().unwrap();
+                if buf.len()<4000 {buf.push_str(trimmed);buf.push('\n');}
             }
         }
     });
@@ -441,17 +521,18 @@ async fn start_download(
     let workspace_root=workspace.0.clone();
     let watcher_workspace=workspace.0.clone();
     let stdout_reader = std::thread::spawn(move || {
-        let reader = std::io::BufReader::new(stdout);
-        for line in reader.lines() {
-            if let Ok(text) = line {
-                let trimmed = text.trim();
-                if let Some(final_path) = trimmed.strip_prefix("APHEKA_FILE:") {
-                    record_download_file(&emit_stdout,&dl_id_stdout,final_path,&output_root,&workspace_root,&output_paths,&output_count);
-                } else if let Some(progress) = parse_progress(trimmed) {
-                    let _ = emit_stdout.emit("download:progress", serde_json::json!({
-                        "downloadId": dl_id_stdout, "progress": progress * 0.8,
-                    }));
-                }
+        let mut reader = std::io::BufReader::new(stdout);
+        let mut raw = Vec::new();
+        while reader.read_until(b'\n', &mut raw).unwrap_or(0) > 0 {
+            let text = decode_process_bytes(&raw);
+            raw.clear();
+            let trimmed = text.trim();
+            if let Some(final_path) = trimmed.strip_prefix("APHEKA_FILE:") {
+                record_download_file(&emit_stdout,&dl_id_stdout,final_path,&output_root,&workspace_root,&output_paths,&output_count);
+            } else if let Some(progress) = parse_progress(trimmed) {
+                let _ = emit_stdout.emit("download:progress", serde_json::json!({
+                    "downloadId": dl_id_stdout, "progress": progress * 0.8,
+                }));
             }
         }
     });
@@ -514,9 +595,9 @@ fn same_download_file(a:&std::path::Path,b:&std::path::Path)->bool{
 }
 fn publish_download(source:&std::path::Path,root:&std::path::Path)->Result<std::path::PathBuf,std::io::Error>{
     let name=source.file_name().ok_or_else(||std::io::Error::other("Archivo sin nombre"))?;
-    let stem=source.file_stem().unwrap_or(name).to_string_lossy();let ext=source.extension().map(|e|format!(".{}",e.to_string_lossy())).unwrap_or_default();
+    let clean_stem=sanitize_published_filename(&source.file_stem().unwrap_or(name).to_string_lossy());let ext=source.extension().map(|e|format!(".{}",e.to_string_lossy())).unwrap_or_default();
     for index in 0..1000{
-        let destination=if index==0{root.join(name)}else{root.join(format!("{stem} ({}){ext}",index+1))};
+        let destination=if index==0{root.join(format!("{clean_stem}{ext}"))}else{root.join(format!("{clean_stem} ({}){ext}",index+1))};
         if destination.exists(){if destination.canonicalize()?.starts_with(root)&&same_download_file(source,&destination){return Ok(destination);}continue;}
         match std::fs::OpenOptions::new().write(true).create_new(true).open(&destination){
             Ok(mut output)=>{let result=std::fs::File::open(source).and_then(|mut input|std::io::copy(&mut input,&mut output)).and_then(|_|output.sync_all());drop(output);if let Err(error)=result{let _=std::fs::remove_file(&destination);return Err(error);}return Ok(destination);},
@@ -564,6 +645,16 @@ fn parse_progress(line: &str) -> Option<f64> {
         std::fs::write(&source,b"different audio").unwrap();let second=publish_download(&source,&root).unwrap();
         assert_ne!(first,second);assert_eq!(std::fs::read(&first).unwrap(),b"first audio");assert_eq!(std::fs::read(&second).unwrap(),b"different audio");
         assert!(base.file_name().unwrap().to_string_lossy().starts_with("apheka-publish-qa-"));std::fs::remove_dir_all(base).unwrap();
+    }
+    #[test]fn decodes_cp1252_and_strips_replacement_chars(){
+        let cp1252_bytes = [0x43, 0x61, 0x6E, 0x63, 0x69, 0xF3, 0x6E, 0x20, 0xF1, 0x61];
+        assert_eq!(decode_process_bytes(&cp1252_bytes), "Canción ña");
+        let utf8_with_fffd = format!("{}Hola \u{FFFD} Mundo", "Música ");
+        assert_eq!(decode_process_bytes(utf8_with_fffd.as_bytes()), "Música Hola  Mundo");
+    }
+    #[test]fn sanitizes_published_filenames_without_broken_symbols(){
+        assert_eq!(sanitize_published_filename("Corazón\u{FFFD} Español？：2026."), "Corazón Español-2026");
+        assert_eq!(sanitize_published_filename("\u{FFFD}???"), "audio");
     }
 }
 
@@ -923,7 +1014,7 @@ pub(crate) fn preserve_window_frame(window: &tauri::WebviewWindow, tool: bool) -
                 (*(lparam as *mut STYLESTRUCT)).styleNew &= !WS_THICKFRAME;
             }
         }
-        if tool != 0 && message == WM_NCCALCSIZE {
+        if message == WM_NCCALCSIZE && (tool != 0 || workspace_pointer::workspace_fullscreen_active()) {
             return 0;
         }
         if message == WM_NCDESTROY {
@@ -960,25 +1051,113 @@ fn set_window_chrome_theme(window: tauri::WebviewWindow, dark: bool) {
     apply_native_window_chrome(&window, dark);
 }
 
-fn apply_half_screen_min_size(window: &tauri::WebviewWindow) {
-    let fallback_w = 640.0_f64;
-    let fallback_h = 520.0_f64;
-    let (min_w, min_h) = match window.current_monitor() {
-        Ok(Some(monitor)) => {
-            let scale = monitor.scale_factor().max(1.0);
-            let logical_w = (monitor.size().width as f64) / scale;
-            let logical_h = (monitor.size().height as f64) / scale;
-            // Allow clean Windows 50% snap (-8px for invisible DWM resize borders),
-            // while preventing shrinking narrower than half of the monitor width.
-            let w = ((logical_w * 0.5).floor() - 8.0).clamp(fallback_w, 1280.0);
-            let h = (logical_h * 0.5).floor().clamp(fallback_h, 720.0);
-            (w, h)
+#[tauri::command]
+fn capture_window_snapshot(window: tauri::WebviewWindow) -> Result<String, String> {
+    #[cfg(windows)]
+    {
+        use base64::Engine as _;
+        use windows_sys::Win32::Foundation::RECT;
+        use windows_sys::Win32::Graphics::Gdi::{
+            BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, ReleaseDC,
+            SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, SRCCOPY,
+        };
+        use windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect;
+
+        extern "system" {
+            fn PrintWindow(hwnd: *mut std::ffi::c_void, hdc_blt: *mut std::ffi::c_void, n_flags: u32) -> i32;
         }
-        _ => (fallback_w, fallback_h),
-    };
-    let _ = window.set_min_size(Some(tauri::Size::Logical(tauri::LogicalSize::new(
-        min_w, min_h,
-    ))));
+
+        let hwnd = window.hwnd().map_err(|e| e.to_string())?.0 as *mut std::ffi::c_void;
+        if hwnd.is_null() {
+            return Err("missing-hwnd".into());
+        }
+        unsafe {
+            let mut rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+            if GetClientRect(hwnd, &mut rect) == 0 {
+                return Err("client-rect-failed".into());
+            }
+            let width = rect.right - rect.left;
+            let height = rect.bottom - rect.top;
+            if width <= 8 || height <= 8 || width > 3840 || height > 2400 {
+                return Err("invalid-dimensions".into());
+            }
+            let row_stride = ((width as usize * 3 + 3) / 4) * 4;
+            let pixel_bytes = row_stride * (height as usize);
+            let mut bmi: BITMAPINFO = std::mem::zeroed();
+            bmi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+            bmi.bmiHeader.biWidth = width;
+            bmi.bmiHeader.biHeight = height;
+            bmi.bmiHeader.biPlanes = 1;
+            bmi.bmiHeader.biBitCount = 24;
+            bmi.bmiHeader.biCompression = BI_RGB;
+            bmi.bmiHeader.biSizeImage = pixel_bytes as u32;
+
+            let screen_dc = GetDC(hwnd);
+            if screen_dc.is_null() {
+                return Err("get-dc-failed".into());
+            }
+            let mem_dc = CreateCompatibleDC(screen_dc);
+            if mem_dc.is_null() {
+                ReleaseDC(hwnd, screen_dc);
+                return Err("compat-dc-failed".into());
+            }
+            let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
+            let dib = CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &mut bits, std::ptr::null_mut(), 0);
+            if dib.is_null() || bits.is_null() {
+                DeleteDC(mem_dc);
+                ReleaseDC(hwnd, screen_dc);
+                return Err("dib-failed".into());
+            }
+            let old_obj = SelectObject(mem_dc, dib);
+            let printed = PrintWindow(hwnd, mem_dc, 2) != 0;
+            let ok = printed || BitBlt(mem_dc, 0, 0, width, height, screen_dc, 0, 0, SRCCOPY) != 0;
+            if !ok {
+                SelectObject(mem_dc, old_obj);
+                DeleteObject(dib);
+                DeleteDC(mem_dc);
+                ReleaseDC(hwnd, screen_dc);
+                return Err("capture-failed".into());
+            }
+            let raw = std::slice::from_raw_parts(bits as *const u8, pixel_bytes);
+            let step = (pixel_bytes / 64).max(3);
+            let has_pixels = raw.iter().step_by(step).any(|&b| b > 4);
+            if !has_pixels {
+                SelectObject(mem_dc, old_obj);
+                DeleteObject(dib);
+                DeleteDC(mem_dc);
+                ReleaseDC(hwnd, screen_dc);
+                return Err("blank-capture".into());
+            }
+            let file_size = 54 + pixel_bytes;
+            let mut bmp = Vec::with_capacity(file_size);
+            bmp.extend_from_slice(b"BM");
+            bmp.extend_from_slice(&(file_size as u32).to_le_bytes());
+            bmp.extend_from_slice(&[0u8; 4]);
+            bmp.extend_from_slice(&54u32.to_le_bytes());
+            bmp.extend_from_slice(&40u32.to_le_bytes());
+            bmp.extend_from_slice(&width.to_le_bytes());
+            bmp.extend_from_slice(&height.to_le_bytes());
+            bmp.extend_from_slice(&1u16.to_le_bytes());
+            bmp.extend_from_slice(&24u16.to_le_bytes());
+            bmp.extend_from_slice(&0u32.to_le_bytes());
+            bmp.extend_from_slice(&(pixel_bytes as u32).to_le_bytes());
+            bmp.extend_from_slice(&[0u8; 16]);
+            bmp.extend_from_slice(raw);
+
+            SelectObject(mem_dc, old_obj);
+            DeleteObject(dib);
+            DeleteDC(mem_dc);
+            ReleaseDC(hwnd, screen_dc);
+
+            let encoded = base64::engine::general_purpose::STANDARD.encode(&bmp);
+            Ok(format!("data:image/bmp;base64,{encoded}"))
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = window;
+        Err("unsupported".into())
+    }
 }
 
 fn main() {
@@ -1011,7 +1190,12 @@ fn main() {
                     eprintln!("{error}");
                 }
                 apply_native_window_chrome(&main_win, true);
-                apply_half_screen_min_size(&main_win);
+                #[cfg(windows)]
+                if app.config().app.windows.iter().any(|window| {
+                    window.label == "main" && window.maximized && !window.fullscreen
+                }) {
+                    let _ = main_win.maximize();
+                }
             }
             Ok(())
         })
@@ -1080,6 +1264,7 @@ fn main() {
             detect_installed_browsers,
             open_url_in_browser,
             set_window_chrome_theme,
+            capture_window_snapshot,
             workspace_pointer::restore_workspace_pointer,
             workspace_pointer::refresh_workspace_cursor,
             workspace_pointer::get_workspace_fullscreen,
@@ -1095,11 +1280,6 @@ fn main() {
             download_yt_dlp,
         ])
         .on_window_event(|window,event| {
-            if window.label()=="main" && matches!(event,tauri::WindowEvent::ScaleFactorChanged { .. }) {
-                if let Some(main_win) = window.app_handle().get_webview_window("main") {
-                    apply_half_screen_min_size(&main_win);
-                }
-            }
             if window.label()=="floating-timer" && matches!(event,tauri::WindowEvent::Destroyed) {
                 workspace_pointer::recover_after_timer_close(window.app_handle());
             }

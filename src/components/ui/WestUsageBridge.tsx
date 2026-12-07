@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { format } from 'date-fns';
 import { useAppSlice, useAppSnapshot } from '../../store/AppContext';
 import { useWestAccount, westAccountData } from '../../lib/westAccount';
@@ -10,15 +10,51 @@ export default function WestUsageBridge() {
   const account = useWestAccount();
   const { hydrated } = useAppSlice(['hydrated']);
   const read = useAppSnapshot();
+  const onRecordedRef = useRef<(() => void) | null>(null);
+
+  // Record completed downloads to localStorage as soon as an account is connected, even before full hydration.
   useEffect(() => {
-    if (!hydrated || !account.connected || !account.email) return;
+    if (!account.connected || !account.email) return;
+    const profile = `west_usage_device_${account.email.toLowerCase()}`;
+    const record = (event: Event) => {
+      const day = format(new Date(), 'yyyy-MM-dd');
+      const key = `${profile}:downloads:${day}`;
+      const amount = Number((event as CustomEvent<number>).detail);
+      if (!Number.isInteger(amount) || amount <= 0) return;
+      try {
+        for (const oldKey of Object.keys(localStorage).filter(k => k.startsWith(`${profile}:downloads:`) && !k.endsWith(day))) {
+          localStorage.removeItem(oldKey);
+        }
+        localStorage.setItem(key, String((Number(localStorage.getItem(key)) || 0) + amount));
+        onRecordedRef.current?.();
+      } catch {
+        /* No persistent counter available. */
+      }
+    };
+    window.addEventListener(downloadEvent, record);
+    return () => window.removeEventListener(downloadEvent, record);
+  }, [account.connected, account.email]);
+
+  useEffect(() => {
+    if (!hydrated || !account.connected || !account.email) {
+      onRecordedRef.current = null;
+      return;
+    }
     let active = true;
     let consent = false;
     let busy = false;
+    let dirty = false;
     let lastSend = 0;
+    let flushTimer: number | null = null;
     const profile = `west_usage_device_${account.email.toLowerCase()}`;
-    const publish = async () => {
-      if (!active || !consent || busy || document.hidden || !navigator.onLine || Date.now() - lastSend < 60_000) return;
+    try {
+      const day = format(new Date(), 'yyyy-MM-dd');
+      if (Number(localStorage.getItem(`${profile}:downloads:${day}`)) > 0) dirty = true;
+    } catch { /* noop */ }
+
+    const publish = async (force = false) => {
+      if (!active || !consent || busy || !navigator.onLine) return;
+      if (!force && (document.hidden || Date.now() - lastSend < 60_000)) return;
       busy = true;
       try {
         const day = format(new Date(), 'yyyy-MM-dd');
@@ -26,37 +62,84 @@ export default function WestUsageBridge() {
         localStorage.setItem(profile, device);
         const state = read();
         const count = (value: unknown, maximum: number) => Math.min(maximum, Math.max(0, Math.round(Number(value) || 0)));
-        const sent = await westAccountData<boolean>('west_usage_record', { p_day: day, p_device: device,
-          p_study: count(state.weeklyStudyTime[day], 86400), p_music: count(state.dailyMusicTime[day], 86400),
+        const sent = await westAccountData<boolean>('west_usage_record', {
+          p_day: day,
+          p_device: device,
+          p_study: count(state.weeklyStudyTime[day], 86400),
+          p_music: count(state.dailyMusicTime[day], 86400),
           p_downloads: count(localStorage.getItem(`${profile}:downloads:${day}`), 10000),
         });
-        if (sent) lastSend = Date.now();
-      } catch { /* A failed metric upload stays out of the work session. */ }
-      finally { busy = false; }
+        if (sent) {
+          lastSend = Date.now();
+          dirty = false;
+        }
+      } catch {
+        /* A failed metric upload stays out of the work session. */
+      } finally {
+        busy = false;
+      }
     };
-    const readConsent = () => { void westAccountData<boolean>('west_usage_consent').then(enabled => {
-      if (active) { consent = enabled; if (enabled) void publish(); }
-    }).catch(() => {}); };
-    const record = (event: Event) => {
-      if (!consent) return;
-      const day = format(new Date(), 'yyyy-MM-dd');
-      const key = `${profile}:downloads:${day}`;
-      const amount = Number((event as CustomEvent<number>).detail);
-      if (!Number.isInteger(amount) || amount <= 0) return;
-      try {
-        for (const oldKey of Object.keys(localStorage).filter(key => key.startsWith(`${profile}:downloads:`) && !key.endsWith(day))) localStorage.removeItem(oldKey);
-        localStorage.setItem(key, String((Number(localStorage.getItem(key)) || 0) + amount));
-      } catch { /* No persistent counter available. */ }
+
+    const scheduleFlush = () => {
+      if (!active || !consent) return;
+      if (flushTimer !== null) window.clearTimeout(flushTimer);
+      flushTimer = window.setTimeout(() => {
+        flushTimer = null;
+        void publish(true);
+      }, 2500);
     };
+
+    let consentLoading = false;
+    const readConsent = () => {
+      if (consentLoading) return;
+      consentLoading = true;
+      void westAccountData<boolean>('west_usage_consent').then(enabled => {
+        if (!active) return;
+        consent = Boolean(enabled);
+        if (consent) void publish(true);
+      }).catch(() => {}).finally(() => {
+        consentLoading = false;
+      });
+    };
+
+    onRecordedRef.current = () => {
+      dirty = true;
+      if (consent) scheduleFlush();
+      else readConsent();
+    };
+
+    const onVisibility = () => {
+      if (document.hidden && dirty) {
+        void publish(true);
+      } else if (!document.hidden) {
+        void publish(dirty);
+      }
+    };
+
+    const onPageHide = () => {
+      if (dirty) void publish(true);
+    };
+
+    const onOnline = () => {
+      void publish(dirty);
+    };
+
     readConsent();
-    const timer = window.setInterval(publish, 15 * 60_000);
+    const timer = window.setInterval(() => void publish(false), 15 * 60_000);
     window.addEventListener(consentEvent, readConsent);
-    window.addEventListener(downloadEvent, record);
-    window.addEventListener('online', publish);
-    document.addEventListener('visibilitychange', publish);
-    return () => { active = false; window.clearInterval(timer); window.removeEventListener(consentEvent, readConsent);
-      window.removeEventListener(downloadEvent, record); window.removeEventListener('online', publish);
-      document.removeEventListener('visibilitychange', publish); };
+    window.addEventListener('online', onOnline);
+    window.addEventListener('pagehide', onPageHide);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      active = false;
+      onRecordedRef.current = null;
+      window.clearInterval(timer);
+      if (flushTimer !== null) window.clearTimeout(flushTimer);
+      window.removeEventListener(consentEvent, readConsent);
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('pagehide', onPageHide);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, [account.connected, account.email, hydrated, read]);
   return null;
 }

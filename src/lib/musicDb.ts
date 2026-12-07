@@ -2,6 +2,7 @@ import type { Track } from '../store/AppContext';
 import { readFile, writeFile, mkdir, exists, remove, copyFile, stat } from '@tauri-apps/plugin-fs';
 import { appDataDir, join } from '@tauri-apps/api/path';
 import { readNewestMirroredState, writeMirroredState } from './persistentMirror';
+import { cleanMusicDisplayText } from './textSanitize';
 
 // --- Nombres de archivo legibles: solo el título ("Título.ext") ---
 // El artista vive en los metadatos, no en el nombre. Sin caracteres
@@ -195,13 +196,26 @@ function runDbTx<T>(
 
 export async function saveTrackMetadata(track: Track): Promise<void> {
   const database = await openDB();
-  await runDbTx(database, METADATA_STORE_NAME, 'readwrite', store => store.put(track), `Error saving metadata for track ${track.id}`);
+  const cleanTitle = cleanMusicDisplayText(track.title) || track.title;
+  const cleanArtist = cleanMusicDisplayText(track.artist) || track.artist;
+  const sanitized = cleanTitle === track.title && cleanArtist === track.artist
+    ? track
+    : { ...track, title: cleanTitle, artist: cleanArtist };
+  await runDbTx(database, METADATA_STORE_NAME, 'readwrite', store => store.put(sanitized), `Error saving metadata for track ${track.id}`);
 }
 
 export async function getAllTracksMetadata(): Promise<Track[]> {
   const database = await openDB();
   const res = await runDbTx<Track[]>(database, METADATA_STORE_NAME, 'readonly', store => store.getAll(), 'Error fetching all track metadata');
-  return res || [];
+  return (res || []).map(track => {
+    const cleanTitle = cleanMusicDisplayText(track.title);
+    const cleanArtist = cleanMusicDisplayText(track.artist);
+    return {
+      ...track,
+      ...(cleanTitle ? { title: cleanTitle } : {}),
+      ...(cleanArtist ? { artist: cleanArtist } : {}),
+    };
+  });
 }
 
 export async function deleteTrackMetadata(id: string): Promise<void> {

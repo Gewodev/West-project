@@ -112,7 +112,7 @@ function EventNumber({value, min, max, label, className, onCommit}: {
     const next = Math.max(min, Math.min(max, Number.isFinite(parsed) ? Math.trunc(parsed) : min));
     setDraft(String(next)); onCommit(next);
   };
-  return <input aria-label={label} className={className} type="number" min={min} max={max}
+  return <input aria-label={label} className={className ? `${className} unstyled-input` : 'unstyled-input'} type="number" min={min} max={max}
     value={draft} onFocus={e => e.currentTarget.select()} onChange={e => setDraft(e.target.value)}
     onBlur={commit} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); } }} />;
 }
@@ -431,7 +431,7 @@ export default function EventModal({
         }}
         onClick={e => e.stopPropagation()}
       >
-        <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 2.5, background: `linear-gradient(90deg, ${color}, color-mix(in srgb, ${color} 32%, transparent), transparent)`, pointerEvents: 'none', zIndex: 12 }} />
+        <div className="event-accent-bar" style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 2.5, background: `linear-gradient(90deg, ${color}, color-mix(in srgb, ${color} 32%, transparent), transparent)`, pointerEvents: 'none', zIndex: 12 }} />
         {/* Header */}
         <div className="event-editor-header" style={{ flexShrink: 0, padding: '16px 22px', borderBottom: '1px solid var(--line)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', position: 'sticky', top: 0, background: 'var(--canvas)', zIndex: 10 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>

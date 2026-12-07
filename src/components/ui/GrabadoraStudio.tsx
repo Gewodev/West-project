@@ -5,7 +5,7 @@ import {
   AudioLines, Mic, Square, Play, Pause, Trash2, Download, RefreshCw,
   Check, FileCheck, AlertCircle, FileText, Sliders, X,
   Bookmark, AlignLeft, ListOrdered, Search, NotebookPen, Subtitles,
-  Pencil, RotateCcw, RotateCw, Layers,
+  Pencil, RotateCcw, RotateCw, Layers, Sparkles,
 } from 'lucide-react';
 import {
   deleteVoiceClip, loadVoiceClipAudio, loadVoiceClips, saveVoiceClip, updateVoiceClips, type VoiceClipMeta,
@@ -13,6 +13,7 @@ import {
 import { recorderSessionStore } from '../../lib/recorderSessionStore';
 import { fmtClock, useAppSlice } from '../../store/AppContext';
 import { usePluginsStore } from '../../lib/pluginsStore';
+import { transcribeVoiceAudioWithAi } from '../../lib/westAi';
 import VoiceActionAgentModal from './VoiceActionAgentModal';
 import WestSelect from './WestSelect';
 import {
@@ -73,6 +74,7 @@ function formatEngineBadge(engine?: string, language?: string): string | null {
   else if (engine === 'whisper-small') parts.push('Motor local · Estándar');
   else if (engine === 'whisper-base') parts.push('Motor local · Ligero');
   else if (engine === 'whisper-tiny') parts.push('Motor local · Ultra ligero');
+  else if (engine === 'gemini') parts.push('Gemini 3.5 IA');
   else parts.push('Local sin conexión');
   return parts.join(' · ');
 }
@@ -1371,6 +1373,41 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
     }
   };
 
+  const handleTranscribeWithGemini = async (clip: VoiceClipMeta) => {
+    if (transcribingId || !selectedAudio) return;
+    setTranscribingId(clip.id);
+    setTranscribeError(null);
+    try {
+      const rawText = await transcribeVoiceAudioWithAi(selectedAudio);
+      if (!rawText.trim()) {
+        throw new Error('No se detectó voz clara en esta grabación.');
+      }
+      const paragraphs = buildFallbackSegments(rawText, clip.durationSec);
+      const fullText = paragraphs.map(p => `[${formatClock(p.startSec)}] ${p.text}`).join('\n\n') || rawText;
+      const updatedAt = new Date().toISOString();
+      persistClips(prev =>
+        prev.map(c =>
+          c.id === clip.id
+            ? {
+                ...c,
+                transcriptSegments: paragraphs,
+                transcriptText: fullText,
+                transcriptUpdatedAt: updatedAt,
+                transcriptLanguage: 'es',
+                transcriptEngine: 'gemini',
+              }
+            : c
+        )
+      );
+      toast.success('Transcripción con Gemini IA guardada');
+    } catch (err) {
+      const msg = typeof err === 'string' ? err : err instanceof Error ? err.message : 'No se pudo transcribir con Gemini.';
+      setTranscribeError(msg);
+    } finally {
+      setTranscribingId(null);
+    }
+  };
+
   // Word-level forced-aligned segments (drives BOTH Por tiempos and Corrido karaoke modes)
   const activeSegments = useMemo(() => {
     if (!selectedClip) return [];
@@ -2117,6 +2154,17 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
                         <FileText size={13} /> Transcribir audio
                       </>
                     )}
+                  </button>
+
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    disabled={!selectedAudio || transcribingId === selectedClip.id}
+                    onClick={() => void handleTranscribeWithGemini(selectedClip)}
+                    title="Transcribir directamente usando tu clave API de Google Gemini"
+                    style={{ height: 32, minHeight: 32, padding: '0 10px', fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                  >
+                    <Sparkles size={12.5} style={{ color: 'var(--accent)' }} /> Transcribir IA
                   </button>
 
                   <button

@@ -1,4 +1,5 @@
-import { readCommandShortcuts, shortcutCommand, formatShortcutDisplay, COMMAND_SHORTCUT_EVENT } from '../../lib/commandShortcuts';
+import { isShortcutCapturingOrCommitted, readCommandShortcuts, shortcutCommand, formatShortcutDisplay, COMMAND_SHORTCUT_EVENT } from '../../lib/commandShortcuts';
+import { readScheduleShortcut, SCHEDULE_SHORTCUT_EVENT } from '../../lib/scheduleShortcut';
 import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import {
@@ -57,7 +58,21 @@ function Panel({ initial, onClose, ...p }: Props & { initial: string; onClose: (
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const ref = useRef<HTMLElement>(null);
-  const bindings = useMemo(() => readCommandShortcuts(), []);
+  const [bindings, setBindings] = useState<Record<string, string>>(() => ({
+    ...readCommandShortcuts(),
+    schedule: readScheduleShortcut(),
+  }));
+  useEffect(() => {
+    const sync = () => setBindings({ ...readCommandShortcuts(), schedule: readScheduleShortcut() });
+    window.addEventListener(COMMAND_SHORTCUT_EVENT, sync);
+    window.addEventListener(SCHEDULE_SHORTCUT_EVENT, sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener(COMMAND_SHORTCUT_EVENT, sync);
+      window.removeEventListener(SCHEDULE_SHORTCUT_EVENT, sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, []);
   const handleEscape = () => {
     if (action !== 'menu' && initial === 'menu') {
       setAction('menu');
@@ -232,7 +247,8 @@ function Panel({ initial, onClose, ...p }: Props & { initial: string; onClose: (
             >
               {commands.map(([id, label]) => {
                 const Icon = COMMAND_META[id].icon;
-                const sc = (bindings as Record<string, string>)[id];
+                const sc = bindings[id];
+                const showKbd = Boolean(sc && sc !== 'Desactivado');
                 return (
                   <button key={id} type="button" onClick={() => choose(id)} className="west-command-card">
                     <span className="west-command-card-icon">
@@ -242,7 +258,7 @@ function Panel({ initial, onClose, ...p }: Props & { initial: string; onClose: (
                       <strong>{label}</strong>
                       <small>{COMMAND_META[id].description}</small>
                     </span>
-                    {sc && <kbd className="west-command-card-kbd">{formatShortcutDisplay(sc).join(' + ')}</kbd>}
+                    {showKbd && <kbd className="west-command-card-kbd">{formatShortcutDisplay(sc).join(' + ')}</kbd>}
                   </button>
                 );
               })}
@@ -360,11 +376,17 @@ export default function AppCommandsPanel(p: Props) {
       }
     };
     const key = (e: KeyboardEvent) => {
+      if (isShortcutCapturingOrCommitted(e.code)) {
+        return;
+      }
+      const hasBlockingModal = Boolean(
+        document.querySelector('[role=dialog][aria-modal=true]:not(.angu-settings-backdrop)')
+      );
       const custom = shortcutCommand(e, bindings);
       if (
         custom &&
         !(e.target as Element)?.closest?.('input,textarea,select,[contenteditable=true]') &&
-        !document.querySelector('[role=dialog][aria-modal=true]')
+        !hasBlockingModal
       ) {
         e.preventDefault();
         window.dispatchEvent(new CustomEvent(APP_COMMAND_EVENT, { detail: custom }));
@@ -379,7 +401,7 @@ export default function AppCommandsPanel(p: Props) {
         e.metaKey ||
         e.code !== 'KeyP' ||
         (e.target as Element)?.closest?.('input,textarea,select,[contenteditable=true]') ||
-        document.querySelector('[role=dialog][aria-modal=true]')
+        hasBlockingModal
       ) {
         return;
       }

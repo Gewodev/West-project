@@ -130,11 +130,17 @@ struct SavedFullscreenWindow {
     width: i32,
     height: i32,
     was_maximized: bool,
+    placement: Option<windows_sys::Win32::UI::WindowsAndMessaging::WINDOWPLACEMENT>,
 }
 
 #[cfg(windows)]
 static FULLSCREEN_SAVED: std::sync::Mutex<Option<SavedFullscreenWindow>> = std::sync::Mutex::new(None);
 static WORKSPACE_FULLSCREEN_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+#[cfg(windows)]
+pub(crate) fn workspace_fullscreen_active() -> bool {
+    WORKSPACE_FULLSCREEN_ACTIVE.load(Ordering::Acquire)
+}
 
 /// Read true workspace fullscreen state (covers frameless Win32 monitor-wide fullscreen).
 #[tauri::command]
@@ -144,7 +150,7 @@ pub fn get_workspace_fullscreen(window: tauri::WebviewWindow) -> Result<bool, St
     }
     #[cfg(windows)]
     {
-        if WORKSPACE_FULLSCREEN_ACTIVE.load(Ordering::Acquire) {
+        if workspace_fullscreen_active() {
             return Ok(true);
         }
     }
@@ -168,7 +174,7 @@ pub fn set_workspace_fullscreen(window: tauri::WebviewWindow, active: bool) -> R
                 GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
             };
             use windows_sys::Win32::UI::WindowsAndMessaging::{
-                GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, IsZoomed, SetWindowLongPtrW,
+                GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, IsZoomed, SetWindowLongPtrW, SetWindowPlacement,
                 SetWindowPos, ShowWindow, GWL_EXSTYLE, GWL_STYLE, HWND_TOP, SWP_FRAMECHANGED,
                 SWP_NOOWNERZORDER, SWP_SHOWWINDOW, SW_RESTORE, SW_SHOWMAXIMIZED, WINDOWPLACEMENT,
                 WS_CAPTION, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_EX_STATICEDGE,
@@ -191,21 +197,21 @@ pub fn set_workspace_fullscreen(window: tauri::WebviewWindow, active: bool) -> R
                     let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
                     let mut wp: WINDOWPLACEMENT = std::mem::zeroed();
                     wp.length = std::mem::size_of::<WINDOWPLACEMENT>() as u32;
-                    let rect = if GetWindowPlacement(hwnd, &mut wp) != 0 {
-                        wp.rcNormalPosition
-                    } else {
-                        let mut r: RECT = std::mem::zeroed();
-                        GetWindowRect(hwnd, &mut r);
-                        r
-                    };
+                    let placement = (GetWindowPlacement(hwnd, &mut wp) != 0).then_some(wp);
+                    let mut rect: RECT = std::mem::zeroed();
+                    if GetWindowRect(hwnd, &mut rect) == 0 {
+                        let _ = tx.send(Err("No se pudo guardar la posición de la ventana.".into()));
+                        return;
+                    }
                     *guard = Some(SavedFullscreenWindow {
                         style,
                         ex_style,
                         left: rect.left,
                         top: rect.top,
-                        width: (rect.right - rect.left).max(640),
-                        height: (rect.bottom - rect.top).max(480),
+                        width: rect.right - rect.left,
+                        height: rect.bottom - rect.top,
                         was_maximized,
+                        placement,
                     });
                 }
                 let saved = guard.unwrap();
@@ -230,6 +236,7 @@ pub fn set_workspace_fullscreen(window: tauri::WebviewWindow, active: bool) -> R
                 let strip_ex = (WS_EX_DLGMODALFRAME | WS_EX_CLIENTEDGE | WS_EX_STATICEDGE) as isize;
                 let fs_ex = saved.ex_style & !strip_ex;
 
+                WORKSPACE_FULLSCREEN_ACTIVE.store(true, Ordering::Release);
                 SetWindowLongPtrW(hwnd, GWL_STYLE, fs_style);
                 SetWindowLongPtrW(hwnd, GWL_EXSTYLE, fs_ex);
                 SetWindowPos(
@@ -241,7 +248,6 @@ pub fn set_workspace_fullscreen(window: tauri::WebviewWindow, active: bool) -> R
                     rc.bottom - rc.top,
                     SWP_FRAMECHANGED | SWP_NOOWNERZORDER | SWP_SHOWWINDOW,
                 );
-                WORKSPACE_FULLSCREEN_ACTIVE.store(true, Ordering::Release);
                 let _ = tx.send(Ok(true));
             } else {
                 let saved = FULLSCREEN_SAVED.lock().ok().and_then(|mut g| g.take());
@@ -250,17 +256,26 @@ pub fn set_workspace_fullscreen(window: tauri::WebviewWindow, active: bool) -> R
                     let restore_style = s.style & !(WS_MAXIMIZE as isize);
                     SetWindowLongPtrW(hwnd, GWL_STYLE, restore_style);
                     SetWindowLongPtrW(hwnd, GWL_EXSTYLE, s.ex_style);
-                    SetWindowPos(
-                        hwnd,
-                        HWND_TOP,
-                        s.left,
-                        s.top,
-                        s.width,
-                        s.height,
-                        SWP_FRAMECHANGED | SWP_NOOWNERZORDER | SWP_SHOWWINDOW,
-                    );
-                    if s.was_maximized {
-                        ShowWindow(hwnd, SW_SHOWMAXIMIZED);
+                    // A docked window uses its actual screen rectangle. The native
+                    // placement of a maximized window also keeps its restored size.
+                    let restored_maximized = s.was_maximized
+                        && s.placement.is_some_and(|placement| SetWindowPlacement(hwnd, &placement) != 0);
+                    if !restored_maximized {
+                        SetWindowPos(
+                            hwnd,
+                            HWND_TOP,
+                            s.left,
+                            s.top,
+                            s.width,
+                            s.height,
+                            SWP_FRAMECHANGED | SWP_NOOWNERZORDER | SWP_SHOWWINDOW,
+                        );
+                        if s.was_maximized {
+                            ShowWindow(hwnd, SW_SHOWMAXIMIZED);
+                        }
+                    } else {
+                        SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOOWNERZORDER |
+                            windows_sys::Win32::UI::WindowsAndMessaging::SWP_NOMOVE | windows_sys::Win32::UI::WindowsAndMessaging::SWP_NOSIZE);
                     }
                 }
                 let _ = tx.send(Ok(false));

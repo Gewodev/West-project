@@ -20,6 +20,7 @@ fn catalog_target(value:&str)->Result<reqwest::Url,String>{
         "open.spotify.com"=>url.path()=="/oembed",
         "api.audius.co"=>url.path().starts_with("/v1/")&&!url.path().contains("/stream")&&!url.path().contains("/download"),
         "lrclib.net"=>url.path().starts_with("/api/"),
+        "lyricsplus.binimum.org"=>url.path().starts_with("/v2/lyrics/"),
         "music.163.com"=>matches!(url.path(),"/api/cloudsearch/pc"|"/api/search/get/web"|"/api/song/lyric"),
         "krcs.kugou.com"=>url.path()=="/search",
         "lyrics.kugou.com"=>url.path()=="/download",
@@ -31,7 +32,7 @@ fn catalog_target(value:&str)->Result<reqwest::Url,String>{
     if !permitted{return Err("Destino de catálogo no permitido".into());}Ok(url)
 }
 fn is_lyric_host(host:Option<&str>)->bool{
-    matches!(host,Some("lrclib.net"|"api.lyrics.ovh"|"music.163.com"|"krcs.kugou.com"|"lyrics.kugou.com"|"translate.googleapis.com"|"api.mymemory.translated.net"))
+    matches!(host,Some("lrclib.net"|"lyricsplus.binimum.org"|"api.lyrics.ovh"|"music.163.com"|"krcs.kugou.com"|"lyrics.kugou.com"|"translate.googleapis.com"|"api.mymemory.translated.net"))
 }
 fn proxy_address(value:&str)->Result<String,String>{
     let url=reqwest::Url::parse(value.trim()).map_err(|_|"Escribe un proxy HTTP o HTTPS válido, con su puerto")?;
@@ -68,13 +69,13 @@ pub async fn music_catalog_request(window:tauri::WebviewWindow,state:tauri::Stat
     if window.label()!="main"{return Err("La conexión musical solo está disponible en la ventana principal".into());}
     let is_lyric=is_lyric_host(catalog_target(&url)?.host_str());
     let id=request_id.unwrap_or_else(||uuid::Uuid::new_v4().to_string());if id.is_empty()||id.len()>64||!id.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'-'){return Err("Consulta no válida".into());}
-    let (sender,cancelled)=tokio::sync::oneshot::channel();{let mut requests=state.requests.lock().map_err(|_|"Conexión ocupada")?;if requests.len()>=12||requests.contains_key(&id){return Err("Hay varias consultas en curso. Vuelve a intentarlo en un instante.".into());}requests.insert(id.clone(),sender);}
+    let (sender,cancelled)=tokio::sync::oneshot::channel();{let mut requests=state.requests.lock().map_err(|_|"Conexión ocupada")?;if requests.len()>=24||requests.contains_key(&id){return Err("Hay varias consultas en curso. Vuelve a intentarlo en un instante.".into());}requests.insert(id.clone(),sender);}
     let result=tokio::select!{_ = cancelled=>Err("Consulta cancelada".into()),value=tokio::time::timeout(Duration::from_secs(if is_lyric{14}else{24}),async{let slots=if is_lyric{&state.lyric_permits}else{&state.permits};let _permit=slots.acquire().await.map_err(|_|"Conexión cerrada")?;request(&state,url,method,headers,body,proxy_mode,proxy_url).await})=>value.unwrap_or_else(|_|Err("El catálogo agotó el tiempo de espera de esta consulta.".into()))};
     if let Ok(mut requests)=state.requests.lock(){requests.remove(&id);}result
 }
 #[cfg(test)]
 mod tests{use super::*;
-    #[test]fn destinations_are_scoped(){assert!(catalog_target("https://music.youtube.com/youtubei/v1/search").is_ok());assert!(catalog_target("https://api.deezer.com/search?q=yonaguni").is_ok());assert!(catalog_target("https://music.163.com/api/cloudsearch/pc?s=yonaguni&type=1").is_ok());assert!(catalog_target("https://music.163.com/api/song/lyric?id=123&lv=1").is_ok());assert!(catalog_target("https://krcs.kugou.com/search?ver=1&keyword=test").is_ok());assert!(catalog_target("https://lyrics.kugou.com/download?ver=1&id=1").is_ok());assert!(catalog_target("https://api.lyrics.ovh/v1/Artist/Track").is_ok());assert!(catalog_target("https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=es&dt=t&q=hola").is_ok());assert!(catalog_target("https://api.mymemory.translated.net/get?q=hello&langpair=en|es").is_ok());for url in ["http://music.youtube.com/youtubei/v1/search","https://127.0.0.1/private","https://music.youtube.com.evil.test/youtubei/v1/search","https://api.audius.co/v1/tracks/x/stream","https://translate.googleapis.com/other","https://music.163.com/other"]{assert!(catalog_target(url).is_err());}}
+    #[test]fn destinations_are_scoped(){assert!(catalog_target("https://music.youtube.com/youtubei/v1/search").is_ok());assert!(catalog_target("https://api.deezer.com/search?q=yonaguni").is_ok());assert!(catalog_target("https://lyricsplus.binimum.org/v2/lyrics/get?title=x").is_ok());assert!(catalog_target("https://music.163.com/api/cloudsearch/pc?s=yonaguni&type=1").is_ok());assert!(catalog_target("https://music.163.com/api/song/lyric?id=123&lv=1").is_ok());assert!(catalog_target("https://krcs.kugou.com/search?ver=1&keyword=test").is_ok());assert!(catalog_target("https://lyrics.kugou.com/download?ver=1&id=1").is_ok());assert!(catalog_target("https://api.lyrics.ovh/v1/Artist/Track").is_ok());assert!(catalog_target("https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=es&dt=t&q=hola").is_ok());assert!(catalog_target("https://api.mymemory.translated.net/get?q=hello&langpair=en|es").is_ok());for url in ["http://music.youtube.com/youtubei/v1/search","https://127.0.0.1/private","https://lyricsplus.binimum.org/admin","https://music.youtube.com.evil.test/youtubei/v1/search","https://api.audius.co/v1/tracks/x/stream","https://translate.googleapis.com/other","https://music.163.com/other"]{assert!(catalog_target(url).is_err());}}
     #[test]fn explicit_proxy_has_no_embedded_secrets(){assert!(proxy_address("http://127.0.0.1:8080").is_ok());for url in ["file:///c:/data","http://user:secret@proxy:8080","http://proxy:8080/path"]{assert!(proxy_address(url).is_err());}}
     #[test]fn proxy_modes_keep_their_meaning(){assert_eq!(proxy_value(None,None).unwrap(),None);assert_eq!(proxy_value(Some("direct"),None).unwrap(),Some(String::new()));assert_eq!(proxy_value(Some("custom"),Some("http://127.0.0.1:8080")).unwrap(),Some("http://127.0.0.1:8080/".into()));assert!(proxy_value(Some("unknown"),None).is_err());}
 }

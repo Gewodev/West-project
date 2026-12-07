@@ -1,0 +1,334 @@
+.west-report-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 120000;
+  display: grid;
+  place-items: center;
+  padding: clamp(12px, 3vw, 24px);
+  background: rgba(8, 10, 15, 0.62);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.west-report-modal {
+  width: min(520px, 100%);
+  max-height: min(88vh, 660px);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px 20px;
+  border-radius: 15px;
+  background: var(--bg-elevated, var(--surface-1));
+  border: 1px solid var(--border-strong, var(--line));
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
+  color: var(--text-primary, var(--ink));
+  overflow-y: auto;
+  box-sizing: border-box;
+}
+
+.west-report-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.west-report-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.west-report-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+}
+
+.west-report-icon.is-problem {
+  background: color-mix(in srgb, #ef4444 15%, transparent);
+  color: #f87171;
+}
+
+.west-report-title-group h2 {
+  margin: 0;
+  font: 650 15px/1.25 var(--font-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.west-report-version {
+  font: 600 10.5px/1 var(--font-mono);
+  padding: 3px 7px;
+  border-radius: 999px;
+  background: var(--bg-surface, var(--surface-2));
+  border: 1px solid var(--border-subtle, var(--line-soft));
+  color: var(--text-tertiary, var(--ink-3));
+}
+
+.west-report-close {
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary, var(--ink-2));
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.west-report-close:hover {
+  background: var(--bg-surface, var(--surface-2));
+  color: var(--text-primary, var(--ink));
+}
+
+.west-report-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.west-report-field {
+  display: grid;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 560;
+  color: var(--text-secondary, var(--ink-2));
+}
+
+.west-report-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 92px;
+  resize: vertical;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-default, var(--line));
+  background: var(--bg-surface, var(--canvas));
+  color: var(--text-primary, var(--ink));
+  font: 400 12.5px/1.55 var(--font-primary);
+}
+
+.west-report-textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.west-report-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 11px;
+  color: var(--text-tertiary, var(--ink-3));
+}
+
+.west-report-context-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.west-report-context-toggle input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.west-report-attach-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.west-report-attach-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border-default, var(--line));
+  background: var(--bg-surface, var(--surface-2));
+  color: var(--text-secondary, var(--ink-2));
+  font: 550 11.5px/1 var(--font-primary);
+  cursor: pointer;
+  transition: border-color 140ms ease, color 140ms ease, background 140ms ease;
+}
+
+.west-report-attach-btn:hover:not(:disabled) {
+  color: var(--text-primary, var(--ink));
+  border-color: var(--border-strong, var(--line));
+}
+
+.west-report-attach-row small {
+  font-size: 10.5px;
+  color: var(--text-tertiary, var(--ink-3));
+}
+
+.west-report-snap {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 11px;
+  border: 1px solid var(--border-subtle, var(--line-soft));
+  background: var(--bg-surface, var(--surface-2));
+}
+
+.west-report-snap-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--text-secondary, var(--ink-2));
+}
+
+.west-report-snap-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.west-report-snap-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 25px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid var(--border-default, var(--line));
+  background: var(--bg-elevated, var(--surface-1));
+  color: var(--text-secondary, var(--ink-2));
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.west-report-snap-actions button:hover {
+  color: var(--text-primary, var(--ink));
+  border-color: var(--border-strong, var(--line));
+}
+
+.west-report-snap-img {
+  width: 100%;
+  max-height: 150px;
+  object-fit: cover;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle, var(--line-soft));
+  display: block;
+}
+
+.west-report-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-top: 4px;
+}
+
+.west-report-account-note {
+  font-size: 11px;
+  color: var(--text-tertiary, var(--ink-3));
+}
+
+.west-report-foot-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.west-report-foot-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 14px;
+  font-size: 12px;
+}
+
+/* Subtle error notification + toast trigger */
+.notification-item-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 5px;
+}
+
+.notification-report-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, #ef4444 38%, var(--line, rgba(255,255,255,0.14)));
+  background: color-mix(in srgb, #ef4444 12%, transparent);
+  color: #fca5a5;
+  font: 560 10.5px/1 var(--font-primary);
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.notification-report-btn:hover {
+  background: color-mix(in srgb, #ef4444 22%, transparent);
+  border-color: color-mix(in srgb, #ef4444 62%, transparent);
+}
+
+.west-toast-report-btn {
+  margin-left: 8px;
+  flex-shrink: 0;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, #ef4444 45%, transparent);
+  background: color-mix(in srgb, #ef4444 16%, transparent);
+  color: var(--text-primary, #fff);
+  font: 600 11px/1 var(--font-primary);
+  cursor: pointer;
+}
+
+.west-toast-report-btn:hover {
+  background: color-mix(in srgb, #ef4444 28%, transparent);
+}
+
+.track-artwork-suggest-btn {
+  margin-top: 4px;
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-tertiary, var(--ink-3));
+  font: 500 11.5px/1.2 var(--font-primary);
+  cursor: pointer;
+  transition: color 140ms ease, background 140ms ease;
+}
+
+.track-artwork-suggest-btn:hover {
+  color: var(--text-primary, var(--ink));
+  background: var(--bg-surface, var(--surface-2));
+}
+
+@media (max-width: 500px) {
+  .west-report-row {
+    grid-template-columns: 1fr;
+  }
+}

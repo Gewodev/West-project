@@ -1,5 +1,6 @@
 import {musicConnection} from './musicNetwork';
 import { invoke, isTauri } from './tauri';
+import { cleanMusicDisplayText } from './textSanitize';
 function musicProxyArgs(){const c=musicConnection.getTransportOptions();return {proxyMode:c.mode,proxyUrl:c.mode==='custom'?c.proxyUrl:undefined};}
 
 const mediaCache=new Map<string,{time:number;value:string}>(),mediaPending=new Map<string,Promise<string>>();
@@ -156,12 +157,12 @@ export async function fetchMetadata(url: string): Promise<YouTubePlaylist | YouT
     const entries: YouTubeMetadata[] = rawEntries.map(e => ({
       ...e,
       id: String(e.id || ''),
-      title: String(e.title || 'Sin título'),
+      title: cleanMusicDisplayText(e.title) || 'Sin título',
       thumbnail: getThumbnail(e),
       duration: parseDuration(e.duration as string | number | undefined),
-      channel: String(e.channel || e.uploader || 'Fuente externa'),
+      channel: cleanMusicDisplayText(e.channel || e.uploader) || 'Fuente externa',
       webpage_url: String(e.webpage_url || e.url || ''),
-      playlist: String(data.title || ''),
+      playlist: cleanMusicDisplayText(data.title),
       playlist_index: Number(e.playlist_index) || 0,
       playlist_count: playlistCount,
     }));
@@ -169,8 +170,8 @@ export async function fetchMetadata(url: string): Promise<YouTubePlaylist | YouT
     return {
       ...(data as Record<string, unknown>),
       id: String(data.id || ''),
-      title: String(data.title || 'Playlist'),
-      channel: String(data.channel || data.uploader || 'Fuente externa'),
+      title: cleanMusicDisplayText(data.title) || 'Playlist',
+      channel: cleanMusicDisplayText(data.channel || data.uploader) || 'Fuente externa',
       thumbnail: getThumbnail(data as Record<string, unknown>),
       webpage_url: String(data.webpage_url || url),
       entries,
@@ -181,10 +182,10 @@ export async function fetchMetadata(url: string): Promise<YouTubePlaylist | YouT
   return {
     ...(data as Record<string, unknown>),
     id: String(data.id || ''),
-    title: String(data.title || 'Sin título'),
+    title: cleanMusicDisplayText(data.title) || 'Sin título',
     thumbnail: getThumbnail(data as Record<string, unknown>),
     duration: parseDuration(data.duration as string | number | undefined),
-    channel: String(data.channel || data.uploader || 'Fuente externa'),
+    channel: cleanMusicDisplayText(data.channel || data.uploader) || 'Fuente externa',
     webpage_url: String(data.webpage_url || data.url || url),
   } as YouTubeMetadata;
 }
@@ -202,18 +203,18 @@ export async function validateUrl(url: string): Promise<YouTubePlaylist | YouTub
     const entries = (data.entries as Record<string, unknown>[]).filter(e=>e&&typeof e==='object').map(e => ({
       ...e,
       id: String(e.id || ''),
-      title: String(e.title || 'Sin título'),
+      title: cleanMusicDisplayText(e.title) || 'Sin título',
       thumbnail: getThumbnail(e),
       duration: parseDuration(e.duration as string | number | undefined),
-      channel: String(e.channel || e.uploader || 'Fuente externa'),
+      channel: cleanMusicDisplayText(e.channel || e.uploader) || 'Fuente externa',
       webpage_url: String(e.webpage_url || e.url || ''),
     }));
 
     return {
       ...(data as Record<string, unknown>),
       id: String(data.id || ''),
-      title: String(data.title || 'Playlist'),
-      channel: String(data.channel || data.uploader || 'Fuente externa'),
+      title: cleanMusicDisplayText(data.title) || 'Playlist',
+      channel: cleanMusicDisplayText(data.channel || data.uploader) || 'Fuente externa',
       thumbnail: getThumbnail(data as Record<string, unknown>),
       webpage_url: String(data.webpage_url || url),
       entries,
@@ -224,10 +225,10 @@ export async function validateUrl(url: string): Promise<YouTubePlaylist | YouTub
   return {
     ...(data as Record<string, unknown>),
     id: String(data.id || ''),
-    title: String(data.title || 'Sin título'),
+    title: cleanMusicDisplayText(data.title) || 'Sin título',
     thumbnail: getThumbnail(data as Record<string, unknown>),
     duration: parseDuration(data.duration as string | number | undefined),
-    channel: String(data.channel || data.uploader || 'Fuente externa'),
+    channel: cleanMusicDisplayText(data.channel || data.uploader) || 'Fuente externa',
     webpage_url: String(data.webpage_url || data.url || url),
   } as YouTubeMetadata;
 }

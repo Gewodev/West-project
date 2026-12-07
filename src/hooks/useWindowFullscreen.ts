@@ -22,9 +22,9 @@ export function resumeFullscreenInput(force = false) {
 }
 
 export const windowFullscreen = createFullscreenController({
-  read: async () => native ? getCurrentWindow().isFullscreen() : !!document.fullscreenElement,
+  read: async () => native ? invoke<boolean>('get_workspace_fullscreen') : !!document.fullscreenElement,
   write: async active => {
-    if (native) await getCurrentWindow().setFullscreen(active);
+    if (native) await invoke('set_workspace_fullscreen', { active });
     else if (active) await document.documentElement.requestFullscreen();
     else await document.exitFullscreen();
   },

@@ -537,6 +537,7 @@ export default function WorkspaceLauncher({
             } else {
               const subId = p.viewId.replace(/^(plugins|marketplace):/, '');
               sessionStorage.setItem('west_active_tool_plugin', subId);
+              plugins.setActiveSubTool(subId);
               onNavigate('plugins');
               window.dispatchEvent(new CustomEvent('west:open-plugin-tool', { detail: { id: subId } }));
             }

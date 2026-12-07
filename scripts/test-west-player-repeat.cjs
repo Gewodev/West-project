@@ -63,10 +63,11 @@ async function run() {
         one: nextMusicSelection({ ...state, repeat: 'one' }).id,
         onlyTrack: nextMusicSelection({ ...state, sourcePool: ['b'], repeat: 'all' }).id,
         empty: nextMusicSelection({ ...state, sourcePool: [], repeat: 'all' }).id,
-        pending: nextMusicSelection({ ...state, cyclePlayed: ['b'], repeat: 'none' }).id,
+        pending: nextMusicSelection({ ...state, currentId: 'a', cyclePlayed: ['a'], repeat: 'none' }).id,
+        earlierOnly: nextMusicSelection({ ...state, cyclePlayed: ['b'], repeat: 'none' }).id,
       };
     });
-    assert.deepEqual(sequence, { none: null, all: 'a', one: 'b', onlyTrack: 'b', empty: null, pending: 'a' });
+    assert.deepEqual(sequence, { none: null, all: 'a', one: 'b', onlyTrack: 'b', empty: null, pending: 'b', earlierOnly: null });
 
     await page.evaluate(async () => {
       const { default: refresh } = await import('/@react-refresh');

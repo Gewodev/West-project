@@ -3,6 +3,7 @@ import { Music } from 'lucide-react';
 import { convertFileSrc, isTauri } from '@tauri-apps/api/core';
 import { extractYouTubeId } from '../../lib/ytEngine';
 import { getCachedOfficialArtwork, isOfficialSquareCoverUrl } from '../../lib/trackMetadataEnrich';
+import { useCatalogSongArtwork } from '../../hooks/useCatalogSongArtwork';
 
 type ArtworkTrack = {
   title: string;
@@ -90,6 +91,8 @@ export function SmoothArtworkImage({
   style,
   eager = false,
   rejectTinyYt = false,
+  onSourceError,
+  host,
 }: {
   sources: string[];
   fallback: ReactNode;
@@ -97,6 +100,8 @@ export function SmoothArtworkImage({
   style?: CSSProperties;
   eager?: boolean;
   rejectTinyYt?: boolean;
+  onSourceError?: (url: string) => void;
+  host?: React.RefObject<HTMLSpanElement | null>;
 }) {
   const sourcesKey = sources.filter(Boolean).join('\n');
   const stableSources = useMemo(
@@ -110,6 +115,7 @@ export function SmoothArtworkImage({
     if (!url || failedRef.current.has(url)) return;
     failedRef.current.add(url);
     setFailedVersion(v => v + 1);
+    onSourceError?.(url);
   };
 
   const targetSrc = useMemo(() => {
@@ -126,15 +132,11 @@ export function SmoothArtworkImage({
   );
   const [incomingSrc, setIncomingSrc] = useState<string>('');
   const [incomingVisible, setIncomingVisible] = useState(false);
+  const displayedSrc = stableSources.includes(activeSrc) && !failedRef.current.has(activeSrc) ? activeSrc : '';
 
   useEffect(() => {
-    if (!sourcesKey) {
-      setActiveSrc('');
-      setIncomingSrc('');
-      setIncomingVisible(false);
-      return;
-    }
     if (!targetSrc) {
+      setActiveSrc('');
       setIncomingSrc('');
       setIncomingVisible(false);
       return;
@@ -144,7 +146,7 @@ export function SmoothArtworkImage({
       setIncomingVisible(false);
       return;
     }
-    if (!activeSrc || isImmediateArtworkUrl(targetSrc)) {
+    if (!displayedSrc || isImmediateArtworkUrl(targetSrc)) {
       setActiveSrc(targetSrc);
       setIncomingSrc('');
       setIncomingVisible(false);
@@ -179,10 +181,11 @@ export function SmoothArtworkImage({
       if (rafId) window.cancelAnimationFrame(rafId);
       if (commitTimer) window.clearTimeout(commitTimer);
     };
-  }, [targetSrc, activeSrc, rejectTinyYt]);
+  }, [targetSrc, activeSrc, displayedSrc, rejectTinyYt]);
 
   return (
     <span
+      ref={host}
       className={className}
       aria-hidden="true"
       style={{
@@ -195,7 +198,7 @@ export function SmoothArtworkImage({
         ...style,
       }}
     >
-      {activeSrc ? (
+      {displayedSrc ? (
         <img
           src={activeSrc}
           alt=""
@@ -219,7 +222,7 @@ export function SmoothArtworkImage({
       ) : (
         fallback
       )}
-      {incomingSrc && incomingSrc !== activeSrc && (
+      {incomingSrc && incomingSrc !== activeSrc && stableSources.includes(incomingSrc) && (
         <img
           src={incomingSrc}
           alt=""
@@ -252,29 +255,41 @@ const SongArtwork = memo(function SongArtwork({
   className?: string;
   eager?: boolean;
 }) {
+  const host = useRef<HTMLSpanElement>(null);
+  const manualOrLocal = Boolean(track.coverImage || track.coverSource === 'manual');
+  const needsOfficialLookup = track.source === 'youtube' && !manualOrLocal;
+  const verified = useCatalogSongArtwork({
+    title: track.title,
+    artist: track.artist,
+    duration: track.duration,
+    cover: needsOfficialLookup ? track.coverUrl : undefined,
+    youtube: needsOfficialLookup,
+  }, host);
   const cachedOfficial = useMemo(() => {
-    if (track.coverImage || track.coverSource === 'manual' || isOfficialSquareCoverUrl(track.coverUrl)) return '';
+    if (manualOrLocal || isOfficialSquareCoverUrl(track.coverUrl)) return '';
     return getCachedOfficialArtwork(track.title, track.artist, track.duration, track.url) || '';
-  }, [track.coverImage, track.coverSource, track.coverUrl, track.title, track.artist, track.duration, track.url]);
+  }, [manualOrLocal, track.coverUrl, track.title, track.artist, track.duration, track.url]);
 
   const sources = useMemo(() => {
     const id = extractYouTubeId(track.url || '') || (track.catalogId?.startsWith('ytm:') ? track.catalogId.slice(4) : '') || '';
     const video = track.source === 'youtube' && /^[\w-]{11}$/.test(id) ? `https://i.ytimg.com/vi/${id}/hqdefault.jpg` : undefined;
     return [
       ...new Set(
-        [track.coverImage, cachedOfficial, track.coverUrl, video]
+        [track.coverImage, verified.cover, cachedOfficial, track.coverUrl, video]
           .filter((v): v is string => !!v)
           .map(v => (isTauri() && /^(?:[A-Za-z]:[\\/]|\\\\)/.test(v) ? convertFileSrc(v) : v))
       ),
     ];
-  }, [track.coverImage, cachedOfficial, track.coverUrl, track.catalogId, track.source, track.url]);
+  }, [track.coverImage, verified.cover, cachedOfficial, track.coverUrl, track.catalogId, track.source, track.url]);
 
   const dimension = size === 'fill' ? '100%' : size;
   const fallback = <Music size={size === 'fill' ? 26 : Math.max(18, size * 0.44)} strokeWidth={1.2} />;
 
   return (
     <SmoothArtworkImage
+      host={host}
       sources={sources}
+      onSourceError={needsOfficialLookup ? verified.markFailed : undefined}
       fallback={fallback}
       className={['song-artwork', className].filter(Boolean).join(' ')}
       style={{ width: dimension, height: dimension, flexShrink: 0 }}

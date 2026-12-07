@@ -10,7 +10,17 @@ const OwnerPanel = lazy(() => import('./WestOwnerPanel'));
 const OWNER_SUPPORT_EMAIL = 'maxcerronbarrial@gmail.com';
 const areas = ['Inicio', 'Estudio', 'Planificador', 'Tareas', 'Notas', 'Cursos', 'Música', 'YouTube Music', 'Pizarra', 'Grabadora', 'Ajustes', 'Otro'].map(label => ({ value: label, label }));
 const kinds = [{ value: 'suggestion', label: 'Sugerencia' }, { value: 'problem', label: 'Error' }, { value: 'proposal', label: 'Propuesta' }];
-const cloudKeys = new Set(['west_home_bento_v9', 'west_schedule_store_v1', 'owa_featured_v2', 'owa_planner_v3', 'owa_timer_link_v1']);
+const cloudKeys = new Set([
+  'west_home_bento_v9',
+  'west_schedule_store_v1',
+  'owa_featured_v2',
+  'owa_planner_v3',
+  'owa_timer_link_v1',
+  'west_plugins_v2',
+  'west_sidebar_order_v1',
+  'pohu_command_shortcuts',
+  'apheka_schedule_shortcut',
+]);
 type Backup = { revision: number; updatedAt: string; payload?: OwaBackupFile };
 type Panel = 'backup' | 'privacy' | 'support';
 type Feedback = { text: string; error?: boolean; success?: boolean };

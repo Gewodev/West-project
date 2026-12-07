@@ -5,9 +5,29 @@ export function creditedArtist(credits:string,name:string){
  const whole=artistKey(credits);if(whole===key)return true;
  return credits.split(/[,;]/).some(credit=>artistKey(credit)===key||credit.split(/\s*(?:\bfeat\.?|\bft\.?|\bfeaturing\b|\bwith\b|\bcon\b|\band\b|\bx\b|&|\by\b)\s*/i).some(part=>artistKey(part)===key));
 }
-export type SavedMusicArtist={id:string;name:string;profileImage?:string;catalogId?:string;origin?:'catalog';trackIds?:string[];catalogTrackIds?:string[];catalogSelection?:'all'|'selected';excludedTrackIds?:string[]};
+export type SavedMusicArtist={id:string;name:string;profileImage?:string;catalogId?:string;origin?:'catalog'|'manual';trackIds?:string[];catalogTrackIds?:string[];catalogSelection?:'all'|'selected';excludedTrackIds?:string[]};
+export function savedArtistMatches(artist: SavedMusicArtist, name: string, catalogId?: string) {
+ if (catalogId && artist.catalogId) return artist.catalogId === catalogId;
+ const key = artistKey(name);
+ return Boolean(key) && artistKey(artist.name) === key;
+}
 export function pinnedArtists(artists:SavedMusicArtist[]){
- const names=new Set<string>();return artists.filter(artist=>{const key=artist.catalogId||artistKey(artist.name);if(!key||names.has(key)||(!artist.origin&&!artist.profileImage&&!artist.catalogId))return false;names.add(key);return true;});
+ const byCatalog=new Set<string>();
+ const byName=new Set<string>();
+ const ordered=[...artists].sort((a,b)=>Number(Boolean(b.catalogId))-Number(Boolean(a.catalogId))||Number(Boolean(b.profileImage))-Number(Boolean(a.profileImage)));
+ const out:SavedMusicArtist[]=[];
+ for(const artist of ordered){
+  const nameKey=artistKey(artist.name||'');
+  if(!nameKey)continue;
+  if(!artist.origin&&!artist.profileImage&&!artist.catalogId&&!artist.trackIds?.length)continue;
+  if(artist.catalogId&&byCatalog.has(artist.catalogId))continue;
+  if(byName.has(nameKey))continue;
+  if(artist.catalogId)byCatalog.add(artist.catalogId);
+  byName.add(nameKey);
+  out.push(artist);
+ }
+ const keep=new Set(out.map(a=>a.id));
+ return artists.filter(a=>keep.has(a.id));
 }
 
 export function libraryArtistMatch(track:{artist:string;artistCatalogIds?:string[]},artist:SavedMusicArtist){return track.artistCatalogIds?.length&&artist.catalogId?track.artistCatalogIds.includes(artist.catalogId):creditedArtist(track.artist,artist.name);}

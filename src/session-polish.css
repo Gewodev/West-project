@@ -28,3 +28,176 @@ body .apheka-event-dialog{width:min(540px,calc(100vw - 32px))!important;max-heig
 .west-liquid-wave-track { width: 200%; height: 10px; display: block; animation: westLiquidWave 7s linear infinite; }
 @media (prefers-reduced-motion: reduce) { .west-liquid-wave-track { animation: none; } }
 
+
+/* Unified refined geometry & button ergonomics for Calendar Event and Study Session modals */
+body .apheka-event-dialog,
+body .planner-session-dialog {
+  border-radius: 14px !important;
+}
+body .apheka-event-dialog .event-accent-bar,
+body .planner-session-dialog .event-accent-bar {
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  height: 2.5px;
+  pointer-events: none;
+  z-index: 12;
+}
+.apheka-event-dialog .apheka-event-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  font: 600 11px/1.3 var(--font-heading);
+  color: var(--ink-3);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.apheka-event-dialog .apheka-inline-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font: 500 12px/1.3 var(--font-primary);
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--ink-2);
+  cursor: pointer;
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface-1);
+}
+.apheka-event-dialog .apheka-inline-check input {
+  width: 14px;
+  height: 14px;
+  accent-color: var(--accent);
+  margin: 0;
+}
+.apheka-event-dialog .event-date-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: end;
+  margin-bottom: 10px;
+}
+.apheka-event-dialog .event-end-time {
+  min-height: 40px;
+  min-width: 96px;
+  padding: 5px 14px;
+  border-radius: 10px;
+  background: var(--surface-1);
+  border: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  box-sizing: border-box;
+}
+.apheka-event-dialog .event-end-time span {
+  font-size: 9.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: var(--ink-3);
+}
+.apheka-event-dialog .event-end-time output {
+  font: 600 13.5px/1.15 var(--font-mono);
+  color: var(--ink-1);
+  font-variant-numeric: tabular-nums;
+}
+.apheka-event-dialog .apheka-field {
+  display: grid;
+  gap: 6px;
+  font: 500 11.5px/1.4 var(--font-primary);
+  color: var(--ink-2);
+  min-width: 0;
+}
+.apheka-event-dialog .apheka-duration-control,
+body .planner-session-dialog .session-duration-stepper {
+  min-height: 46px !important;
+  padding: 4px 7px;
+  border-radius: 10px !important;
+  border: 1px solid var(--line) !important;
+  background: var(--surface-1) !important;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.apheka-event-dialog .apheka-duration-control button,
+body .planner-session-dialog .session-duration-stepper button {
+  width: 30px !important;
+  height: 30px !important;
+  border-radius: 7px !important;
+  background: var(--canvas) !important;
+  border: 1px solid var(--line-soft, var(--line)) !important;
+  color: var(--ink-2) !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: border-color 140ms ease, color 140ms ease;
+}
+.apheka-event-dialog .apheka-duration-control button:hover:not(:disabled),
+body .planner-session-dialog .session-duration-stepper button:hover:not(:disabled) {
+  border-color: var(--accent) !important;
+  color: var(--accent) !important;
+}
+.apheka-event-dialog .apheka-duration-control > input {
+  width: 60px !important;
+  border: 0 !important;
+  background: transparent !important;
+  outline: none !important;
+  box-shadow: none !important;
+  text-align: center;
+  font: 600 20px/1.15 var(--font-mono) !important;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-1) !important;
+}
+.apheka-event-dialog .event-duration-presets {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 6px;
+}
+body .planner-session-dialog .course-session-presets {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 6px;
+}
+.apheka-event-dialog .event-duration-presets button,
+body .planner-session-dialog .course-session-presets button {
+  min-height: 30px !important;
+  padding: 4px 6px !important;
+  border-radius: 7px !important;
+  border: 1px solid var(--line) !important;
+  background: var(--surface-1) !important;
+  color: var(--ink-2) !important;
+  font: 550 11.5px var(--font-mono) !important;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+.apheka-event-dialog .event-duration-presets button:hover,
+body .planner-session-dialog .course-session-presets button:hover {
+  border-color: var(--line-strong, var(--border-strong)) !important;
+  color: var(--ink-1) !important;
+}
+.apheka-event-dialog .event-duration-presets button[aria-pressed=true],
+body .planner-session-dialog .course-session-presets button[aria-pressed=true] {
+  border-color: var(--accent) !important;
+  background: color-mix(in srgb, var(--accent) 13%, var(--canvas)) !important;
+  color: var(--accent) !important;
+}
+.apheka-event-dialog .event-recurrence button,
+.apheka-event-dialog button {
+  border-radius: 8px;
+}
+@media (max-width: 520px) {
+  .apheka-event-dialog .event-date-row,
+  body .planner-session-dialog .session-date-row,
+  body .planner-session-dialog .course-session-time-row {
+    grid-template-columns: 1fr !important;
+  }
+}

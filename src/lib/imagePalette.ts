@@ -135,6 +135,7 @@ export function paletteFromPixels(pixels: Uint8ClampedArray, dark = true) {
 export async function paletteFromImage(src: string, dark = true) {
     const image = new Image();
     image.crossOrigin = 'anonymous';
+    image.referrerPolicy = 'no-referrer';
     image.decoding = 'async';
     let timer: ReturnType<typeof setTimeout>;
     await new Promise<void>((resolve, reject) => {

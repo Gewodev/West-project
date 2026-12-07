@@ -4,6 +4,7 @@ import { catalogFetch } from './musicNetwork';
 import { musicText } from './musicSearch';
 import { toDisplayName } from './musicDb';
 import { creditedArtist } from './artistIdentity';
+import { cleanMusicDisplayText } from './textSanitize';
 
 const UNKNOWN_ARTIST_RE = /^(?:|artista desconocido|unknown artist|unknown|desconocido|sin artista|various artists?|varios artistas?|youtube|music|música|audio|local)$/i;
 const AUDIO_EXTENSION = /\.(?:mp3|flac|m4a|wav|ogg|opus|aac|webm|wma|mp4|aiff|ape)$/i;
@@ -118,8 +119,8 @@ export function extractArtistAndTitleFromYouTube(
   rawTitle: string,
   rawChannel?: string | null
 ): { title: string; artist: string; extracted: boolean } {
-  const decodedTitle = decodeHtmlEntities(String(rawTitle || '')).replace(/\s+/g, ' ').trim();
-  const decodedChannel = decodeHtmlEntities(String(rawChannel || '')).replace(/\s+/g, ' ').trim();
+  const decodedTitle = cleanMusicDisplayText(decodeHtmlEntities(String(rawTitle || '')));
+  const decodedChannel = cleanMusicDisplayText(decodeHtmlEntities(String(rawChannel || '')));
   const isTopic = /\s*[–—-]\s*Topic\s*$/i.test(decodedChannel);
   const cleanedChannel = cleanArtistName(decodedChannel);
   const cleanedTitle = cleanMetadataTitle(decodedTitle) || decodedTitle || 'Sin título';
@@ -223,6 +224,7 @@ interface RawScoredCandidate {
   artistSim: number;
   sameArtist: boolean;
   lyricsVerified: boolean;
+  isCompilation?: boolean;
 }
 
 function normalizedLevenshteinSim(a: string, b: string): number {
@@ -359,7 +361,8 @@ async function queryMetadataProviders(
   wantDur: number,
   allowCrossArtist: boolean,
   existingLyrics: string | undefined,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  artworkOnly = false
 ): Promise<RawScoredCandidate[]> {
   const qCombined = queryArtist ? `${queryArtist} ${queryTitle}`.trim() : queryTitle.trim();
   const providerSignal = () => {
@@ -375,7 +378,7 @@ async function queryMetadataProviders(
   const [dzRes, itRes, lrcRes] = await Promise.allSettled([
     catalogFetch(`https://api.deezer.com/search?${new URLSearchParams({ q: qCombined, limit: '8' })}`, { signal: providerSignal() }),
     catalogFetch(`https://itunes.apple.com/search?${new URLSearchParams({ term: qCombined, entity: 'song', limit: '8' })}`, { signal: providerSignal() }),
-    catalogFetch(lrclibUrl, { signal: providerSignal() }),
+    artworkOnly ? undefined : catalogFetch(lrclibUrl, { signal: providerSignal() }),
   ]);
 
   if (dzRes.status === 'fulfilled' && dzRes.value.ok) {
@@ -388,19 +391,22 @@ async function queryMetadataProviders(
         const dur = Number(row?.duration) || 0;
         const cover = row?.album?.cover_xl || row?.album?.cover_big || row?.album?.cover_medium || undefined;
         if (!title || !artist) return;
+        const comp = isCompilationArtwork(row?.album?.title, undefined, artist, row?.album?.record_type);
         const det = scoreCatalogMatchDetailed(title, artist, dur, cleanT, knownArtist, wantDur, idx, allowCrossArtist);
         if (det.score > 0) {
+          const albumBoost = !comp && musicText(String(row?.album?.title || '')) === musicText(cleanMetadataTitle(title)) ? 10 : 0;
           out.push({
             title,
             artist,
             coverUrl: typeof cover === 'string' && cover.startsWith('https://') ? cover : undefined,
             duration: dur || undefined,
             source: 'Deezer',
-            score: det.score + (cover ? 6 : 0),
+            score: Math.max(1, det.score + (cover ? 8 : 0) + albumBoost + (comp ? -65 : 18)),
             titleSim: det.titleSim,
             artistSim: det.artistSim,
             sameArtist: det.sameArtist,
             lyricsVerified: false,
+            isCompilation: comp,
           });
         }
       });
@@ -418,26 +424,29 @@ async function queryMetadataProviders(
         const rawArt = String(row?.artworkUrl100 || row?.artworkUrl60 || '').trim();
         const cover = rawArt ? rawArt.replace(/\/\d+x\d+bb\./i, '/1000x1000bb.') : undefined;
         if (!title || !artist) return;
+        const comp = isCompilationArtwork(row?.collectionName, row?.collectionArtistName, artist);
         const det = scoreCatalogMatchDetailed(title, artist, dur, cleanT, knownArtist, wantDur, idx, allowCrossArtist);
         if (det.score > 0) {
+          const albumBoost = !comp && musicText(String(row?.collectionName || '').replace(/\s*-\s*Single\s*$/i, '')) === musicText(cleanMetadataTitle(title)) ? 10 : 0;
           out.push({
             title,
             artist,
             coverUrl: cover && cover.startsWith('https://') ? cover : undefined,
             duration: dur || undefined,
             source: 'iTunes',
-            score: det.score + (cover ? 6 : 0),
+            score: Math.max(1, det.score + (cover ? 8 : 0) + albumBoost + (comp ? -65 : 18)),
             titleSim: det.titleSim,
             artistSim: det.artistSim,
             sameArtist: det.sameArtist,
             lyricsVerified: false,
+            isCompilation: comp,
           });
         }
       });
     } catch { /* ignore */ }
   }
 
-  if (lrcRes.status === 'fulfilled' && lrcRes.value.ok) {
+  if (lrcRes.status === 'fulfilled' && lrcRes.value?.ok) {
     try {
       const rows = await lrcRes.value.json();
       if (Array.isArray(rows)) {
@@ -475,7 +484,7 @@ export async function lookupTrackMetadataOnline(
   rawArtist?: string,
   duration?: number,
   signal?: AbortSignal,
-  options?: { deep?: boolean; existingLyrics?: string; isLocalPersonal?: boolean }
+  options?: { deep?: boolean; existingLyrics?: string; isLocalPersonal?: boolean; artworkOnly?: boolean }
 ): Promise<OnlineTrackMatch | null> {
   const cleanT = cleanMetadataTitle(rawTitle);
   if (!cleanT || cleanT.length < 2) return null;
@@ -484,7 +493,7 @@ export async function lookupTrackMetadataOnline(
   const wantDur = Number(duration) || 0;
   const existingLyrics = options?.existingLyrics;
   const hasLyrics = Boolean(existingLyrics && extractLyricWordSet(existingLyrics).size >= 6);
-  if (!knownArtist && wantDur <= 15 && !hasLyrics) return null;
+  if (!knownArtist && (options?.artworkOnly || (wantDur <= 15 && !hasLyrics))) return null;
 
   const deep = options?.deep === true;
   const allCandidates = await queryMetadataProviders(
@@ -495,7 +504,8 @@ export async function lookupTrackMetadataOnline(
     wantDur,
     deep,
     existingLyrics,
-    signal
+    signal,
+    options?.artworkOnly
   );
 
   // In deep normalization mode, if knownArtist gave weak/no match or lyrics exist, also query by title alone
@@ -522,6 +532,7 @@ export async function lookupTrackMetadataOnline(
     title: string;
     artist: string;
     coverUrl?: string;
+    coverIsCompilation?: boolean;
     duration?: number;
     source: 'Deezer' | 'iTunes' | 'LRCLIB';
     score: number;
@@ -532,11 +543,19 @@ export async function lookupTrackMetadataOnline(
     artistKey: string;
   }
 
+  const candidatePool = options?.artworkOnly
+    ? (() => {
+        const nonComp = allCandidates.filter(c => c.coverUrl && !c.isCompilation && c.sameArtist);
+        return nonComp.length ? nonComp : allCandidates.filter(c => c.coverUrl && !c.isCompilation);
+      })()
+    : allCandidates;
+
   const groups = new Map<string, GroupedCandidate>();
-  for (const c of allCandidates) {
+  for (const c of candidatePool) {
     const ak = musicText(cleanArtistName(c.artist));
     const tk = musicText(cleanMetadataTitle(c.title));
     if (!ak || !tk) continue;
+    if (options?.artworkOnly && (!c.coverUrl || !c.sameArtist || c.titleSim < 0.88)) continue;
     const gk = `${ak}::${tk}`;
     const existing = groups.get(gk);
     if (!existing) {
@@ -544,6 +563,7 @@ export async function lookupTrackMetadataOnline(
         title: c.title,
         artist: c.artist,
         coverUrl: c.coverUrl,
+        coverIsCompilation: c.isCompilation,
         duration: c.duration,
         source: c.source,
         score: c.score,
@@ -555,8 +575,13 @@ export async function lookupTrackMetadataOnline(
       });
     } else {
       existing.sources.add(c.source);
-      if (c.coverUrl && (!existing.coverUrl || c.source === 'iTunes')) {
-        existing.coverUrl = c.coverUrl;
+      if (c.coverUrl) {
+        const upgradeNonComp = Boolean(existing.coverIsCompilation && !c.isCompilation);
+        const keepNonComp = Boolean(existing.coverUrl && !existing.coverIsCompilation && c.isCompilation);
+        if (!keepNonComp && (!existing.coverUrl || upgradeNonComp || (options?.artworkOnly ? c.score > existing.score : c.source === 'iTunes'))) {
+          existing.coverUrl = c.coverUrl;
+          existing.coverIsCompilation = c.isCompilation;
+        }
       }
       if (!existing.duration && c.duration) existing.duration = c.duration;
       if (c.lyricsVerified) existing.lyricsVerified = true;
@@ -570,14 +595,7 @@ export async function lookupTrackMetadataOnline(
     }
   }
 
-  // Pair artwork across same artist+partial title if LRCLIB was highest scored
   for (const g of groups.values()) {
-    if (!g.coverUrl) {
-      const siblingWithCover = [...groups.values()].find(
-        other => other !== g && other.coverUrl && other.artistKey === g.artistKey
-      );
-      if (siblingWithCover?.coverUrl) g.coverUrl = siblingWithCover.coverUrl;
-    }
     // Consensus boost when multiple independent databases agree
     if (g.sources.size >= 2) g.score += 18;
     if (g.sources.size >= 3) g.score += 10;
@@ -630,7 +648,24 @@ export async function lookupTrackMetadataOnline(
   };
 }
 
-const ARTWORK_CACHE_KEY = 'west_official_artwork_cache_v3';
+const ARTWORK_CACHE_KEY = 'west_official_artwork_cache_v6';
+
+function isCompilationArtwork(
+  album: unknown,
+  albumArtist?: unknown,
+  trackArtist?: unknown,
+  recordType?: unknown
+): boolean {
+  if (String(recordType || '').toLowerCase() === 'compile') return true;
+  const title = musicText(String(album || ''));
+  const artist = musicText(String(albumArtist || ''));
+  const mainArtist = musicText(cleanArtistName(String(trackArtist || '')));
+  if (artist === 'various artists' || artist === 'varios artistas') return true;
+  if (artist && mainArtist && artist !== mainArtist && !creditedArtist(String(albumArtist || ''), String(trackArtist || ''))) {
+    return true;
+  }
+  return /\b(?:nominados?|los nuevos|varios artistas|various artists|greatest hits|grandes exitos|exitos(?:\s+\d{4})?|hits(?:\s+\d{4})?|lo mejor de|best of|recopilacion|compilation|now thats what i call|top\s*(?:10|20|40|50|100)|premios|grammy|antologia|anthology|soundtrack|banda sonora|verano\s+\d{4}|summer\s+\d{4}|party mix|megamix|coleccion)\b/.test(title);
+}
 const artworkMemCache = new Map<string, string | null>();
 const artworkInFlight = new Map<string, Promise<string | null>>();
 let artworkStorageLoaded = false;
@@ -665,7 +700,11 @@ function persistArtworkCacheEntry(key: string, url: string): void {
 
 export function isOfficialSquareCoverUrl(url?: string | null): boolean {
   if (!url) return false;
-  return /cdn-images\.dzcdn\.net|is\d-ssl\.mzstatic\.com|i\.scdn\.co|lh3\.googleusercontent\.com/i.test(url);
+  try {
+    const { hostname, protocol, pathname } = new URL(url);
+    return protocol === 'https:' && !/^\/a[-/]/.test(pathname) &&
+      /^(?:cdn-images\.dzcdn\.net|is\d+-ssl\.mzstatic\.com|i\.scdn\.co|lh3\.googleusercontent\.com)$/.test(hostname);
+  } catch { return false; }
 }
 
 function artworkCacheKey(rawTitle: string, rawArtist?: string, duration?: number, spotifyUrl?: string): string | null {
@@ -736,7 +775,7 @@ export async function resolveOfficialArtwork(
         } catch { /* fallback to Deezer / iTunes */ }
       }
 
-      const hit = await lookupTrackMetadataOnline(cleanT, validA, duration);
+      const hit = await lookupTrackMetadataOnline(cleanT, validA, duration, undefined, { artworkOnly: true });
       const url = hit?.coverUrl || null;
       if (url) {
         artworkMemCache.set(cacheKey, url);

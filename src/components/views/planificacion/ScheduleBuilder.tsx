@@ -1,15 +1,27 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Image as ImageIcon, ZoomIn, ZoomOut, ChevronLeft, ChevronRight, Edit3, Check, Trash2, CalendarPlus, Loader2 } from 'lucide-react';
 import { get, set } from 'idb-keyval';
 import toast from 'react-hot-toast';
 import '../../ui/study-workspace.css';
 import { useAppSlice } from '../../../store/AppContext';
 import { parseScheduleImageWithAi } from '../../../lib/westAi';
+import ScheduleImportPreviewModal from '../../ui/ScheduleImportPreviewModal';
+import WestSelect from '../../ui/WestSelect';
 import {
-  DEFAULT_TEMPORALITIES,
+  SCHEDULE_IMAGE_CHANGE_EVENT,
+  SCHEDULE_STORE_EVENT,
+  applyScheduleImportWithCourses,
+  compressScheduleImageDataUrl,
+  hydrateActiveScheduleImageRef,
+  hydrateScheduleStoreFromBackup,
   loadScheduleStore,
   parseScheduleJsonImport,
-  saveScheduleStore,
+  readActiveScheduleImageRef,
+  resolveActiveScheduleImageIndex,
+  saveActiveScheduleImageRef,
+  setActiveScheduleProfile,
+  type ParsedScheduleImportResult,
+  type ScheduleStoreState,
 } from '../../../lib/scheduleProfiles';
 
 export interface ScheduleImageItem {
@@ -42,8 +54,14 @@ export default function ScheduleBuilder({
   onSetScheduleImage,
   imgInputRef: _imgInputRef,
 }: ScheduleBuilderProps) {
-  const { courses } = useAppSlice(['courses']);
+  const { courses, addCourse } = useAppSlice(['courses', 'addCourse']);
+  const [aiPreview, setAiPreview] = useState<{
+    parsed: Extract<ParsedScheduleImportResult, { ok: true }>;
+    fallbackName?: string;
+  } | null>(null);
   const [extracting, setExtracting] = useState(false);
+  const activeImageRef = useRef(readActiveScheduleImageRef());
+  const [scheduleStore, setScheduleStore] = useState<ScheduleStoreState>(() => loadScheduleStore());
   const [scheduleImages, setScheduleImages] = useState<ScheduleImageItem[]>(() => {
     try {
       const saved = localStorage.getItem('owa_sched_images_v3');
@@ -55,39 +73,89 @@ export default function ScheduleBuilder({
     return [];
   });
   const [imagesReady, setImagesReady] = useState(scheduleImages.length > 0);
+  const scheduleImagesRef = useRef<ScheduleImageItem[]>(scheduleImages);
+  scheduleImagesRef.current = scheduleImages;
+
+  const [activeImageIdx, setActiveImageIdx] = useState(() =>
+    scheduleImages.length > 0
+      ? resolveActiveScheduleImageIndex(scheduleImages, activeImageRef.current)
+      : activeImageRef.current.index
+  );
+
+  const selectImageIndex = (nextIdx: number, list: ScheduleImageItem[] = scheduleImagesRef.current) => {
+    const clamped = list.length > 0 ? Math.max(0, Math.min(nextIdx, list.length - 1)) : 0;
+    const ref = saveActiveScheduleImageRef(clamped, list[clamped]?.id);
+    activeImageRef.current = ref;
+    setActiveImageIdx(clamped);
+  };
 
   useEffect(() => {
-    if (scheduleImages.length > 0) return;
     let active = true;
+    void hydrateScheduleStoreFromBackup().then(hydrated => {
+      if (active && hydrated && Array.isArray(hydrated.profiles)) {
+        setScheduleStore(hydrated);
+      }
+    });
+    const onStoreChanged = (ev: Event) => {
+      const detail = (ev as CustomEvent<ScheduleStoreState>).detail;
+      if (detail && Array.isArray(detail.profiles)) setScheduleStore(detail);
+      else setScheduleStore(loadScheduleStore());
+    };
+    const onImageRefChanged = (ev: Event) => {
+      const detail = (ev as CustomEvent<ReturnType<typeof readActiveScheduleImageRef>>).detail;
+      const nextRef = detail && typeof detail.index === 'number' ? detail : readActiveScheduleImageRef();
+      activeImageRef.current = nextRef;
+      const list = scheduleImagesRef.current;
+      if (list.length > 0) {
+        setActiveImageIdx(resolveActiveScheduleImageIndex(list, nextRef));
+      } else {
+        setActiveImageIdx(nextRef.index);
+      }
+    };
+    window.addEventListener(SCHEDULE_STORE_EVENT, onStoreChanged);
+    window.addEventListener(SCHEDULE_IMAGE_CHANGE_EVENT, onImageRefChanged);
+    window.addEventListener('storage', onStoreChanged);
+
     (async () => {
       try {
-        const saved = await get<ScheduleImageItem[]>('owa_sched_images_v3');
-        if (active && Array.isArray(saved) && saved.length > 0) {
-          setScheduleImages(current => current.length ? current : saved);
+        const hydratedRef = await hydrateActiveScheduleImageRef();
+        if (hydratedRef) activeImageRef.current = hydratedRef;
+        if (scheduleImagesRef.current.length === 0) {
+          const saved = await get<ScheduleImageItem[]>('owa_sched_images_v3');
+          if (active && Array.isArray(saved) && saved.length > 0) {
+            scheduleImagesRef.current = saved;
+            setScheduleImages(saved);
+            setActiveImageIdx(resolveActiveScheduleImageIndex(saved, activeImageRef.current));
+          }
+        } else if (active) {
+          setActiveImageIdx(resolveActiveScheduleImageIndex(scheduleImagesRef.current, activeImageRef.current));
         }
       } catch { /* keep the current in-memory selection */ }
       finally { if (active) setImagesReady(true); }
     })();
-    return () => { active = false; };
+    return () => {
+      active = false;
+      window.removeEventListener(SCHEDULE_STORE_EVENT, onStoreChanged);
+      window.removeEventListener(SCHEDULE_IMAGE_CHANGE_EVENT, onImageRefChanged);
+      window.removeEventListener('storage', onStoreChanged);
+    };
   }, []);
-
-  const [activeImageIdx, setActiveImageIdx] = useState(() => {
-    try { return Number(localStorage.getItem('owa_sched_active_image_idx') || '0'); }
-    catch { return 0; }
-  });
 
   const [editingTitleId, setEditingTitleId] = useState<string | null>(null);
   const [editTitleValue, setEditTitleValue] = useState('');
 
+  const safeImageIdx = scheduleImages.length > 0
+    ? Math.max(0, Math.min(activeImageIdx, scheduleImages.length - 1))
+    : 0;
+
   useEffect(() => {
     if (!imagesReady) return;
-    const img = scheduleImages[activeImageIdx];
+    const img = scheduleImages[safeImageIdx];
     const url = img ? img.dataUrl : null;
     if (url !== scheduleImageUrl) {
       onSetScheduleImage(url);
     }
-    localStorage.setItem('owa_sched_active_image_idx', String(activeImageIdx));
-  }, [imagesReady, scheduleImages, activeImageIdx]);
+  }, [imagesReady, scheduleImages, safeImageIdx]);
 
   useEffect(() => {
     if (!imagesReady) return;
@@ -108,12 +176,18 @@ export default function ScheduleBuilder({
         const r = new FileReader();
         r.onload = () => {
           const dataUrl = r.result as string;
-          setScheduleImages(prev => {
-            const dup = prev.findIndex(img => img.dataUrl === dataUrl);
-            if (dup >= 0) { setActiveImageIdx(dup); return prev; }
-            setActiveImageIdx(prev.length);
-            return [...prev, { id: crypto.randomUUID(), title: f.name.replace(/\.[^.]+$/, ''), dataUrl }];
-          });
+          const prev = scheduleImagesRef.current;
+          const dup = prev.findIndex(img => img.dataUrl === dataUrl);
+          if (dup >= 0) {
+            selectImageIndex(dup, prev);
+            return;
+          }
+          const created: ScheduleImageItem = { id: crypto.randomUUID(), title: f.name.replace(/\.[^.]+$/, ''), dataUrl };
+          const nextList = [...prev, created];
+          scheduleImagesRef.current = nextList;
+          setScheduleImages(nextList);
+          setImagesReady(true);
+          selectImageIndex(nextList.length - 1, nextList);
         };
         r.readAsDataURL(f);
       }
@@ -122,52 +196,36 @@ export default function ScheduleBuilder({
   };
 
   const handleExtractActiveImage = async () => {
-    const activeImg = scheduleImages[activeImageIdx];
+    const activeImg = scheduleImages[safeImageIdx];
     if (!activeImg?.dataUrl || extracting) return;
     setExtracting(true);
     try {
-      const result = await parseScheduleImageWithAi(activeImg.dataUrl, courses);
-      const parsed = parseScheduleJsonImport(JSON.stringify(result));
+      const compactUrl = await compressScheduleImageDataUrl(activeImg.dataUrl, 1600, 0.86);
+      const result = await parseScheduleImageWithAi(compactUrl, courses);
+      const parsed = parseScheduleJsonImport(JSON.stringify(result), courses);
       if (!parsed.ok) {
         toast.error(parsed.error);
         return;
       }
-      const norm = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
-      const enrichedBlocks = parsed.blocks.map((blk, i) => {
-        const rawCourse = result.blocks[i]?.courseName;
-        const matched = courses.find(
-          c =>
-            (rawCourse && norm(c.name) === norm(rawCourse)) ||
-            norm(c.name) === norm(blk.title) ||
-            norm(blk.title).includes(norm(c.name))
-        );
-        return matched ? { ...blk, courseId: matched.id, color: matched.color || blk.color } : blk;
-      });
-      const store = loadScheduleStore();
-      const targetId = store.profiles.some(p => p.id === store.activeProfileId)
-        ? store.activeProfileId
-        : store.profiles[0]?.id;
-      const next = {
-        ...store,
-        profiles: store.profiles.map(p =>
-          p.id === targetId
-            ? {
-                ...p,
-                name: parsed.name || activeImg.title || p.name,
-                blocks: enrichedBlocks,
-                temporalities: parsed.temporalities || p.temporalities || { ...DEFAULT_TEMPORALITIES },
-              }
-            : p
-        ),
-      };
-      saveScheduleStore(next);
-      toast.success(`Horario generado automáticamente (${enrichedBlocks.length} bloques sincronizados con Inicio y Ajustes)`);
+      setAiPreview({ parsed, fallbackName: activeImg.title });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = typeof err === 'string' ? err : err instanceof Error ? err.message : String(err);
       toast.error(msg || 'No se pudo analizar la imagen del horario.');
     } finally {
       setExtracting(false);
     }
+  };
+
+  const confirmAiPreview = (createMissingCourses: boolean) => {
+    if (!aiPreview) return;
+    const applied = applyScheduleImportWithCourses(aiPreview.parsed, {
+      createMissingCourses,
+      fallbackProfileName: aiPreview.fallbackName,
+      addCourse,
+    });
+    setAiPreview(null);
+    const coursesNote = applied.createdCourseCount > 0 ? ` y ${applied.createdCourseCount} cursos nuevos` : '';
+    toast.success(`Horario generado (${applied.blocks.length} bloques${coursesNote} sincronizados con Inicio y Ajustes)`);
   };
 
   const commitTitle = () => {
@@ -181,7 +239,7 @@ export default function ScheduleBuilder({
         <div className="west-schedule-image-title">
           {!scheduleImages.length && <h2>Horario</h2>}
           {scheduleImages.length > 0 && (
-            editingTitleId === scheduleImages[activeImageIdx]?.id ? (
+            editingTitleId === scheduleImages[safeImageIdx]?.id ? (
               <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                 <input
                   type="text"
@@ -196,9 +254,9 @@ export default function ScheduleBuilder({
               </div>
             ) : (
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-                <h2 title={scheduleImages[activeImageIdx]?.title}>{scheduleImages[activeImageIdx]?.title || 'Horario'}</h2>
+                <h2 title={scheduleImages[safeImageIdx]?.title}>{scheduleImages[safeImageIdx]?.title || 'Horario'}</h2>
                 <button
-                  onClick={() => { setEditingTitleId(scheduleImages[activeImageIdx]?.id); setEditTitleValue(scheduleImages[activeImageIdx]?.title || ''); }}
+                  onClick={() => { setEditingTitleId(scheduleImages[safeImageIdx]?.id); setEditTitleValue(scheduleImages[safeImageIdx]?.title || ''); }}
                   className="btn-ghost"
                   aria-label="Editar nombre del horario"
                   style={{ padding: 6, color: 'var(--text-muted)', flexShrink: 0 }}
@@ -211,6 +269,19 @@ export default function ScheduleBuilder({
         </div>
 
         <div className="west-schedule-image-actions">
+          {scheduleStore.profiles.length > 1 && (
+            <WestSelect
+              compact
+              ariaLabel="Horario activo"
+              value={scheduleStore.activeProfileId}
+              style={{ minWidth: 0, maxWidth: 160, height: 34, minHeight: 34 }}
+              options={scheduleStore.profiles.map(p => ({ value: p.id, label: p.name }))}
+              onChange={val => {
+                const saved = setActiveScheduleProfile(val);
+                setScheduleStore(saved);
+              }}
+            />
+          )}
           {scheduleImages.length > 0 && (
             <>
               <button
@@ -225,13 +296,13 @@ export default function ScheduleBuilder({
                 <span>{extracting ? 'Analizando imagen…' : 'Generar horario'}</span>
               </button>
               {scheduleImages.length > 1 && <>
-              <button aria-label="Horario anterior" onClick={() => setActiveImageIdx(i => Math.max(0, i - 1))} disabled={activeImageIdx === 0} className="btn-secondary" style={{ padding: 8, height: 34, borderRadius: 9, opacity: activeImageIdx === 0 ? 0.3 : 1 }}>
+              <button aria-label="Horario anterior" onClick={() => selectImageIndex(safeImageIdx - 1)} disabled={safeImageIdx === 0} className="btn-secondary" style={{ padding: 8, height: 34, borderRadius: 9, opacity: safeImageIdx === 0 ? 0.3 : 1 }}>
                 <ChevronLeft size={16} />
               </button>
               <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)', fontFamily: 'var(--font-mono)', minWidth: 36, textAlign: 'center' }}>
-                {activeImageIdx + 1}/{scheduleImages.length}
+                {safeImageIdx + 1}/{scheduleImages.length}
               </span>
-              <button aria-label="Horario siguiente" onClick={() => setActiveImageIdx(i => Math.min(scheduleImages.length - 1, i + 1))} disabled={activeImageIdx >= scheduleImages.length - 1} className="btn-secondary" style={{ padding: 8, height: 34, borderRadius: 9, opacity: activeImageIdx >= scheduleImages.length - 1 ? 0.3 : 1 }}>
+              <button aria-label="Horario siguiente" onClick={() => selectImageIndex(safeImageIdx + 1)} disabled={safeImageIdx >= scheduleImages.length - 1} className="btn-secondary" style={{ padding: 8, height: 34, borderRadius: 9, opacity: safeImageIdx >= scheduleImages.length - 1 ? 0.3 : 1 }}>
                 <ChevronRight size={16} />
               </button>
               </>}
@@ -244,7 +315,7 @@ export default function ScheduleBuilder({
             <button type="button" onClick={openFilePicker} className="btn-secondary" style={{ fontSize: 12.5, height: 34, padding: '0 14px', display: 'flex', alignItems: 'center', gap: 6, borderRadius: 9 }}>
               <ImageIcon size={15} /> Añadir
             </button>
-            <button aria-label="Eliminar imagen del horario" onClick={() => { if (confirm('¿Eliminar esta imagen del horario?')) { const updated = scheduleImages.filter((_, i) => i !== activeImageIdx); setScheduleImages(updated); if (activeImageIdx >= updated.length && updated.length > 0) setActiveImageIdx(updated.length - 1); } }} className="btn-secondary" style={{ padding: 8, height: 34, borderRadius: 9, color: 'var(--accent)' }}>
+            <button aria-label="Eliminar imagen del horario" onClick={() => { if (confirm('¿Eliminar esta imagen del horario?')) { const currentId = scheduleImages[safeImageIdx]?.id; const updated = scheduleImages.filter((_, i) => i !== safeImageIdx); scheduleImagesRef.current = updated; setScheduleImages(updated); const fallbackIdx = resolveActiveScheduleImageIndex(updated, { index: Math.min(safeImageIdx, Math.max(0, updated.length - 1)), id: currentId }); selectImageIndex(fallbackIdx, updated); } }} className="btn-secondary" style={{ padding: 8, height: 34, borderRadius: 9, color: 'var(--accent)' }}>
               <Trash2 size={15} />
             </button>
             </>
@@ -252,9 +323,19 @@ export default function ScheduleBuilder({
         </div>
       </header>
 
-      <div className="west-schedule-sheet" role="region" aria-label="Vista de la imagen del horario" tabIndex={scheduleImages.length ? 0 : undefined}>
+      <div
+        className="west-schedule-sheet"
+        role="region"
+        aria-label="Vista de la imagen del horario"
+        tabIndex={scheduleImages.length ? 0 : undefined}
+        onKeyDown={e => {
+          if (scheduleImages.length <= 1) return;
+          if (e.key === 'ArrowLeft') { e.preventDefault(); selectImageIndex(safeImageIdx - 1); }
+          else if (e.key === 'ArrowRight') { e.preventDefault(); selectImageIndex(safeImageIdx + 1); }
+        }}
+      >
         {scheduleImages.length > 0 ? (
-          <img src={scheduleImages[activeImageIdx]?.dataUrl} alt={scheduleImages[activeImageIdx]?.title || 'Horario'} draggable={false}
+          <img src={scheduleImages[safeImageIdx]?.dataUrl} alt={scheduleImages[safeImageIdx]?.title || 'Horario'} draggable={false}
             style={{ width: `${imgScale*100}%` }}/>
         ) : (
           <button type="button" className="west-schedule-sheet-empty unstyled-btn" onClick={openFilePicker}>
@@ -264,6 +345,14 @@ export default function ScheduleBuilder({
           </button>
         )}
       </div>
+      {aiPreview && (
+        <ScheduleImportPreviewModal
+          parsed={aiPreview.parsed}
+          fallbackName={aiPreview.fallbackName}
+          onCancel={() => setAiPreview(null)}
+          onConfirm={confirmAiPreview}
+        />
+      )}
     </div>
   );
 }

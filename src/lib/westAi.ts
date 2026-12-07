@@ -12,6 +12,7 @@ import type {
 import {
   DEFAULT_TEMPORALITIES,
   loadScheduleStore,
+  normalizeScheduleCourseName,
   saveScheduleStore,
   SCHEDULE_BLOCK_COLORS,
 } from './scheduleProfiles';
@@ -24,12 +25,21 @@ export interface AiScheduleBlockRaw {
   startTime: string;
   endTime: string;
   room?: string;
+  teacher?: string;
   courseName?: string;
+  color?: string;
+}
+
+export interface AiScheduleDetectedCourse {
+  name: string;
+  code?: string;
+  teacher?: string;
   color?: string;
 }
 
 export interface AiScheduleImageResult {
   name?: string;
+  detectedCourses?: AiScheduleDetectedCourse[];
   blocks: AiScheduleBlockRaw[];
 }
 
@@ -231,11 +241,14 @@ function matchCourse(
     if (byId) return byId;
   }
   if (!courseName) return undefined;
-  const target = normalizeMatch(courseName);
+  const target = normalizeScheduleCourseName(courseName);
   if (!target || target === 'general') return undefined;
   return (
-    courses.find(c => normalizeMatch(c.name) === target) ||
-    courses.find(c => normalizeMatch(c.name).includes(target) || target.includes(normalizeMatch(c.name)))
+    courses.find(c => normalizeScheduleCourseName(c.name) === target) ||
+    courses.find(c => {
+      const cNorm = normalizeScheduleCourseName(c.name);
+      return cNorm.length >= 4 && target.length >= 4 && (cNorm.includes(target) || target.includes(cNorm));
+    })
   );
 }
 

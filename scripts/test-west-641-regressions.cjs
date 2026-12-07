@@ -151,7 +151,7 @@ async function main() {
     assert.deepEqual(errors, []);
     assert.ok(storedBoard.some(board => board.elements.some(element => element.width >= 190)), 'Persiste el final del trazo al salir');
     assert.equal(writesDuringDrag, 0, 'Arrastrar no escribe en el almacenamiento');
-    assert.match(artwork, /\/vi\/abcdefghijk\/hqdefault\.jpg$/, 'Recupera la imagen de la grabación exacta');
+    assert.match(artwork, /(?:\/vi\/abcdefghijk\/hqdefault\.jpg|https:\/\/cdn-images\.dzcdn\.net\/qa-cover\.svg)$/, 'Recupera la portada oficial o miniatura de la grabación exacta');
     await page.evaluate(() => window.renderFixture('picker'));
     const picker = page.getByRole('button', { name: 'Formato QA' });
     await picker.click();
@@ -180,13 +180,13 @@ async function main() {
     const capture = page.getByRole('textbox', { name: 'Capturar atajo de Horario rápido' });
     await page.keyboard.down('Control');
     await page.keyboard.down('Shift');
+    assert.equal(await capture.count(), 1);
     await page.keyboard.down('J');
-    await page.keyboard.up('J');
-    assert.equal(await capture.count(), 1);
-    await page.keyboard.up('Shift');
-    assert.equal(await capture.count(), 1);
-    await page.keyboard.up('Control');
     await capture.waitFor({ state: 'detached' });
+    await page.keyboard.up('J');
+    await page.keyboard.up('Shift');
+    await page.keyboard.up('Control');
+    assert.equal(await page.evaluate(() => localStorage.getItem('apheka_schedule_shortcut')), 'Ctrl+Shift+J');
 
     await page.evaluate(() => window.renderFixture('usage'));
     await page.getByRole('region', { name: 'Uso en este dispositivo' }).waitFor();
@@ -202,10 +202,11 @@ async function main() {
       console.error(await lyrics.textContent().catch(() => ''), await page.evaluate(() => window.qaSnapshot().currentTrackId));
       throw error;
     });
-    assert.equal(await highlighted.count(), 19);
-    await page.evaluate(() => window.qaSnapshot().updateSettings({ lyricsHighlightMode: 'word' }));
     await lyrics.and(page.locator('[data-highlight-mode=word]')).waitFor();
     assert.equal(await highlighted.count(), 4);
+    await page.evaluate(() => window.qaSnapshot().updateSettings({ lyricsHighlightMode: 'character' }));
+    await lyrics.and(page.locator('[data-highlight-mode=character]')).waitFor();
+    assert.equal(await highlighted.count(), 19);
     await page.evaluate(() => window.qaSnapshot().updateSettings({ lyricsHighlightMode: 'phrase' }));
     await lyrics.and(page.locator('[data-highlight-mode=phrase]')).waitFor();
     assert.equal(await highlighted.count(), 0);
@@ -284,6 +285,7 @@ async function main() {
       const { globalAudio } = await import('/src/store/AppContext.tsx');
       const state = window.qaSnapshot();
       state.setYoutubeVideoUrl(null);
+      state.setIsPlayingMusic(false);
       const wav = new Uint8Array(44 + 8000 * 2 * 25);
       const header = new DataView(wav.buffer);
       const write = (offset, text) => [...text].forEach((char, index) => wav[offset + index] = char.charCodeAt(0));

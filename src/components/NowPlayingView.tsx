@@ -3,6 +3,7 @@ import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { Play, Pause, SkipBack, SkipForward, Shuffle, Repeat, X, Music, Heart, Edit2 } from 'lucide-react';
 import { useApp, globalAudio } from '../store/AppContext';
 import { MUSIC_REPEAT_LABELS, nextRepeatMode } from '../lib/musicRadio';
+import SongArtwork from './music/SongArtwork';
 
 const SIDEBAR_EXPANDED = 236;
 const SIDEBAR_COLLAPSED = 64;

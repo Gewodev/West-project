@@ -31,7 +31,7 @@ import {
   hydrateScheduleStoreFromBackup,
   loadScheduleStore,
   resolveFreeTimeTemporality,
-  saveScheduleStore,
+  setActiveScheduleProfile,
   type ScheduleStoreState,
 } from '../../lib/scheduleProfiles';
 import {
@@ -564,7 +564,6 @@ const RecentMusicCard = React.memo(function RecentMusicCard({
             {cards.map(track => {
               const isCurrent = currentTrackId === track.id;
               const isPlaying = isCurrent && isPlayingMusic;
-              const thumb = resolveTrackThumb(track);
               return (
                 <button
                   key={track.id}
@@ -621,17 +620,7 @@ const RecentMusicCard = React.memo(function RecentMusicCard({
                         border: '1px solid var(--line-soft)',
                       }}
                     >
-                      {thumb ? (
-                        <img
-                          src={thumb}
-                          alt=""
-                          referrerPolicy="no-referrer"
-                          style={{ width: '100%', height: '100%', objectFit: 'cover', objectPosition: 'center', display: 'block' }}
-                          onError={e => { (e.target as HTMLImageElement).style.display = 'none'; }}
-                        />
-                      ) : (
-                        <Music size={isShortCards ? 17 : 20} strokeWidth={1.6} style={{ color: 'var(--ink-3)', opacity: 0.7 }} />
-                      )}
+                      <SongArtwork track={track} size="fill" />
                       {isPlaying && (
                         <span
                           style={{
@@ -1916,12 +1905,11 @@ export default function Inicio() {
             <div className="west-home-schedule-actions">
               {scheduleStore.profiles.length > 1 && (
                 <WestSelect compact ariaLabel="Seleccionar horario activo" value={scheduleStore.activeProfileId}
-                  style={{ minWidth: 0, maxWidth: 120, height: 25, minHeight: 25 }}
+                  style={{ minWidth: 0, maxWidth: 148, height: 25, minHeight: 25 }}
                   options={scheduleStore.profiles.map(p => ({ value: p.id, label: p.name }))}
                   onChange={val => {
-                    const next = { ...scheduleStore, activeProfileId: val };
-                    setScheduleStore(next);
-                    saveScheduleStore(next);
+                    const saved = setActiveScheduleProfile(val);
+                    setScheduleStore(saved);
                   }} />
               )}
               <button type="button" className="west-frame-pill-btn unstyled-btn" aria-label="Ver horario completo" onClick={openSchedule}>
@@ -1937,13 +1925,16 @@ export default function Inicio() {
                 const status = live ? 'En curso' : slot === nextSlot ? 'Siguiente' : nowMin >= slot.endMin ? 'Terminado' : '';
                 const elapsed = nowMin - slot.startMin;
                 const duration = slot.endMin - slot.startMin;
+                const exactElapsed = Math.max(0, Math.min(duration, elapsed + ct.getSeconds() / 60));
+                const progressPct = live && duration > 0 ? Math.max(0, Math.min(100, (exactElapsed / duration) * 100)) : 0;
                 const remaining = live ? slot.endMin - nowMin : slot.startMin - nowMin;
                 const relative = remaining >= 60 ? `${Math.floor(remaining / 60)} h${remaining % 60 ? ` ${remaining % 60} min` : ''}` : `${remaining} min`;
                 return (
                   <button type="button" key={slot.id} className="west-home-schedule-slot unstyled-btn" data-live={live}
                     data-next={slot === nextSlot || undefined}
-                    style={{ '--slot-color': slot.color } as React.CSSProperties} title={slot.title}
+                    style={{ '--slot-color': slot.color, '--slot-progress': `${progressPct.toFixed(2)}%` } as React.CSSProperties} title={slot.title}
                     onClick={() => slot.courseId && navigateToCourse ? navigateToCourse(slot.courseId) : openSchedule()}>
+                    {live && duration > 0 && <span className="west-home-schedule-fill" aria-hidden="true" />}
                     <span className="west-home-schedule-meta">
                       <span>{fmtClock(slot.start, timeFormat)} – {fmtClock(slot.end, timeFormat)}</span>
                       {status && (
@@ -1958,7 +1949,12 @@ export default function Inicio() {
                     <strong>{slot.title}</strong>
                     {live && duration > 0 ? (
                       <span className="west-home-schedule-foot">
-                        {remaining > 0 && <small>Quedan {relative}</small>}
+                        {(remaining > 0 || progressPct > 0) && (
+                          <span className="west-home-schedule-foot-row">
+                            {remaining > 0 && <small>Quedan {relative}</small>}
+                            <small className="west-home-schedule-pct">{Math.round(progressPct)}%</small>
+                          </span>
+                        )}
                         <progress className="west-home-progress" aria-label="Progreso del bloque en curso" value={elapsed} max={duration} />
                       </span>
                     ) : remaining > 0 && slot === nextSlot ? (
@@ -3134,9 +3130,10 @@ export default function Inicio() {
               const habit = habits.find(item => !item.isArchived && item.metricKind === kind);
               const amount = habit?.amountOn?.[todayKey] || 0;
               const goal = Number(habit?.dailyGoal) > 0 ? habit!.dailyGoal! : metric.goal;
+              const pct = Math.min(100, Math.round((amount / Math.max(1, goal)) * 100));
               const water = kind === 'water';
               return (
-                <div key={kind} className="west-home-metric" data-kind={kind}>
+                <div key={kind} className="west-home-metric" data-kind={kind} data-complete={amount >= goal} style={{ '--metric-fill': `${pct}%` } as React.CSSProperties}>
                   <div className="west-home-metric-copy">
                     <span>{water ? <Droplets size={13} /> : <Dumbbell size={13} />}{metric.name}</span>
                     <small><strong>{amount.toLocaleString('es-PE')}</strong> / {goal} {metric.unit}</small>
