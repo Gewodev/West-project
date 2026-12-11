@@ -10,8 +10,7 @@ import {rememberMusicSearch} from '../../lib/musicPreferences';
 import MusicPlaylistPicker from './MusicPlaylistPicker';
 import {musicConnection,musicConnectionError} from '../../lib/musicNetwork';
 import {isLibraryTrack} from '../../lib/musicRadio';
-import {discoverMusic,mergeMusic,representativeMusicSearch,type DiscoverSong} from '../../lib/combinedMusic';
-import {cleanMusicQuery} from '../../lib/musicSearch';
+import {discoverMusic,mergeMusic,representativeMusicArtist,representativeMusicSearch,type DiscoverSong} from '../../lib/combinedMusic';
 import {pickAlternative} from '../../lib/musicFallback';
 import {useEffect,useMemo,useRef,useState,useSyncExternalStore} from 'react';
 import {createPortal} from 'react-dom';
@@ -53,8 +52,8 @@ export default function MusicDiscover(){
   const text=artistKey(artistQuery);
   return text?orderArtistSongs([...artistSongs,...artistSearch.songs]).filter(song=>artistKey(song.title+' '+song.artist).includes(text)):orderArtistSongs(artistSongs);
  },[artistQuery,artistSongs,artistSearch.songs]);
- const bestMatch=search&&mode==='song'&&!artist&&items[0]&&cleanMusicQuery(items[0].title)===cleanMusicQuery(search)?items[0]:undefined;
- const relatedArtist=bestMatch?.artist.split(/[,;]/,1)[0].trim();
+ const relatedArtist=mode==='song'&&!artist?representativeMusicArtist(items[0],search):undefined;
+ const bestMatch=Boolean(relatedArtist);
  useEffect(()=>{
   setRelated([]);
   if(!relatedArtist||a.settings.musicOffline)return;

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { convertFileSrc, isTauri } from '@tauri-apps/api/core';
 import type { CanvasClipResult } from '../../lib/canvasClip';
-import { measureLetterboxFraction } from '../../lib/imagePalette';
+import { measureLetterboxFraction, paletteFromPixels } from '../../lib/imagePalette';
 import { usePerformanceProfile } from '../../lib/performanceProfile';
 
 export default function MusicRoomCanvasClip({
@@ -9,6 +9,7 @@ export default function MusicRoomCanvasClip({
   coverUrl,
   playing,
   letterboxScale,
+  onFramePalette,
   onStageClick,
   onStageContextMenu,
   onFallback,
@@ -17,6 +18,7 @@ export default function MusicRoomCanvasClip({
   coverUrl?: string;
   playing: boolean;
   letterboxScale?: number;
+  onFramePalette?: (url: string, palette: ReturnType<typeof paletteFromPixels>) => void;
   onStageClick?: () => void;
   onStageContextMenu?: (e: MouseEvent) => void;
   onFallback: () => void;
@@ -61,7 +63,6 @@ export default function MusicRoomCanvasClip({
   function inspectFrame(video: HTMLVideoElement) {
     if (frameScannedRef.current || video.seeking || !video.videoWidth || !video.videoHeight) return;
     frameScannedRef.current = true;
-    if (video.videoWidth / video.videoHeight < 1.4) return;
 
     // One small readback from the actual clip when the provider allows canvas
     // access. Otherwise the room uses the official video's poster measurement.
@@ -73,8 +74,12 @@ export default function MusicRoomCanvasClip({
       if (!painter) return;
       painter.drawImage(video, 0, 0, sample.width, sample.height);
       const pixels = painter.getImageData(0, 0, sample.width, sample.height);
-      const bars = measureLetterboxFraction(pixels.data, pixels.width, pixels.height);
+      const bars = video.videoWidth / video.videoHeight >= 1.4
+        ? measureLetterboxFraction(pixels.data, pixels.width, pixels.height) : 0;
       if (bars >= .035) setDetectedScale(Math.min(1.9, 1.025 / (1 - 2 * bars)));
+      const border = Math.round(pixels.height * bars) * pixels.width * 4;
+      const colors = pixels.data.subarray(border, pixels.data.length - border);
+      if (colors.some((value, index) => index % 4 !== 3 && value > 22)) onFramePalette?.(clip.url, paletteFromPixels(colors));
     } catch {
       // Cross-origin video stays playable even when the browser forbids sampling.
     }

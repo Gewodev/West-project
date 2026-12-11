@@ -1010,6 +1010,11 @@ export default function Inicio() {
     if (selectedCityId === 'auto') return autoCity;
     return WEATHER_CITIES.find(c => c.id === selectedCityId) || autoCity;
   }, [bento.customWeatherCity, selectedCityId, autoCity]);
+  const weatherClock = useMemo(() => {
+    if (!showWeather) return null;
+    const cityTime = formatCityTime(ct, activeCity.timezone, timeFormat);
+    return cityTime === fmtClock(format(ct, 'HH:mm'), timeFormat) ? null : cityTime;
+  }, [activeCity.timezone, ct, showWeather, timeFormat]);
 
   const [weather, setWeather] = useState<WeatherData>({
     temp: null,
@@ -1406,7 +1411,7 @@ export default function Inicio() {
           end: blk.endTime,
           startMin: sm,
           endMin: em,
-          color: blk.color || linkedCourse?.color || 'var(--accent)',
+          color: linkedCourse?.color || blk.color || 'var(--accent)',
           sub: blk.room || linkedCourse?.name || profile?.name || 'Horario semanal',
           coverImage: blk.coverImage,
           courseId: linkedCourse?.id,
@@ -1695,6 +1700,9 @@ export default function Inicio() {
         });
       }
     }
+    if (!editMode && showSchedule && bento.layoutMode === 'balanced' && activeCols < GRID_COLS) {
+      widgets = widgets.map(widget => widget.id === 'horario_tiempo_real' ? { ...widget, h: 3 } : widget);
+    }
     return activeCols === GRID_COLS ? widgets : projectLayoutToColumns(widgets, activeCols);
   }, [enabledWidgets, activeCols, bento.layoutMode, editMode, showSchedule]);
   const disabledWidgets = useMemo(
@@ -1909,7 +1917,7 @@ export default function Inicio() {
             <div className="west-home-schedule-actions">
               {scheduleStore.profiles.length > 1 && (
                 <WestSelect compact ariaLabel="Seleccionar horario activo" value={scheduleStore.activeProfileId}
-                  style={{ minWidth: 0, maxWidth: 148, height: 25, minHeight: 25 }}
+                  style={{ minWidth: 0, maxWidth: 172, height: 25, minHeight: 25 }}
                   options={scheduleStore.profiles.map(p => ({ value: p.id, label: p.name }))}
                   onChange={val => {
                     const saved = setActiveScheduleProfile(val);
@@ -1936,8 +1944,8 @@ export default function Inicio() {
                 return (
                   <button type="button" key={slot.id} className="west-home-schedule-slot unstyled-btn" data-live={live}
                     data-next={slot === nextSlot || undefined}
-                    data-has-cover={Boolean(slot.coverImage) || undefined}
-                    style={{ '--slot-color': slot.color, '--slot-progress': `${progressPct.toFixed(2)}%` } as React.CSSProperties} title={slot.title}
+                    data-has-cover={Boolean(slot.coverImage || scheduleBackdrop) || undefined}
+                    style={{ '--slot-color': slot.color, '--slot-progress': progressPct / 100 } as React.CSSProperties} title={slot.title}
                     onClick={() => slot.courseId && navigateToCourse ? navigateToCourse(slot.courseId) : openSchedule()}>
                     {live && duration > 0 && <span className="west-home-schedule-fill" aria-hidden="true" />}
                     <span className="west-home-schedule-meta">
@@ -1988,15 +1996,13 @@ export default function Inicio() {
       const condition = weatherCondition(weather.code, weather.isDay);
       const WeatherIcon = condition.Icon;
       const range = weather.daily[0];
-      const cityTime = formatCityTime(ct, activeCity.timezone, timeFormat);
-      const deviceTime = fmtClock(format(ct, 'HH:mm'), timeFormat);
-      const showSecondaryDetails = h >= 2 && (range || weather.apparent !== null || weather.humidity !== null || weather.wind !== null);
+      const showSecondaryDetails = h >= 2 && Boolean(range || weather.apparent !== null || weather.humidity !== null || weather.wind !== null);
       return (
-        <section className="west-home-weather" data-tone={condition.tone} aria-label="Clima local">
+        <section className="west-home-weather" data-tone={condition.tone} data-has-details={showSecondaryDetails || undefined} aria-label="Clima local">
           <header className="west-home-weather-place">
             <MapPin size={11} aria-hidden="true" />
             <span title={activeCity.name}>{activeCity.name}</span>
-            {cityTime !== deviceTime && <time aria-label={`Hora en ${activeCity.name}`}>{cityTime}</time>}
+            {weatherClock && <time aria-label={`Hora en ${activeCity.name}`}>{weatherClock}</time>}
           </header>
           <div className="west-home-weather-current">
             <span className="west-home-weather-badge" aria-hidden="true">

@@ -16,14 +16,17 @@ async function checkDesktopSources(browser, pcm) {
   });
   await page.addInitScript(() => {
     window.isTauri = true;
+    window.qaStreamRequests = [];
     window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
     window.__TAURI_INTERNALS__ = {
       metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
       transformCallback: () => 1,
       unregisterCallback() {},
       invoke: async (command, args) => {
-        if (command === 'stream_youtube_audio_info' && args.url.endsWith('qa_online01')) {
-          return { url: 'https://qa-audio.example.com/remote.wav', codec: 'PCM', qualityLabel: 'QA' };
+        if (command === 'stream_youtube_audio_info') {
+          const videoId = new URL(args.url).searchParams.get('v');
+          window.qaStreamRequests.push(videoId);
+          if (videoId === 'qa_online01') return { url: 'https://qa-audio.example.com/remote.wav', codec: 'PCM', qualityLabel: 'QA' };
         }
         return null;
       },
@@ -42,14 +45,23 @@ async function checkDesktopSources(browser, pcm) {
       getDuration() { return 60; }
       getCurrentTime() { return this.state === 1 ? 2 : 0; }
       getPlayerState() { return this.state; }
-      playVideo() { this.state = 1; this.config.events.onStateChange({ target: this, data: 1 }); }
+      playVideo() {
+        if (this.id === 'qa_broken01') {
+          this.state = -1;
+          this.config.events.onError({ target: this, data: 100 });
+          return;
+        }
+        this.state = 1;
+        this.config.events.onStateChange({ target: this, data: 1 });
+      }
       pauseVideo() { this.state = 2; }
       destroy() {}
     } };
     const tracks = [
       { id: 'qa-local', title: 'Local QA', artist: 'QA', source: 'local', url: location.origin + '/qa-repeat.wav' },
-      { id: 'qa-remote', title: 'Directo QA', artist: 'QA', source: 'youtube', url: 'https://www.youtube.com/watch?v=qa_online01' },
+      { id: 'qa-remote', title: 'Directo QA', artist: 'QA', source: 'youtube', url: 'https://www.youtube.com/watch?v=qa_online01&list=RDqa_online01' },
       { id: 'qa-embed', title: 'Integrado QA', artist: 'QA', source: 'youtube', url: 'https://www.youtube.com/watch?v=qa_embed001' },
+      { id: 'qa-broken', title: 'No disponible QA', artist: 'QA', source: 'youtube', url: 'https://www.youtube.com/watch?v=qa_broken01&list=RDqa_broken01' },
     ].map(track => ({ ...track, duration: 12, isFavorite: false, listenedTime: 0 }));
     localStorage.setItem('owa_studio_data', JSON.stringify({ _savedAt: Date.now(), tracks, settings: { musicOffline: false, notifications: false } }));
   });
@@ -90,6 +102,15 @@ async function checkDesktopSources(browser, pcm) {
     await page.evaluate(() => window.qaState().playTrack('qa-embed', true));
     await page.waitForFunction(() => window.qaIframe?.getVideoData().video_id === 'qa_embed001' && window.qaIframe.getPlayerState() === 1);
     assert.equal(await page.evaluate(() => window.qaState().currentTrackId === 'qa-embed' && window.qaMedia().paused), true);
+    await page.evaluate(() => window.qaState().playTrack('qa-broken', true));
+    await page.waitForFunction(() => window.qaState().currentTrackId === 'qa-broken' && !window.qaState().isPlayingMusic &&
+      window.qaState().notifications?.some(notice => notice.message.includes('ya no está disponible')));
+    const failed = await page.evaluate(() => ({
+      video: new URL(window.qaState().youtubeVideoUrl).searchParams.get('v'),
+      requests: window.qaStreamRequests,
+    }));
+    assert.equal(failed.video, 'qa_broken01');
+    assert.deepEqual([...new Set(failed.requests)], ['qa_online01', 'qa_embed001', 'qa_broken01']);
     assert.deepEqual(errors, []);
   } finally { await page.close(); }
 }
@@ -114,6 +135,7 @@ async function run() {
     const preferences = await page.evaluate(async () => {
       const { dailyMusicOrder } = await import('/src/lib/dailyMusicOrder.ts');
       const { representativeMusicSearch } = await import('/src/lib/combinedMusic.ts');
+      const { extractPlaylistId, extractYouTubeId } = await import('/src/lib/ytEngine.ts');
       const { randomMusicQueue } = await import('/src/lib/musicRadio.ts');
       const { savePersistedLyricsOffset, getPersistedLyricsOffset } = await import('/src/lib/lyrics.ts');
       const items = Array.from({length: 12}, (_, index) => ({id: String(index)}));
@@ -127,13 +149,27 @@ async function run() {
         nextDay: dayOne.join() !== dailyMusicOrder(items, '2026-12-02').map(track => track.id).join(),
         shuffle: randomMusicQueue(ids, ['0', '5'], () => 0),
         offsets: [getPersistedLyricsOffset('first'), getPersistedLyricsOffset('second'), getPersistedLyricsOffset('third', 'Canción', 'Artista')],
+        linkTypes: [
+          extractYouTubeId('https://music.youtube.com/watch?v=qa_online01&list=RDqa_online01'),
+          extractPlaylistId('https://music.youtube.com/watch?v=qa_online01&list=RDqa_online01'),
+          extractPlaylistId('https://www.youtube.com/playlist?list=PLplaylist'),
+          extractYouTubeId('https://example.test/watch?v=qa_online01'),
+          extractPlaylistId('https://www.youtube.com/watch?v=invalid&list=PLplaylist'),
+        ],
         representative: representativeMusicSearch([
           { id: 'original', title: 'Yo Perreo Sola', artist: 'Bad Bunny' },
           { id: 'homonym', title: 'Yo Perreo Sola', artist: 'Otro artista' },
         ], [
-          { id: 'adjacent', title: 'EoO', artist: 'Bad Bunny' },
+          { id: 'adjacent', title: 'EoO', artist: 'Bad Bunny', duration: 206 },
           { id: 'unrelated', title: 'Tema ajeno', artist: 'Otro artista' },
         ], 'yo perreo sola').map(song => song.id),
+        creditedAdjacent: representativeMusicSearch([
+          { id: 'original', title: 'Yo Perreo Sola', artist: 'Bad Bunny', artistId: 'UCcorrect', provider: 'youtube' },
+        ], [
+          { id: 'homonym-artist', title: 'Distinta', artist: 'Bad Bunny', artistId: 'UCwrong', duration: 210 },
+          { id: 'edit', title: 'EoO (Karaoke)', artist: 'Bad Bunny', artistId: 'UCcorrect', duration: 210 },
+          { id: 'adjacent', title: 'EoO', artist: 'Bad Bunny', artistId: 'UCcorrect', duration: 206 },
+        ], 'yo perreo sola de bad bunny').map(song => song.id),
       };
     });
     assert.equal(preferences.stable, true);
@@ -142,7 +178,9 @@ async function run() {
     assert.equal(new Set(preferences.shuffle).size, 10);
     assert.ok(!preferences.shuffle.includes('0') && !preferences.shuffle.includes('5'));
     assert.deepEqual(preferences.offsets, [0, -0.8, 0]);
+    assert.deepEqual(preferences.linkTypes, ['qa_online01', null, 'PLplaylist', null, null]);
     assert.deepEqual(preferences.representative, ['original', 'adjacent']);
+    assert.deepEqual(preferences.creditedAdjacent, ['original', 'adjacent']);
     await page.reload();
     assert.equal(await page.evaluate(async () => (await import('/src/lib/lyrics.ts')).getPersistedLyricsOffset('second')), -0.8);
     const sequence = await page.evaluate(async () => {

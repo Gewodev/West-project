@@ -10,7 +10,10 @@ async function main() {
     await page.goto(base + '/__lyrics_test');
     const data = await page.evaluate(async () => {
       const { parseLrc, parseLyricsPlusPayload, scoreLyricsCandidate, lyricsCacheMatches } = await import('/src/lib/lyrics.ts');
-      const { buildLyricSweep, buildDirectWordTimings, computeAutoIntroAlignment, detectLyricGap, lyricSweepProgress } = await import('/src/lib/lyricsTiming.ts');
+      const { buildLyricSweep, buildDirectWordTimings, computeAutoIntroAlignment, createLyricMediaClock, detectLyricGap, lyricSweepProgress } = await import('/src/lib/lyricsTiming.ts');
+      const clock = createLyricMediaClock();
+      const iframeProgress = [clock(1, 100, true), clock(1.2, 300, true), clock(1.2, 600, true),
+        clock(1.2, 900, true), clock(0.4, 940, true), clock(0.4, 990, false), clock(NaN, 1300, true)];
       const lines = parseLrc('[00:05.00][00:30.00]<00:05.20>Hola <00:05.45>mundo<00:06.15>\n[00:42.00]<00:42.10>Adiós<00:42.70>');
       const exact = buildLyricSweep(lines[0], lines[1].time);
       const direct = buildDirectWordTimings(lines[0], lines[1].time);
@@ -85,6 +88,7 @@ async function main() {
       const alignOutOfBounds = computeAutoIntroAlignment(10.1, [{ time: 8.0, text: 'A' }, { time: 179.0, text: 'Z' }], 180);
 
       return {
+        iframeProgress,
         lines,
         direct,
         lpWordCount: lp?.preparsedLines?.[0]?.words?.length || 0,
@@ -109,6 +113,7 @@ async function main() {
         alignOutOfBounds,
       };
     });
+    assert.deepEqual(data.iframeProgress, [1, 1.2, 1.24, 1.24, 0.4, 0.4, 0.4]);
     assert.equal(data.instLrc.length, 3, 'Líneas puramente instrumentales deben filtrarse');
     assert.equal(data.instLrc[0].endTime, 10.0, 'Primer marcador instrumental sella prev.endTime');
     assert.equal(data.instLrc[1].endTime, 40.0, 'Solo instrumental sella prev.endTime del segundo verso');

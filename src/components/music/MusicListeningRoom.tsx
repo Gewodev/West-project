@@ -19,7 +19,7 @@ import {
 import { globalAudio, useAppSlice, useAppSnapshot } from '../../store/AppContext';
 import { useCoverPalette } from '../../hooks/useCoverPalette';
 import { useLiveAudioQuality } from '../../lib/audioQualityState';
-import { extractVideoSceneTheme, type VideoSceneTheme } from '../../lib/imagePalette';
+import { extractVideoSceneTheme, type paletteFromPixels, type VideoSceneTheme } from '../../lib/imagePalette';
 import { useMusicTransport } from '../../lib/musicTransport';
 import { cleanMusicDisplayText } from '../../lib/textSanitize';
 import SongArtwork from './SongArtwork';
@@ -257,7 +257,10 @@ export default function MusicListeningRoom({ onBack }: { onBack: () => void }) {
   const videoArtwork = clipArtwork || (paletteVideoId ? `https://i.ytimg.com/vi/${paletteVideoId}/mqdefault.jpg` : undefined);
   const videoArtworkPalette = useCoverPalette(videoArtwork);
   const [sceneTheme, setSceneTheme] = useState<{ videoId: string; theme: VideoSceneTheme } | null>(null);
+  const [framePalette, setFramePalette] = useState<{ url: string; palette: ReturnType<typeof paletteFromPixels> } | null>(null);
   const videoTheme = sceneTheme?.videoId === paletteVideoId ? sceneTheme?.theme : undefined;
+  const activeFramePalette = canvasVideoMode && effectiveClip?.kind === 'clip' && framePalette?.url === effectiveClip.url
+    ? framePalette.palette : undefined;
 
   useEffect(() => {
     if (!paletteVideoId || a.settings.musicOffline) return;
@@ -271,15 +274,16 @@ export default function MusicListeningRoom({ onBack }: { onBack: () => void }) {
   }, [paletteVideoId, a.settings.musicOffline]);
 
   const activeVideoTheme = videoMode ? videoTheme : null;
-  const activePalette = (videoMode && videoArtworkPalette) || palette;
-  const activeAuraSurface = activeVideoTheme?.surfaceColor || activePalette?.surfaceColor;
-  const activeAuraColors = activeVideoTheme?.palettes[0] || activePalette?.symbioteColors;
+  const activePalette = activeFramePalette || activeVideoTheme || (videoMode && videoArtworkPalette) || palette;
+  const activeAuraSurface = activePalette?.surfaceColor;
+  const activeAuraColors = activeFramePalette?.symbioteColors || activeVideoTheme?.palettes[0] || (videoMode && videoArtworkPalette?.symbioteColors) || palette?.symbioteColors;
 
   const blendedAuraFrames = useMemo(() => {
+    if (activeFramePalette) return [activeFramePalette.symbioteColors];
     if (videoMode && videoTheme?.palettes.length) {
       return videoTheme.palettes.slice(0, 4);
     }
-    const base = activePalette?.symbioteColors;
+    const base = activeAuraColors;
     if (base && base.length >= 4) {
       return [
         base,
@@ -287,7 +291,7 @@ export default function MusicListeningRoom({ onBack }: { onBack: () => void }) {
       ];
     }
     return undefined;
-  }, [activePalette?.symbioteColors, videoMode, videoTheme]);
+  }, [activeAuraColors, activeFramePalette, videoMode, videoTheme]);
 
   const transport = useMusicTransport();
   const dialog = useRef<HTMLElement>(null);
@@ -404,10 +408,10 @@ export default function MusicListeningRoom({ onBack }: { onBack: () => void }) {
       style={
         {
           '--album-surface': activeAuraSurface || '#0c0f14',
-          '--album-secondary': activeVideoTheme?.secondaryColor || activePalette?.secondaryColor || activePalette?.accentColor || '#1c2430',
-          '--album-accent': activeVideoTheme?.accentColor || activePalette?.accentColor || '#dce4ea',
-          '--room-text': activeVideoTheme?.lyricActiveColor || activePalette?.lyricActiveColor || '#f5f7f8',
-          '--room-secondary': activeVideoTheme?.lyricSecondaryColor || activePalette?.lyricSecondaryColor || '#bac5cb',
+          '--album-secondary': activePalette?.secondaryColor || activePalette?.accentColor || '#1c2430',
+          '--album-accent': activePalette?.accentColor || '#dce4ea',
+          '--room-text': activePalette?.lyricActiveColor || '#f5f7f8',
+          '--room-secondary': activePalette?.lyricSecondaryColor || '#bac5cb',
         } as React.CSSProperties
       }
     >
@@ -464,6 +468,7 @@ export default function MusicListeningRoom({ onBack }: { onBack: () => void }) {
               coverUrl={videoArtwork || cover}
               playing={a.isPlayingMusic}
               letterboxScale={videoTheme?.letterboxScale}
+              onFramePalette={(url, palette) => setFramePalette({ url, palette })}
               onStageClick={a.toggleMusicPlayback}
               onStageContextMenu={openContextMenu}
               onFallback={() => {

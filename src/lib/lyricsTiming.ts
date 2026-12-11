@@ -90,6 +90,27 @@ export function lyricSweepProgress(sweep: SweepWord[], seconds: number): number 
   return word.from + (word.to - word.from) * (seconds - word.start) / (word.end - word.start);
 }
 
+/** Bridges duplicate iframe samples without letting lyrics run during buffering. */
+export function createLyricMediaClock() {
+  let lastSeconds = NaN;
+  let sampledAt = 0;
+  let advancing = false;
+  return (seconds: number, now: number, playing: boolean): number => {
+    if (!Number.isFinite(seconds) || seconds < 0) {
+      advancing = false;
+      return lastSeconds;
+    }
+    if (!playing || seconds !== lastSeconds) {
+      const interval = seconds - lastSeconds;
+      advancing = playing && interval > 0 && interval < 0.5;
+      lastSeconds = seconds;
+      sampledAt = now;
+      return seconds;
+    }
+    return seconds + (advancing ? Math.max(0, Math.min(0.04, (now - sampledAt) / 1000)) : 0);
+  };
+}
+
 export interface LyricGapState {
   active: boolean;
   beforeIndex: number;

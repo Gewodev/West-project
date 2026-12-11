@@ -325,11 +325,8 @@ export const recorderSessionStore = {
       rawStream = stream;
       options.onDevicesChanged?.();
 
-      const chain = createStudioCaptureChain(stream, 64);
-      captureChain = chain;
-      if (chain && chain.audioCtx.state === 'suspended') {
-        await chain.audioCtx.resume().catch(() => {});
-      }
+      // The meter opens asynchronously. MediaRecorder uses the microphone stream directly.
+      captureChain = createStudioCaptureChain(stream, 64);
 
       const mimeCandidates = [
         'audio/webm;codecs=opus',

@@ -49,6 +49,7 @@ async function main() {
       const { default: GlobalPlayer } = await import('/src/components/GlobalPlayer.tsx');
       const { default: TrackArtworkDialog } = await import('/src/components/music/TrackArtworkDialog.tsx');
       const { default: MusicListeningRoom } = await import('/src/components/music/MusicListeningRoom.tsx');
+      const { default: MusicRoomCanvasClip } = await import('/src/components/music/MusicRoomCanvasClip.tsx');
       await import('/src/components/music/music-studio.css');
       await import('/src/components/music/music-services.css');
       const { saveTrackLyricsOverride } = await import('/src/lib/lyrics.ts');
@@ -100,7 +101,15 @@ async function main() {
       function Aura() {
         return h(SymbioteAuraBackground, { isPlaying: true, visible: true, colors: ['#6688bb', '#473066'] });
       }
-      const fixtures = { board: Board, list: Playlists, picker: Picker, chords: CommandsSettings, lyrics: LyricsPanel, usage: ProfileUsage, analytics: Analytics, aura: Aura,
+      function CanvasClip() {
+        return h(MusicRoomCanvasClip, {
+          clip: { kind: 'clip', url: window.qaVideo, loopStart: 0, loopDuration: 6 },
+          playing: true,
+          onFramePalette: (url, palette) => { window.qaClipPalettes.push({ url, palette }); },
+          onFallback: () => { window.qaVideoFallback = true; },
+        });
+      }
+      const fixtures = { board: Board, list: Playlists, picker: Picker, chords: CommandsSettings, lyrics: LyricsPanel, usage: ProfileUsage, analytics: Analytics, aura: Aura, canvas: CanvasClip,
         music: () => h(React.Fragment, null, h(GlobalPlayer, { sidebarCollapsed: false }), h(TrackArtworkDialog)),
         room: () => h(MusicListeningRoom, { onBack: () => { window.closedRoom = true; } }),
       };
@@ -255,6 +264,25 @@ async function main() {
     assert.equal(await aura.locator('canvas, img').count(), 0);
     assert.match(await aura.evaluate(element => getComputedStyle(element).backgroundImage), /radial-gradient/);
     assert.equal(await aura.evaluate(element => element.style.getPropertyValue('--aura-primary')), '#6688bb');
+
+    // A three-frame, 64×36 VP8 clip of a solid red color.
+    const redClip = 'GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAJEEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHWTbuMU6uEElTDZ1OsggEyTbuMU6uEHFO7a1OsggIu7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmsCrXsYMPQkBNgIxMYXZmNjMuMS4xMDFXQYxMYXZmNjMuMS4xMDFEiYhAf0AAAAAAABZUrmvXrgEAAAAAAABO14EBc8WIV0dL0PeODgicgQAitZyDdW5kiIEAhoVWX1ZQOIOBASPjg4QJ7yGq4JCwgUC6gSSagQJVsIRVuYEBVe6BAOwBAAAAAAAAAgAAElTDZ/pzc59jwIBnyJlFo4dFTkNPREVSRIeMTGF2ZjYzLjEuMTAxc3PVY8CLY8WIV0dL0PeODghnyKBFo4dFTkNPREVSRIeTTGF2YzYzLjEuMTAxIGxpYnZweGfIoUWjiERVUkFUSU9ORIeTMDA6MDA6MDAuNTAwMDAwMDAwAB9DtnX454EAo8OBAACAUAMAnQEqQAAkAABHCIWFiIWEiAICAnWqA/gCBwjVZ5mPN9IA/vp5X/9/qvf1Xv6r/dp/+6BP3QJ+6BP/c2gAo5aBAKcA0QEABRCsABgAGFgv9AAIjAAAo5aBAU0A0QEABRCsABgAGFgv9AAIjAAAHFO7a5G7j7OBALeK94EB8YIBsfCBAw==';
+    await page.evaluate(clip => {
+      const bytes = Uint8Array.from(atob(clip), character => character.charCodeAt(0));
+      window.qaVideo = URL.createObjectURL(new Blob([bytes], {type:'video/webm'}));
+      window.qaClipPalettes = [];
+      window.renderFixture('canvas');
+    }, redClip);
+    await page.waitForFunction(() => window.qaClipPalettes.length === 1 || window.qaVideoFallback);
+    assert.equal(await page.evaluate(() => window.qaVideoFallback), undefined);
+    const colors = await page.evaluate(() => {
+      const rgb = window.qaClipPalettes[0].palette.symbioteColors[0].match(/[0-9a-f]{2}/g).map(hex => parseInt(hex,16));
+      return {rgb, match:window.qaClipPalettes[0].url===window.qaVideo};
+    });
+    assert.equal(colors.match,true);
+    assert.ok(colors.rgb[0] > colors.rgb[1] * 1.5, 'El fondo refleja los rojos del fotograma real');
+    await page.locator('.quiet-room-canvas-video').dispatchEvent('seeked');
+    assert.equal(await page.evaluate(() => window.qaClipPalettes.length), 1, 'Buscar no vuelve a muestrear el vídeo');
 
     await page.evaluate(() => window.renderFixture('room'));
     await page.locator('.lyrics-hover-dock-zone').hover();

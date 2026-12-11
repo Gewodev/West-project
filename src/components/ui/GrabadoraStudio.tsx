@@ -1270,6 +1270,9 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
           }
           model = status.binaryReady ? preferredModel : null;
         }
+        if (model && clip.durationSec > 3600) {
+          throw new Error('Whisper admite hasta 60 minutos por grabación. El audio original se conserva completo.');
+        }
         result = await transcribeLocally(selectedAudio, model ?? undefined, controller.signal);
       } else {
         result = { text: await transcribeVoiceAudioWithAi(selectedAudio), language: 'es', engine: 'gemini' };

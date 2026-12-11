@@ -20,6 +20,15 @@ use tauri::{Emitter, Manager};
 
 const FALLBACK_WHISPER_ZIP_URL: &str =
     "https://github.com/ggml-org/whisper.cpp/releases/download/v1.7.6/whisper-bin-x64.zip";
+const MAX_WHISPER_SECONDS: u64 = 3600;
+
+fn guard_decoded_audio_size(wav_bytes: u64) -> Result<(), String> {
+    // 16 kHz, mono, 16-bit PCM, with room for the WAV header.
+    if wav_bytes > MAX_WHISPER_SECONDS * 32_000 + 4096 {
+        return Err("Whisper admite hasta 60 minutos por grabación. El audio original se conserva completo.".into());
+    }
+    Ok(())
+}
 
 #[derive(Clone, Copy)]
 struct ModelSpec {
@@ -535,8 +544,6 @@ fn is_special_whisper_token(raw: &str) -> bool {
     }
     let lower = t.to_lowercase();
     if (t.starts_with("[_") && t.ends_with(']'))
-        || (t.starts_with('[') && t.ends_with(']') && t.len() <= 40)
-        || (t.starts_with('(') && t.ends_with(')') && t.len() <= 40)
         || lower == "[blank_audio]"
         || lower == "[silence]"
         || lower == "[silencio]"
@@ -549,7 +556,6 @@ fn is_special_whisper_token(raw: &str) -> bool {
         || lower == "(risas)"
         || lower == "[aplausos]"
         || lower == "(aplausos)"
-        || t.chars().all(|c| !c.is_alphanumeric())
     {
         return true;
     }
@@ -573,7 +579,7 @@ fn clean_segment_text(raw: &str) -> String {
         "(aplausos)",
         "♪",
     ] {
-        s = s.replace(tag, "");
+        s = s.replace(tag, " ");
     }
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -652,6 +658,20 @@ fn is_hallucinated_spanish_segment(text: &str) -> bool {
     false
 }
 
+fn has_low_speech_token_confidence(tokens: &[Value]) -> bool {
+    let (sum, count) = tokens
+        .iter()
+        .filter_map(|token| {
+            let text = token.get("text")?.as_str()?;
+            if is_special_whisper_token(text) || !text.chars().any(char::is_alphanumeric) {
+                return None;
+            }
+            token.get("p")?.as_f64()
+        })
+        .fold((0.0, 0), |(sum, count), p| (sum + p, count + 1));
+    count >= 2 && sum / f64::from(count) < 0.35
+}
+
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct TranscriptWord {
@@ -680,9 +700,6 @@ pub fn parse_whisper_ojf_json(raw: &str, engine_id: &str) -> Result<Value, Strin
 
     let mut segments: Vec<TranscriptSegment> = Vec::new();
     let mut full_parts: Vec<String> = Vec::new();
-    let mut last_norm = String::new();
-    let mut consecutive_dups = 0usize;
-
     for item in items {
         let seg_start = item
             .pointer("/offsets/from")
@@ -696,27 +713,27 @@ pub fn parse_whisper_ojf_json(raw: &str, engine_id: &str) -> Result<Value, Strin
             / 1000.0;
         let raw_text = item.get("text").and_then(|v| v.as_str()).unwrap_or("");
         let clean = clean_segment_text(raw_text);
+        let tokens = item
+            .get("tokens")
+            .and_then(Value::as_array)
+            .map_or(&[][..], Vec::as_slice);
         if clean.is_empty()
             || is_special_whisper_token(&clean)
-            || is_hallucinated_spanish_segment(&clean)
+            || !clean.chars().any(char::is_alphanumeric)
+            || (has_low_speech_token_confidence(tokens) && is_hallucinated_spanish_segment(&clean))
         {
             continue;
         }
 
-        let norm = normalize_for_dedup(&clean);
-        if !norm.is_empty() && norm == last_norm {
-            consecutive_dups += 1;
-            if consecutive_dups >= 2 {
-                continue;
-            }
-        } else {
-            last_norm = norm;
-            consecutive_dups = 0;
+        if segments.last().is_some_and(|last| {
+            last.start_sec == seg_start && last.end_sec == seg_end && last.text == clean
+        }) {
+            continue;
         }
 
         // Reconstruct word-level timestamps from whisper.cpp `tokens` array
         let mut words: Vec<TranscriptWord> = Vec::new();
-        if let Some(tokens) = item.get("tokens").and_then(|v| v.as_array()) {
+        if !tokens.is_empty() {
             for tok in tokens {
                 let piece = tok.get("text").and_then(|v| v.as_str()).unwrap_or("");
                 if piece.is_empty() || is_special_whisper_token(piece) {
@@ -845,9 +862,12 @@ pub async fn whisper_local_transcribe(
                 return Err("Transcripción cancelada.".into());
             }
             let mut cmd = Command::new(&ffmpeg_bin);
+            // Decode one second past the limit so oversized inputs cannot succeed with a partial result.
             cmd.args(["-nostdin", "-v", "error", "-threads", "2", "-i"])
                 .arg(&input)
-                .args(["-t", "3600", "-vn"]);
+                .arg("-t")
+                .arg((MAX_WHISPER_SECONDS + 1).to_string())
+                .args(["-vn", "-map_metadata", "-1"]);
             if let Some(af) = chain {
                 cmd.args(["-af", af]);
             }
@@ -869,6 +889,10 @@ pub async fn whisper_local_transcribe(
         if !decoded {
             return Err(last_decode_err);
         }
+        let decoded_bytes = std::fs::metadata(&wav)
+            .map_err(|_| "El motor local no pudo leer el audio preparado.")?
+            .len();
+        guard_decoded_audio_size(decoded_bytes)?;
 
         let threads = std::thread::available_parallelism()
             .map(|n| n.get().clamp(2, 6))
@@ -993,17 +1017,57 @@ mod tests {
     }
 
     #[test]
-    fn drops_phantom_and_looping_segments_in_ojf() {
+    fn drops_low_confidence_phantoms_and_non_speech_tags() {
         let sample = r#"{
           "transcription": [
-            { "offsets": { "from": 0, "to": 2000 }, "text": " Subtítulos realizados por la comunidad de Amara.org", "tokens": [] },
+            { "offsets": { "from": 0, "to": 2000 }, "text": " Subtítulos realizados por la comunidad de Amara.org", "tokens": [
+                { "text": " Subtítulos", "p": 0.11 }, { "text": " realizados", "p": 0.19 }
+            ] },
             { "offsets": { "from": 2000, "to": 5000 }, "text": " La derivada mide la razón de cambio.", "tokens": [] },
-            { "offsets": { "from": 5000, "to": 6000 }, "text": " Gracias por ver este video.", "tokens": [] },
+            { "offsets": { "from": 5000, "to": 6000 }, "text": " Gracias por ver este video.", "tokens": [
+                { "text": " Gracias", "p": 0.17 }, { "text": " video", "p": 0.13 }
+            ] },
             { "offsets": { "from": 6000, "to": 7000 }, "text": " (música) ", "tokens": [] }
           ]
         }"#;
         let parsed = parse_whisper_ojf_json(sample, "large-v3-turbo").expect("should parse");
         assert_eq!(parsed["text"], "La derivada mide la razón de cambio.");
         assert_eq!(parsed["segments"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn preserves_spoken_spanish_phrases_repetitions_and_punctuation() {
+        let sample = r#"{
+          "transcription": [
+            { "offsets": { "from": 0, "to": 2000 }, "text": " Traducido por Marta, con copyright vigente.", "tokens": [
+                { "text": " Traducido", "p": 0.94 }, { "text": " copyright", "p": 0.86 }
+            ] },
+            { "offsets": { "from": 2000, "to": 3000 }, "text": " Sí sí sí sí sí.", "tokens": [] },
+            { "offsets": { "from": 3000, "to": 3500 }, "text": " Uno.", "tokens": [] },
+            { "offsets": { "from": 3500, "to": 4000 }, "text": " Uno.", "tokens": [] },
+            { "offsets": { "from": 4000, "to": 4500 }, "text": " Uno.", "tokens": [] },
+            { "offsets": { "from": 4500, "to": 5000 }, "text": " ¿Listos?", "tokens": [
+                { "text": " ¿", "offsets": { "from": 4500, "to": 4500 } },
+                { "text": "Listos", "offsets": { "from": 4500, "to": 4970 } },
+                { "text": "?", "offsets": { "from": 4970, "to": 5000 } }
+            ] }
+          ]
+        }"#;
+        let parsed = parse_whisper_ojf_json(sample, "base").unwrap();
+        assert_eq!(
+            parsed["text"],
+            "Traducido por Marta, con copyright vigente. Sí sí sí sí sí. Uno. Uno. Uno. ¿Listos?"
+        );
+        let words = parsed["segments"][5]["words"].as_array().unwrap();
+        assert_eq!(words[0]["text"], "¿Listos?");
+        assert_eq!(words[0]["endSec"], 5.0);
+    }
+
+    #[test]
+    fn decoded_audio_limit_accepts_sixty_minutes_and_rejects_truncation_sentinel() {
+        let one_hour_pcm_with_header = 3600 * 32_000 + 78;
+        assert!(guard_decoded_audio_size(one_hour_pcm_with_header).is_ok());
+        let error = guard_decoded_audio_size(one_hour_pcm_with_header + 32_000).unwrap_err();
+        assert!(error.contains("60 minutos"));
     }
 }

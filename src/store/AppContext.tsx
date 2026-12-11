@@ -22,7 +22,6 @@ import {savedArtistMatches} from '../lib/artistIdentity';
 import {readQueueIntent,rememberQueueSource,resumeLibraryQueue} from '../lib/queueResume';
 import {prepareTaskSteps,appendTaskStep,taskMinutes} from '../lib/taskStudyPlan';
 import {isLibraryTrack,libraryRadioOrder,nextMusicSelection,radioTracks,recordRecentMusicPlay,removeRecentMusicPlays,sequentialContextOrder,sequentialUnseenOrder,MUSIC_REPEAT_MODES,type MusicRepeatMode} from '../lib/musicRadio';
-import {recoverYouTubeRecording,resolvedYouTubeUrl} from '../lib/youtubePlayback';
 import {useNetworkOnline} from '../lib/networkState';
 import {canPlayOffline,canPlayTrack} from '../lib/musicAvailability';
 import { spotifyTrackLink } from '../lib/mediaSource';
@@ -47,7 +46,7 @@ import { format, parseISO, subDays, addDays } from 'date-fns';
 import { appDataDir, appCacheDir, join, extname } from '@tauri-apps/api/path';
 import { saveAllTracks, loadAllTracks, copyAudioToStorage, removeAudioFromStorage, clearAllAudioFiles, exportMusicLibrary as exportMusicToDir, importMusicLibrary as importMusicFromDir, saveTrackMetadata, getAllTracksMetadata, deleteTrackMetadata, clearAllTracksMetadata, addTrackFileToDB, getTrackFileFromDB, deleteTrackFileFromDB, clearAllTrackFiles, storeTrackFileInDB, buildAudioFileName, toDisplayName, renameAudioInStorage, getMusicDir, loadDeletedTrackIds, readLocalDeletedTrackIds, recordDeletedTrackIds, unmarkDeletedTrackIds, removeTracksFromLegacyAllTracks } from '../lib/musicDb';
 import { musicDownloadPath } from '../lib/musicDownloadPath';
-import { generalYtControl } from '../lib/ytEngine';
+import { extractPlaylistId, extractYouTubeId, generalYtControl } from '../lib/ytEngine';
 import { normalizeEditorHtml } from '../lib/editorHtml';
 import { readNewestMirroredState, writeMirroredState } from '../lib/persistentMirror';
 import { loadSavedArtists, loadSavedArtistsSync, persistSavedArtists } from '../lib/savedArtists';
@@ -4461,13 +4460,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
 
     // YouTube → ReactPlayer
-    if (!track.localAudioPath && !track.filePath && (effectiveUrl.includes('youtube.com/') || effectiveUrl.includes('youtu.be/'))) {
+    const isYouTubeLink = Boolean(extractYouTubeId(effectiveUrl) || extractPlaylistId(effectiveUrl));
+    if (track.source === 'youtube' && !track.localAudioPath && !track.filePath && !isYouTubeLink) {
+      setYoutubeVideoUrl(null);
+      playbackFailed('El enlace de YouTube no identifica una grabación disponible.');
+      return;
+    }
+    if (!track.localAudioPath && !track.filePath && isYouTubeLink) {
       if (!globalAudio.paused) globalAudio.pause();
       globalAudio.removeAttribute('src');globalAudio.load();
-      const resolvedUrl=resolvedYouTubeUrl(effectiveUrl);
-      generalYtControl.pendingSeek=restoreSeekRef.current!==null?{url:resolvedUrl,ratio:restoreSeekRef.current}:undefined;
+      generalYtControl.pendingSeek=restoreSeekRef.current!==null?{url:effectiveUrl,ratio:restoreSeekRef.current}:undefined;
       restoreSeekRef.current=null;
-      setYoutubeVideoUrl(resolvedUrl);
+      setYoutubeVideoUrl(effectiveUrl);
       generalYtControl.restorePosition?.();
       // La canción online también participa de la lógica de cola: si no hay
       // cola se construye una con el contexto actual (barajada si el modo
@@ -4626,9 +4630,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
           // Strategy 4: if managed file was moved/missing, fall back to remote URL when available
           if (!srcUrl && isHttpUrl && (!settings.musicOffline || track.source === 'local')) {
-            if (effectiveUrl.includes('youtube.com/') || effectiveUrl.includes('youtu.be/')) {
-              const resolvedUrl = resolvedYouTubeUrl(effectiveUrl);
-              setYoutubeVideoUrl(resolvedUrl);
+            if (isYouTubeLink) {
+              setYoutubeVideoUrl(effectiveUrl);
               loadingTrackIdRef.current = null;
               loadedTrackIdRef.current = null;
               if (!resumeStayPausedRef.current) {
@@ -4743,9 +4746,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const videoUrl = track.url || (track.catalogId?.startsWith('ytm:') ? `https://www.youtube.com/watch?v=${track.catalogId.slice(4)}` : '');
     const hasDirectAudio = generalYtControl.directAudioTrackId === cid && !!globalAudio.getAttribute('src');
     const isYT = !hasDirectAudio && (youtubeVideoUrl ||
-      (!track.localAudioPath && !track.filePath && (videoUrl.includes('youtube.com/') || videoUrl.includes('youtu.be/'))));
+      (!track.localAudioPath && !track.filePath && (extractYouTubeId(videoUrl) || extractPlaylistId(videoUrl))));
     if (isYT) {
-      if (!youtubeVideoUrl) setYoutubeVideoUrl(resolvedYouTubeUrl(videoUrl));
+      if (!youtubeVideoUrl) setYoutubeVideoUrl(videoUrl);
       const togglingTo = !isPlayingMusicRef.current;
       isPlayingMusicRef.current = togglingTo;
       setIsPlayingMusic(togglingTo);
@@ -4989,31 +4992,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             .catch(() => { if (!controller.signal.aborted && currentTrackIdRef.current === cid) advanceAfterError(); });
           return;
         }
-        if (track?.source !== 'audius' || playbackSettingsRef.current.musicOffline) {
-          advanceAfterError();
-          return;
-        }
-        catalogRecovery?.abort();
-        const controller = new AbortController();
-        catalogRecovery = controller;
-        const session = activePlaySessionIdRef.current;
-        const stillCurrent = () => !controller.signal.aborted && currentTrackIdRef.current === cid &&
-          activePlaySessionIdRef.current === session && !playbackSettingsRef.current.musicOffline;
-        void recoverYouTubeRecording(track, new Set(), AbortSignal.any([controller.signal, AbortSignal.timeout(6500)]))
-          .then(url => {
-            if (!stillCurrent()) return;
-            if (!url) { advanceAfterError(); return; }
-            const ratio = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.currentTime / audio.duration : 0;
-            generalYtControl.pendingSeek = ratio > 0 ? { url, ratio } : undefined;
-            intentionalPauseRef.current = true;
-            audio.pause();
-            audio.removeAttribute('src');
-            audio.load();
-            intentionalPauseRef.current = false;
-            loadedTrackIdRef.current = null;
-            setYoutubeVideoUrl(url);
-          })
-          .catch(() => { if (stillCurrent()) advanceAfterError(); });
+        advanceAfterError();
       }
     };
     const onStalled = () => {

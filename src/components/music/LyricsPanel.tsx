@@ -909,6 +909,7 @@ function LyricsPanel({
         scrollAnimRef.current = 0;
       }
       clearTimeout(resumeTimer.current);
+      userScrollingRef.current = false;
     };
   }, [lyrics, busy, track?.id, showSplitTranslation, recenter]);
 

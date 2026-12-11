@@ -179,6 +179,28 @@ async function run() {
     assert.equal(persisted[1], undefined, 'Eliminar una grabación retira también su audio');
     assert.equal(persisted[2].length, 10);
     assert.ok(persisted[2].every(clip => !Object.hasOwn(clip, 'dataUrl')));
+
+    await page.evaluate(() => {
+      window.recorderMeterContexts = [];
+      window.AudioContext = class extends AudioContext {
+        resumeCalls = 0;
+        get state() { return 'suspended'; }
+        resume() {
+          this.resumeCalls++;
+          return new Promise(() => {});
+        }
+        createMediaStreamSource(stream) {
+          window.recorderMeterContexts.push(this);
+          return super.createMediaStreamSource(stream);
+        }
+      };
+    });
+    await studio.getByRole('button', { name: 'Empezar a grabar', exact: true }).first().click();
+    await pause.waitFor({ timeout: 10000 });
+    assert.deepEqual(await page.evaluate(() => window.recorderMeterContexts.map(context => context.resumeCalls)), [1]);
+    await studio.locator('.west-recorder-status').getByText(/^(?!00:00)\d{2}:\d{2}$/).waitFor();
+    await studio.getByRole('button', { name: 'Detener', exact: true }).first().click();
+    await studio.getByText('Grabaciones (11)', { exact: true }).waitFor();
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

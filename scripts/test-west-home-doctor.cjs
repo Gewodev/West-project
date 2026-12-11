@@ -113,6 +113,10 @@ async function run() {
           {id:'default-current',title:'Proyecto y lectura',date:'2026-11-16',startTime:'13:00',durationMinutes:120,color:'#168459'},
         ],
       }));
+      localStorage.setItem('west_schedule_store_v1', JSON.stringify({ activeProfileId: 'normal', profiles: [
+        { id: 'normal', name: 'Horario del semestre', startHour: 6, endHour: 22, blocks: [] },
+        { id: 'extra', name: 'Horario de verano', startHour: 6, endHour: 22, blocks: [] },
+      ] }));
     });
     await clean.goto(base, { waitUntil: 'domcontentloaded' });
     const weather = clean.getByRole('region', { name: 'Clima local' });
@@ -136,7 +140,8 @@ async function run() {
     assert.equal(await clean.locator('[data-widget-id="pulso_dia"]').count(), 1);
     assert.equal(await clean.locator('[data-widget-id="constancia"]').count(), 1);
     if (process.env.WEST_HOME_QA_SCREENSHOT) await clean.screenshot({path:process.env.WEST_HOME_QA_SCREENSHOT,animations:'disabled'});
-    for (const width of [1366, 960, 720, 520]) {
+    const scheduleProfile = clean.getByRole('button', { name: 'Seleccionar horario activo' });
+    for (const width of [1366, 960, 720, 520, 390]) {
       await clean.setViewportSize({width,height:760});
       await clean.waitForFunction(() => {
         const grid = document.querySelector('.west-bento-grid');
@@ -144,6 +149,9 @@ async function run() {
         const columns = width >= 960 ? 12 : width >= 640 ? 6 : width >= 420 ? 2 : 1;
         return grid?.dataset.cols === String(columns);
       });
+      assert.match(await scheduleProfile.innerText(), /Horario del semestre/, `Perfil activo visible a ${width} px`);
+      const cols = await clean.locator('.west-bento-grid').getAttribute('data-cols');
+      assert.equal(await clean.locator('[data-widget-id="horario_tiempo_real"]').getAttribute('data-widget-h'), cols === '12' ? '4' : '3', 'Horario predeterminado compacto al reducir el ancho');
       for (const [selector, items] of [
         ['.west-home-schedule-slot[data-live="true"]', '.west-home-schedule-meta, strong, small, progress'],
         ['.west-home-pomo', '[role="timer"], .west-home-pomo-actions, progress'],

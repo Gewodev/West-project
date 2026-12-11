@@ -299,7 +299,6 @@ export function AppContent() {
     track:readState().tracks.find(track=>track.id===currentTrackId),
     getTrack:()=>readState().tracks.find(track=>track.id===readState().currentTrackId),
     url:youtubeVideoUrl,
-    onUrl:setYoutubeVideoUrl,
     onTryEmbed:setIframeFallbackUrl,
     onDirectStream:async (streamUrl, track)=>{
       const seconds = generalYtControl.getTime?.();
@@ -397,8 +396,7 @@ export function AppContent() {
       setIsPlayingMusic(false);
     },
     onNotice:text=>addNotification(text,'error'),
-    // Cuando una grabacion no se puede reproducir, se busca otra copia y, si
-    // tampoco la hay, se continua con la siguiente cancion sin molestar.
+    // En reproducción automática la cola puede avanzar tras un fallo definitivo.
     onFallback:()=>{
       const s=readState();
       if (s.currentTrackId !== generalYtControl.automaticTrackId || !isPlayingMusicRef.current) return false;

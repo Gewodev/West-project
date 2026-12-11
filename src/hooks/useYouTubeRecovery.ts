@@ -3,16 +3,15 @@ import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {invoke,isTauri} from '@tauri-apps/api/core';
 import type {Track} from '../store/AppContext';
 import {extractYouTubeId} from '../lib/ytEngine';
-import {recoverYouTubeRecording,rememberDirectStream} from '../lib/youtubePlayback';
 import {musicConnection} from '../lib/musicNetwork';
 import {clearLiveAudioQuality,getStreamAudioQuality,setLiveAudioQuality} from '../lib/audioQualityState';
 type StreamAudioResult={url:string;codec?:string;bitrateKbps?:number;sampleRateHz?:number;itag?:number;qualityLabel?:string};
-type Options={track?:Track;getTrack?:()=>Track|undefined;url:string|null;onUrl:(url:string)=>void;onDirectStream?:(streamUrl:string,track:Track)=>Promise<boolean>|boolean|void;onTryEmbed?:(url:string)=>void;onStop:()=>void;onNotice:(text:string)=>void;onFallback?:()=>boolean};
+type Options={track?:Track;getTrack?:()=>Track|undefined;url:string|null;onDirectStream?:(streamUrl:string,track:Track)=>Promise<boolean>|boolean|void;onTryEmbed?:(url:string)=>void;onStop:()=>void;onNotice:(text:string)=>void;onFallback?:()=>boolean};
 export function useYouTubeRecovery(options:Options){
  const current=useRef(options);current.current=options;const trackId=options.getTrack?.()?.id ?? options.track?.id;
- const [generation,setGeneration]=useState(0),failed=useRef(new Set<string>()),retried=useRef(new Set<string>()),directTried=useRef(new Set<string>()),embedTried=useRef(new Set<string>()),activeDirectUrl=useRef<string|null>(null),job=useRef<AbortController|null>(null),timer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
+ const [generation,setGeneration]=useState(0),retried=useRef(new Set<string>()),directTried=useRef(new Set<string>()),embedTried=useRef(new Set<string>()),activeDirectUrl=useRef<string|null>(null),job=useRef<AbortController|null>(null),timer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
  useEffect(()=>{
-  failed.current.clear();retried.current.clear();directTried.current.clear();embedTried.current.clear();
+  retried.current.clear();directTried.current.clear();embedTried.current.clear();
   return ()=>{if(trackId)clearLiveAudioQuality(trackId);};
  },[trackId]);
  useEffect(()=>()=>{job.current?.abort();job.current=null;activeDirectUrl.current=null;clearTimeout(timer.current);timer.current=undefined;},[trackId,options.url]);
@@ -35,7 +34,7 @@ export function useYouTubeRecovery(options:Options){
   }finally{clearTimeout(timeout);}
  },[]);
 
- const resolveDirectStream=useCallback(async(url:string,videoId:string,liveTrack:Track,controller:AbortController,stillCurrent:()=>boolean,forceRefresh=false)=>{
+ const resolveDirectStream=useCallback(async(url:string,liveTrack:Track,controller:AbortController,stillCurrent:()=>boolean,forceRefresh=false)=>{
   if(!isTauri()||!current.current.onDirectStream)return false;
   try{
    const info=await resolveStreamInfo(url,forceRefresh);
@@ -44,7 +43,6 @@ export function useYouTubeRecovery(options:Options){
     const played=await current.current.onDirectStream(info.url,liveTrack);
     if(controller.signal.aborted||!stillCurrent())return true;
     if(played!==false){
-     rememberDirectStream(videoId);
      if(info.qualityLabel){
       setLiveAudioQuality({
        trackId:liveTrack.id,
@@ -65,7 +63,6 @@ export function useYouTubeRecovery(options:Options){
       const replayed=await current.current.onDirectStream(fresh.url,liveTrack);
       if(controller.signal.aborted||!stillCurrent())return true;
       if(replayed!==false){
-       rememberDirectStream(videoId);
        if(fresh.qualityLabel){
         setLiveAudioQuality({
          trackId:liveTrack.id,
@@ -101,7 +98,6 @@ export function useYouTubeRecovery(options:Options){
    },500);return;
   }
   const stop=(message?:string)=>{
-   failed.current.delete(id);
    directTried.current.delete(id);
    embedTried.current.delete(id);
    if(!stillCurrent())return;
@@ -112,14 +108,14 @@ export function useYouTubeRecovery(options:Options){
   };
   const message=code===153?'YouTube no pudo verificar el reproductor. Vuelve a intentar la canción.':code===100?'Esta grabación ya no está disponible en YouTube.':code===101||code===150?'El propietario de esta grabación no permite reproducirla dentro de aplicaciones.':'No se pudo iniciar esta grabación. Comprueba la conexión y vuelve a intentarlo.';
   const liveTrack=config.getTrack?.()??config.track;
-  if(!liveTrack){rememberUnavailableRecording(id,code);failed.current.add(id);stop(message);return;}
+  if(!liveTrack){rememberUnavailableRecording(id,code);stop(message);return;}
   const controller=new AbortController();job.current=controller;
   void (async()=>{
    try{
     // 1. On Tauri desktop, play via native direct audio stream for ALL YouTube playback/embed errors (101, 150, 153, 5, 2, 100)
     if(isTauri()&&current.current.onDirectStream&&!directTried.current.has(id)&&config.url){
      directTried.current.add(id);
-     const directOk=await resolveDirectStream(config.url,id,liveTrack,controller,stillCurrent,false);
+     const directOk=await resolveDirectStream(config.url,liveTrack,controller,stillCurrent,false);
      if(directOk)return;
     }
     if(isTauri()&&config.url&&current.current.onTryEmbed&&!embedTried.current.has(id)&&!event.target){
@@ -127,17 +123,8 @@ export function useYouTubeRecovery(options:Options){
      current.current.onTryEmbed(config.url);
      return;
     }
-    // Only mark recording unavailable if direct stream could not play it either.
+    // Keep the selected recording when changing transport, and let the caller handle a terminal failure.
     rememberUnavailableRecording(id,code);
-    failed.current.add(id);
-    // 2. Try an alternative public YouTube recording of the same song
-    if([2,5,100,101,150,153].includes(code)&&failed.current.size<4){
-     const altUrl=await recoverYouTubeRecording(liveTrack,failed.current,controller.signal);
-     if(controller.signal.aborted||!stillCurrent())return;
-     if(altUrl){
-      if(!controller.signal.aborted&&stillCurrent()){current.current.onUrl(altUrl);return;}
-     }
-    }
     stop(message);
    }catch{
     if(!controller.signal.aborted)stop(message);
@@ -160,9 +147,9 @@ export function useYouTubeRecovery(options:Options){
   const controller=new AbortController();job.current=controller;
   void (async()=>{
    try{
-    const ok=await resolveDirectStream(url,id,liveTrack,controller,stillCurrent,false);
+    const ok=await resolveDirectStream(url,liveTrack,controller,stillCurrent,false);
     if(!ok&&!controller.signal.aborted&&stillCurrent()){
-     // Fall back cleanly to standard error recovery (alternative copy / queue)
+     // Try the embedded player for this same video.
      if(job.current===controller)job.current=null;
      if(activeDirectUrl.current===url)activeDirectUrl.current=null;
      onError({data:5});

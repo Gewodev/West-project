@@ -222,6 +222,7 @@
 .west-home-schedule > :not(.west-home-schedule-cover-full) { position: relative; }
 .west-home-schedule[data-section-cover="true"] { padding: 10px; border-radius: 12px; }
 .west-home-schedule[data-section-cover="true"] :is(.west-home-schedule-head h2, .west-home-schedule-head time) { color: #fff; }
+.west-home-schedule[data-section-cover="true"] .west-home-schedule-head time { background: rgb(10 13 23 / .64); border-color: rgb(255 255 255 / .22); }
 .west-home-schedule[data-section-cover="true"] :is(.west-home-schedule-slot, .west-home-schedule-empty) { background: rgb(10 13 23 / .52); }
 .west-home-schedule-head, .west-home-schedule-head > div, .west-home-schedule-head h2 {
   display: flex;
@@ -254,6 +255,7 @@
   border: 1px solid var(--line-soft);
 }
 .west-home-schedule-head time span { font-variant-numeric:tabular-nums; text-transform:none; }
+.west-home-schedule-actions { justify-content: flex-end; }
 .west-home-schedule-actions > button { flex-shrink: 0; }
 .west-home-schedule-actions .west-select-trigger { flex-shrink: 1; }
 .west-home-schedule-slots { display: grid; gap: 9px; flex: 1; min-height: 0; grid-auto-rows: minmax(0, 1fr); }
@@ -285,18 +287,19 @@
 }
 .west-home-schedule-fill {
   position: absolute;
-  inset: 0 auto 0 0;
-  width: var(--slot-progress, 0%);
+  inset: 0;
+  transform: scaleX(var(--slot-progress, 0));
+  transform-origin: left center;
   background: linear-gradient(
     90deg,
     color-mix(in srgb, var(--slot-color, var(--accent)) 20%, transparent) 0%,
     color-mix(in srgb, var(--slot-color, var(--accent)) 10%, transparent) 100%
   );
-  border-right: 2px solid color-mix(in srgb, var(--slot-color, var(--accent)) 55%, transparent);
   pointer-events: none;
   z-index: 1;
-  transition: width 600ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 320ms ease-out;
 }
+@media (prefers-reduced-motion: reduce) { .west-home-schedule-fill { transition: none; } }
 .west-home-schedule-slot[data-live="true"] {
   border-color: color-mix(in srgb, var(--slot-color, var(--accent)) 34%, var(--line-soft));
 }
@@ -355,6 +358,7 @@
 }
 .west-home-schedule-slot strong { font-size: 13.5px; line-height:1.25; font-weight: 660; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .west-home-schedule-meta { grid-column:1 / -1; display:flex; align-items:center; justify-content:space-between; gap:6px; font-size:11px; line-height:1.2; color:var(--ink-2); white-space:nowrap; font-variant-numeric:tabular-nums; }
+.west-home-schedule-meta > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .west-home-schedule-badge {
   display: inline-flex;
   align-items: center;
@@ -411,7 +415,9 @@
 .west-home-schedule-empty > :is(strong,small) { grid-column:1 / -1; }
 .west-home-schedule-empty strong { font-size: 13px; }
 @container (width < 330px) {
-  .west-home-schedule-actions > button span, .west-home-schedule-head h2 > .west-home-schedule-icon { display: none; }
+  .west-home-schedule-actions > .west-frame-pill-btn > span, .west-home-schedule-head h2 > .west-home-schedule-icon { display: none; }
+  .west-home-schedule-actions { gap: 5px; }
+  .west-home-schedule-actions > .west-frame-pill-btn { padding-inline: 5px; }
   .west-home-schedule-head h2 { font-size: 12px; }
 }
 
@@ -461,7 +467,7 @@
   border: 1px solid color-mix(in srgb, var(--weather-tone) 24%, var(--line-soft));
 }
 .west-home-weather-value { display:grid; min-width:0; gap:2px; }
-.west-home-weather-value > span { font-size:10.5px; color:var(--ink-2); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.west-home-weather-value > span { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; font-size:11px; line-height:1.25; color:var(--ink-2); overflow:hidden; }
 .west-home-weather-icon { color:var(--weather-tone); flex:none; }
 .west-home-weather-value strong { font-size:clamp(20px,10cqi,29px); font-weight:680; letter-spacing:-0.03em; line-height:1; white-space:nowrap; font-variant-numeric:tabular-nums; }
 .west-home-weather-details {
@@ -476,6 +482,27 @@
 .west-home-weather-extra { display: none !important; color: var(--ink-2); }
 @container (width >= 265px) {
   .west-home-weather-extra { display: inline-flex !important; }
+}
+@container (width >= 370px) {
+  [data-widget-h="2"] .west-home-weather[data-has-details="true"] {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: 'place place' 'current details';
+    grid-template-rows: auto 1fr;
+    align-items: center;
+    column-gap: 13px;
+  }
+  [data-widget-h="2"] .west-home-weather[data-has-details="true"] > header { grid-area: place; }
+  [data-widget-h="2"] .west-home-weather[data-has-details="true"] > .west-home-weather-current { grid-area: current; }
+  [data-widget-h="2"] .west-home-weather[data-has-details="true"] > .west-home-weather-details {
+    grid-area: details;
+    align-self: stretch;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    border-top: 0;
+    border-inline-start: 1px solid var(--line-soft);
+    padding: 0 0 0 13px;
+    max-width: min(58cqi, 280px);
+  }
 }
 .west-home-weather-forecast { align-items:stretch; gap:4px; }
 .west-home-weather-forecast > span { display:grid; justify-items:center; gap:2px; flex:1; min-width:0; border-top:1px solid var(--line-soft); padding-top:4px; }
