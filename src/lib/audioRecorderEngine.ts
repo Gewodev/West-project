@@ -112,7 +112,7 @@ export function alignSegmentWords(seg: TranscriptSegment): WordTiming[] {
       }
       prevStart = ws;
       out.push({
-        text: w.text || tokens[i],
+        text: tokens[i],
         startSec: Math.max(start, ws),
         endSec: Math.max(Math.max(start, ws) + 0.04, Math.min(end, we)),
       });
@@ -501,4 +501,34 @@ export function exportTranscriptSrt(segments: TranscriptSegment[]): string {
       return `${idx + 1}\n${start} --> ${end}\n${seg.text.trim()}\n`;
     })
     .join('\n');
+}
+export async function requestRecorderMicrophone(deviceId?: string): Promise<MediaStream> {
+  try {
+    return await navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+        channelCount: { ideal: 1 },
+        ...(deviceId && deviceId !== 'default' ? { deviceId: { ideal: deviceId } } : {}),
+      },
+    });
+  } catch (error) {
+    if (error instanceof DOMException && (error.name === 'NotAllowedError' || error.name === 'SecurityError')) {
+      throw error;
+    }
+    return navigator.mediaDevices.getUserMedia({ audio: true });
+  }
+}
+
+export function recorderBlobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(reader.error);
+    reader.onload = () => {
+      if (typeof reader.result === 'string' && reader.result) resolve(reader.result);
+      else reject(new Error('El audio grabado quedó vacío.'));
+    };
+    reader.readAsDataURL(blob);
+  });
 }

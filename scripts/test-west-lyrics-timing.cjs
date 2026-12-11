@@ -9,7 +9,7 @@ async function main() {
     await page.route(base + '/__lyrics_test', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Lyrics timing</title>' }));
     await page.goto(base + '/__lyrics_test');
     const data = await page.evaluate(async () => {
-      const { parseLrc, parseLyricsPlusPayload, scoreLyricsCandidate } = await import('/src/lib/lyrics.ts');
+      const { parseLrc, parseLyricsPlusPayload, scoreLyricsCandidate, lyricsCacheMatches } = await import('/src/lib/lyrics.ts');
       const { buildLyricSweep, buildDirectWordTimings, computeAutoIntroAlignment, detectLyricGap, lyricSweepProgress } = await import('/src/lib/lyricsTiming.ts');
       const lines = parseLrc('[00:05.00][00:30.00]<00:05.20>Hola <00:05.45>mundo<00:06.15>\n[00:42.00]<00:42.10>Adiós<00:42.70>');
       const exact = buildLyricSweep(lines[0], lines[1].time);
@@ -68,6 +68,17 @@ async function main() {
         duration: 185,
         syncedLyrics: '[00:05.00]<00:05.10>Hola\n[00:60.00]<00:60.10>Medio\n[02:45.00]<02:45.10>Final',
       }, 'Song', 'Artist', 180);
+      const suspicious = (trackName, artistName, duration, targetDuration) => scoreLyricsCandidate({
+        trackName, artistName, duration,
+        syncedLyrics: '[00:05.00]Primera frase\n[01:20.00]Segunda frase\n[02:45.00]Final',
+      }, trackName, artistName, targetDuration);
+      const wrongRecordingScores = [
+        suspicious('Es un secreto', 'Plan B', 216, 212),
+        suspicious('Te Amo', 'Piso 21', 213, 209),
+        suspicious('Drogada en Brasil', 'Ozcar Horna', 330, 327),
+      ];
+      const wrongCache = lyricsCacheMatches('["Es un secreto","Plan B",216]', { recordingDuration: 216 }, 'Es un secreto', 'Plan B', 212);
+      const lineOnlySweep = buildLyricSweep({ time: 8, text: 'Vuelvo a casa.' }, 16);
 
       // Auto intro alignment
       const alignOk = computeAutoIntroAlignment(10.1, [{ time: 8.0, text: 'A' }, { time: 140.0, text: 'Z' }], 180);
@@ -91,6 +102,9 @@ async function main() {
         scoreOverflow,
         scoreExactLine,
         scoreDriftedWord,
+        wrongRecordingScores,
+        wrongCache,
+        lineOnlySweep,
         alignOk,
         alignOutOfBounds,
       };
@@ -106,6 +120,9 @@ async function main() {
     assert.equal(data.scoreVariant, 0, 'Variante Live debe rechazarse frente al audio de estudio');
     assert.equal(data.scoreOverflow, 0, 'Letra que excede duration + 2s pertenece a otro audio');
     assert.ok(data.scoreExactLine > data.scoreDriftedWord, `Coincidencia exacta de duración (${data.scoreExactLine}) debe superar corte desfasado (${data.scoreDriftedWord})`);
+    assert.deepEqual(data.wrongRecordingScores, [0, 0, 0]);
+    assert.equal(data.wrongCache, false);
+    assert.deepEqual(data.lineOnlySweep, [{ start: 8, end: 8, from: 0, to: 1 }]);
     assert.equal(data.alignOk, 2.1);
     assert.equal(data.alignOutOfBounds, 0);
     assert.equal(data.lines[0].endTime, 6.15);

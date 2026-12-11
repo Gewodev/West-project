@@ -21,6 +21,7 @@ import {
   saveActiveScheduleImageRef,
   setActiveScheduleProfile,
   type ParsedScheduleImportResult,
+  type ScheduleImportMode,
   type ScheduleStoreState,
 } from '../../../lib/scheduleProfiles';
 
@@ -41,6 +42,7 @@ export interface ScheduleClass {
   teacher?: string;
   color: string;
   type?: 'class' | 'break' | 'meal';
+  source?: { profileId: string; blockId: string };
 }
 
 interface ScheduleBuilderProps {
@@ -216,16 +218,24 @@ export default function ScheduleBuilder({
     }
   };
 
-  const confirmAiPreview = (createMissingCourses: boolean) => {
+  const confirmAiPreview = (createMissingCourses: boolean, courseAssignments: Record<string, string>, targetProfileId: string, mode: ScheduleImportMode) => {
     if (!aiPreview) return;
-    const applied = applyScheduleImportWithCourses(aiPreview.parsed, {
-      createMissingCourses,
-      fallbackProfileName: aiPreview.fallbackName,
-      addCourse,
-    });
-    setAiPreview(null);
-    const coursesNote = applied.createdCourseCount > 0 ? ` y ${applied.createdCourseCount} cursos nuevos` : '';
-    toast.success(`Horario generado (${applied.blocks.length} bloques${coursesNote} sincronizados con Inicio y Ajustes)`);
+    try {
+      const applied = applyScheduleImportWithCourses(aiPreview.parsed, {
+        createMissingCourses,
+        fallbackProfileName: aiPreview.fallbackName,
+        courses,
+        courseAssignments,
+        addCourse,
+        targetProfileId,
+        mode,
+      });
+      setAiPreview(null);
+      const coursesNote = applied.createdCourseCount > 0 ? ` y ${applied.createdCourseCount} cursos nuevos` : '';
+      toast.success(applied.blocks.length ? `Horario importado (${applied.blocks.length} bloques${coursesNote})` : 'Estos bloques ya están en el horario.');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'No se pudo importar el horario.');
+    }
   };
 
   const commitTitle = () => {
@@ -349,6 +359,8 @@ export default function ScheduleBuilder({
         <ScheduleImportPreviewModal
           parsed={aiPreview.parsed}
           fallbackName={aiPreview.fallbackName}
+          courses={courses}
+          store={scheduleStore}
           onCancel={() => setAiPreview(null)}
           onConfirm={confirmAiPreview}
         />

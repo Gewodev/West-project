@@ -73,17 +73,18 @@ export function setAudioSoundProfile(preset: AudioSoundPreset, normalize: boolea
   activeEntries.forEach(applyDspToEntry);
 }
 
-function canSafelyAnalyse(audio: HTMLMediaElement): boolean {
-  if (audio.crossOrigin === 'anonymous') return true;
-  const src = audio.currentSrc || audio.src || '';
-  if (!src) return false;
+export function isLocalAudioSource(src: string): boolean {
   // Never create a MediaElementAudioSourceNode on cross-origin HTTP streams lacking ACAO,
   // because WebAudio silences non-CORS media elements. Local/blob/asset URLs are always safe.
-  return /^(?:blob:|data:|asset:|file:|https?:\/\/(?:asset\.localhost|127\.0\.0\.1|localhost))/i.test(src);
+  if (/^(?:blob:|data:|asset:|file:)/i.test(src)) return true;
+  try {
+    const url = new URL(src, window.location.href);
+    return !!src && (url.origin === window.location.origin || url.hostname === 'asset.localhost');
+  } catch { return false; }
 }
 
 function getAttached(audio: HTMLMediaElement): AttachedAudio | null {
-  if (failedSet.has(audio) || !canSafelyAnalyse(audio)) return null;
+  if (failedSet.has(audio) || !(audio.crossOrigin === 'anonymous' || isLocalAudioSource(audio.currentSrc || audio.src))) return null;
   const existing = attachedMap.get(audio);
   if (existing) {
     if (existing.ctx.state === 'suspended') {

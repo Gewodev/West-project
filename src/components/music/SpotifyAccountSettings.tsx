@@ -12,24 +12,17 @@ import {
 } from '../../lib/spotifyAccount';
 import './youtube-account.css';
 
+const DEFAULT_SPOTIFY_CLIENT_ID = '4169a063370e40cbbc7ebc85ac18ecde';
+
 export function SpotifyBrandMark({ size = 18 }: { size?: number }) {
   return (
-    <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden="true" style={{ flexShrink: 0 }}>
-      <circle cx="12" cy="12" r="11.5" fill="#1DB954" />
-      <path
-        d="M7.2 9.4c3.4-1 7-.7 10 .8M8 12.6c2.7-.8 5.6-.6 8.1.7M8.8 15.6c2.1-.6 4.4-.4 6.3.6"
-        fill="none"
-        stroke="#0a0d12"
-        strokeWidth="1.6"
-        strokeLinecap="round"
-      />
-    </svg>
+    <span className="west-spotify-mark" aria-hidden="true" style={{ '--spotify-mark-size': `${Math.max(size, 21)}px` } as React.CSSProperties} />
   );
 }
 
 export default function SpotifyAccountSettings({ compact = false }: { compact?: boolean }) {
   const sp = useSpotifyAccount();
-  const [clientId, setClientId] = useState(sp.clientId || '');
+  const [clientId, setClientId] = useState(sp.clientId || DEFAULT_SPOTIFY_CLIENT_ID);
   const [busy, setBusy] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -107,8 +100,8 @@ export default function SpotifyAccountSettings({ compact = false }: { compact?: 
         </h3>
         <p>
           {sp.connected
-            ? `${sp.displayName || 'Spotify conectado'}${sp.product ? ` · ${sp.product}` : ''} · Lectura oficial de tus listas, Me gusta e ISRC`
-            : 'Conecta tu propia app de Spotify Developer mediante PKCE sin exponer contraseñas ni cookies privadas.'}
+            ? `${sp.displayName || 'Spotify conectado'}${sp.product ? ` · ${sp.product}` : ''} · Lectura oficial de listas, Me gusta e ISRC + Puente Windows`
+            : 'Conecta tu app de Spotify Developer mediante PKCE (sin guardar secretos en el cliente) o usa enlaces y la sesión de Spotify Escritorio en Windows.'}
         </p>
       </div>
 
@@ -130,20 +123,20 @@ export default function SpotifyAccountSettings({ compact = false }: { compact?: 
                 onChange={e => setClientId(e.target.value)}
               />
             </label>
-            <button type="button" className="btn-secondary" disabled={busy || !clientId.trim()} onClick={() => void handleSaveId()}>
+            <button type="button" className="btn-secondary west-spotify-nowrap-btn" disabled={busy || !clientId.trim()} onClick={() => void handleSaveId()}>
               Guardar ID
             </button>
           </div>
           <div className="west-spotify-redirect-row">
             <span>URI de redirección autorizada:</span>
             <code>{sp.redirectUri}</code>
-            <button type="button" className="btn-ghost" onClick={() => void handleCopyRedirect()} title="Copiar URI de redirección">
+            <button type="button" className="btn-ghost west-spotify-nowrap-btn" onClick={() => void handleCopyRedirect()} title="Copiar URI de redirección">
               {copied ? <Check size={13} /> : <Copy size={13} />}
               <span>{copied ? 'Copiada' : 'Copiar'}</span>
             </button>
             <button
               type="button"
-              className="btn-ghost"
+              className="btn-ghost west-spotify-nowrap-btn"
               onClick={() => {
                 const url = 'https://developer.spotify.com/dashboard';
                 if (isTauri()) void openUrl(url).catch(() => {});
@@ -162,16 +155,17 @@ export default function SpotifyAccountSettings({ compact = false }: { compact?: 
           <>
             <button
               type="button"
-              className={compact ? 'btn-secondary' : 'btn-primary'}
+              className={`${compact ? 'btn-secondary' : 'btn-primary'} west-spotify-nowrap-btn`}
               disabled={busy || (!clientId.trim() && !sp.clientId)}
               onClick={() => void handleConnect()}
             >
-              {authBusy ? 'Esperando a Spotify…' : 'Conectar con Spotify'}
+              <SpotifyBrandMark size={15} />
+              <span>{authBusy ? 'Esperando a Spotify…' : 'Conectar con Spotify'}</span>
             </button>
             {authBusy && (
               <button
                 type="button"
-                className="btn-ghost"
+                className="btn-ghost west-spotify-nowrap-btn"
                 onClick={() => {
                   void cancelSpotifyConnect();
                   setBusy(false);
@@ -186,7 +180,7 @@ export default function SpotifyAccountSettings({ compact = false }: { compact?: 
           <>
             {compact && <span className="west-yt-connected-pill">Conectado</span>}
             {!compact && (
-              <button type="button" className="btn-secondary" disabled={busy} onClick={() => void handleDisconnect()}>
+              <button type="button" className="btn-secondary west-spotify-nowrap-btn" disabled={busy} onClick={() => void handleDisconnect()}>
                 Desconectar Spotify
               </button>
             )}

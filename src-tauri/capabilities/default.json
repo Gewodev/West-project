@@ -40,6 +40,17 @@
     "dialog:allow-save",
     "opener:default",
     {
+      "identifier": "opener:allow-open-url",
+      "allow": [
+        { "url": "spotify:track:*" },
+        { "url": "spotify:playlist:*" },
+        { "url": "spotify:album:*" },
+        { "url": "spotify:artist:*" },
+        { "url": "spotify:episode:*" },
+        { "url": "spotify:show:*" }
+      ]
+    },
+    {
       "identifier": "opener:allow-open-path",
       "allow": [
         {

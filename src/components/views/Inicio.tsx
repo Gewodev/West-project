@@ -17,7 +17,7 @@ import {
   Wind, CalendarClock, Play, Pause, SkipBack, SkipForward,
   ArrowUpRight, Check, Droplets, Plus, Clock, TrendingUp,
   Grid2X2, RotateCcw, BookOpen, CheckCircle2, Zap, Send,
-  SlidersHorizontal, Calendar, Activity, Dumbbell, Sparkles, Mic, Hourglass, MapPin,
+  SlidersHorizontal, Calendar, Dumbbell, Sparkles, Mic, Hourglass, MapPin,
 } from 'lucide-react';
 import { format, subDays, subWeeks, addDays, addWeeks, startOfWeek, parseISO, differenceInCalendarDays } from 'date-fns';
 import { loadPlanner, peekPlanner, PLANNER_CHANGED } from '../../lib/plannerStore';
@@ -1889,9 +1889,13 @@ export default function Inicio() {
       const visibleSlots = slots.slice(first, first + maxSlots);
       const openSchedule = () => openScheduleEditor(setNavigateTo);
       const freeTime = resolveFreeTimeTemporality(profile, ct);
+      const scheduleBackdrop = anchor?.coverImage || (!visibleSlots.length ? freeTime.coverImage : undefined);
 
       return (
-        <section className="west-home-schedule" aria-label="Horario de hoy">
+        <section className="west-home-schedule" aria-label="Horario de hoy" data-section-cover={Boolean(scheduleBackdrop) || undefined}>
+          {scheduleBackdrop && <span className="west-home-schedule-cover west-home-schedule-cover-full" style={{
+            backgroundImage: `url(${JSON.stringify(scheduleBackdrop)})`,
+          }} aria-hidden="true" />}
           <header className="west-home-schedule-head">
             <div>
               <h2>
@@ -1932,6 +1936,7 @@ export default function Inicio() {
                 return (
                   <button type="button" key={slot.id} className="west-home-schedule-slot unstyled-btn" data-live={live}
                     data-next={slot === nextSlot || undefined}
+                    data-has-cover={Boolean(slot.coverImage) || undefined}
                     style={{ '--slot-color': slot.color, '--slot-progress': `${progressPct.toFixed(2)}%` } as React.CSSProperties} title={slot.title}
                     onClick={() => slot.courseId && navigateToCourse ? navigateToCourse(slot.courseId) : openSchedule()}>
                     {live && duration > 0 && <span className="west-home-schedule-fill" aria-hidden="true" />}
@@ -1962,7 +1967,7 @@ export default function Inicio() {
                     ) : (
                       h > 2 && <small>{slot.sub}</small>
                     )}
-                    {slot.coverImage && widgetPx >= 430 && <span className="west-home-schedule-cover" style={{
+                    {slot.coverImage && slot.coverImage !== scheduleBackdrop && <span className="west-home-schedule-cover" style={{
                       backgroundImage: `url(${JSON.stringify(slot.coverImage)})`,
                     }} aria-hidden="true" />}
                   </button>
@@ -1970,12 +1975,9 @@ export default function Inicio() {
               })}
             </div>
           ) : (
-            <div className="west-home-schedule-empty">
+            <div className="west-home-schedule-empty" data-has-cover={Boolean(freeTime.coverImage) || undefined}>
               <strong>{freeTime.period}</strong>
               <small>{savedScheduleImagesCount > 0 ? 'Hay horarios guardados' : freeTime.message}</small>
-              {freeTime.coverImage && widgetPx >= 430 && <span className="west-home-schedule-cover" style={{
-                backgroundImage: `url(${JSON.stringify(freeTime.coverImage)})`,
-              }} aria-hidden="true" />}
             </div>
           )}
         </section>
@@ -2203,6 +2205,8 @@ export default function Inicio() {
               const durLabel = formatDurationLabel(t.estimatedMinutes);
               const accent = t.courseColor || 'var(--accent)';
 
+              const taskStatusKey = t.status === 'progreso' ? 'progreso' : 'inicio';
+
               if (isCompactCard) {
                 return (
                   <div
@@ -2210,7 +2214,9 @@ export default function Inicio() {
                     role="button"
                     tabIndex={0}
                     className="west-frame-task-row"
-                    style={{ padding: '9px 11px', gap: 6, flexDirection: 'row', alignItems: 'center' }}
+                    data-course-block="true"
+                    data-task-status={taskStatusKey}
+                    style={{ '--task-course': accent, padding: '9px 11px', gap: 6, flexDirection: 'row', alignItems: 'center' } as React.CSSProperties}
                     onClick={() => {
                       setFocusedTaskId?.(t.id);
                       setNavigateTo?.('tareas');
@@ -2226,7 +2232,8 @@ export default function Inicio() {
                     <button
                       type="button"
                       className="unstyled-btn west-frame-task-check"
-                      style={{ borderColor: accent, width: 17, height: 17, borderRadius: 5 }}
+                      data-task-status={taskStatusKey}
+                      style={{ width: 17, height: 17, borderRadius: 5 }}
                       aria-label={`Completar ${t.title}`}
                       title="Marcar como completada"
                       onClick={e => {
@@ -2245,6 +2252,7 @@ export default function Inicio() {
                         <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                           {t.course || 'General'}
                         </span>
+                        <span>· {taskStatusKey === 'progreso' ? 'En progreso' : 'Sin iniciar'}</span>
                       </div>
                     </div>
                     <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
@@ -2279,6 +2287,9 @@ export default function Inicio() {
                   role="button"
                   tabIndex={0}
                   className="west-frame-task-row"
+                  data-course-block="true"
+                  data-task-status={taskStatusKey}
+                  style={{ '--task-course': accent } as React.CSSProperties}
                   onClick={() => {
                     setFocusedTaskId?.(t.id);
                     setNavigateTo?.('tareas');
@@ -2293,7 +2304,15 @@ export default function Inicio() {
                 >
                   <div className="west-frame-task-top">
                     <div className="west-frame-task-info">
-                      <span className="west-frame-task-course">{t.course || 'General'}</span>
+                      <div className="west-frame-task-badges">
+                        <span className="west-frame-task-course">
+                          <span className="west-frame-prio-dot" style={{ background: accent }} />
+                          {t.course || 'General'}
+                        </span>
+                        <span className="west-frame-task-status" data-status={taskStatusKey}>
+                          {taskStatusKey === 'progreso' ? 'En progreso' : 'Sin iniciar'}
+                        </span>
+                      </div>
                       <div className="west-frame-task-title">{t.title}</div>
                       <div className="west-frame-task-meta">
                         {due && (
@@ -2317,6 +2336,7 @@ export default function Inicio() {
                     <button
                       type="button"
                       className="unstyled-btn west-frame-task-check"
+                      data-task-status={taskStatusKey}
                       aria-label={`Completar ${t.title}`}
                       title="Marcar como completada"
                       onClick={e => {
@@ -2408,6 +2428,12 @@ export default function Inicio() {
       const dayLetters = ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
       const weekTotalMin = Math.round(weeklyRhythm.totalSec / 60);
       const todayStudyMin = Math.round(dailyStudyTime / 60);
+      const todayStudyLabel = dailyStudyTime > 0 && dailyStudyTime < 60
+        ? `${Math.round(dailyStudyTime)} s`
+        : `${todayStudyMin} min`;
+      const weekTotalLabel = weeklyRhythm.totalSec > 0 && weeklyRhythm.totalSec < 60
+        ? `${Math.round(weeklyRhythm.totalSec)} s`
+        : `${weekTotalMin} min`;
       const rangeOptions: { value: HeatmapMonths; label: string }[] = [
         { value: 2, label: '2m' },
         { value: 4, label: '4m' },
@@ -2494,7 +2520,7 @@ export default function Inicio() {
           {!isShortMap && (
             <div className="west-home-activity-foot">
               <span className="west-home-activity-summary">
-                Hoy: <strong>{todayStudyMin} min</strong> · Sem: {weekTotalMin} min · {weeklyRhythm.activeDays}/7 d
+                Hoy: <strong>{todayStudyLabel}</strong> · Sem: {weekTotalLabel} · {weeklyRhythm.activeDays}/7 d
               </span>
               <div className="west-home-activity-legend" aria-hidden="true">
                 <span>Menos</span>
@@ -2841,23 +2867,21 @@ export default function Inicio() {
     if (id === 'pulso_dia') {
       const todayKey = format(ct, 'yyyy-MM-dd');
       const doneMin = Math.floor(dailyStudyTime / 60);
+      const studyDisplay = dailyStudyTime > 0 && dailyStudyTime < 60
+        ? `${dailyStudyTime}s`
+        : `${doneMin}m`;
       const completedToday = tasks.filter(t => t.status === 'completado' && String(t.completedAt || '').startsWith(todayKey)).length;
       const activeHabits = habits.filter(hb => !hb.isArchived);
       const habitsDone = activeHabits.filter(hb => (hb.completedOn || []).includes(todayKey)).length;
       const classesToday = scheduleData.slots.length;
       const metrics = [
-        { label: 'Estudio', value: `${doneMin}m`, sub: `Meta ${dailyGoalMinutes}m`, color: 'var(--accent)', nav: 'estudio' },
+        { label: 'Estudio', value: studyDisplay, sub: `Meta ${dailyGoalMinutes}m`, color: 'var(--accent)', nav: 'estudio' },
         { label: 'Tareas', value: `${completedToday}/${completedToday + activeTasks.length}`, sub: `${activeTasks.length} pend.`, color: '#10B981', nav: 'tareas' },
         { label: 'Clases hoy', value: String(classesToday), sub: classesToday > 0 ? 'En horario' : 'Día libre', color: '#3B82F6', nav: 'planificacion' },
         { label: 'Hábitos', value: activeHabits.length ? `${Math.round((habitsDone / activeHabits.length) * 100)}%` : '—', sub: `${habitsDone}/${activeHabits.length}`, color: '#F59E0B', nav: 'planificacion' },
       ];
       return (
         <div className="west-home-pulse">
-          <div className="west-frame-card-head">
-            <span className="west-bento-label" style={{ letterSpacing: '0.07em', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-              <Activity size={11} style={{ color: 'var(--accent)' }} /> PULSO DEL DÍA
-            </span>
-          </div>
           <div className="west-home-pulse-grid" data-narrow={widgetPx < 360 || undefined}>
             {metrics.map(m => (
               <button

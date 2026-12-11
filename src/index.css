@@ -1754,7 +1754,15 @@ h6,
    Reduce SOLO el coste real de render: elimina blur/backdrop (GPU) en toda la app
    y pausa las animaciones decorativas únicamente en la barra del reproductor.
    Nada más se toca: toda la interfaz y la funcionalidad quedan intactas. */
-body.owa-resource-saver [style*="backdrop-filter"] {
+body.owa-resource-saver [style*="backdrop-filter"],
+:root[data-perf-tier="fluid"] [style*="backdrop-filter"] {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+:root[data-perf-tier="fluid"] .bento-card,
+:root[data-perf-tier="fluid"] .notes-modal-overlay,
+:root[data-perf-tier="fluid"] .notes-context-menu,
+:root[data-perf-tier="fluid"] .aether-glass-card {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }

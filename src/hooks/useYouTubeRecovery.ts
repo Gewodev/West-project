@@ -7,12 +7,15 @@ import {recoverYouTubeRecording,rememberDirectStream} from '../lib/youtubePlayba
 import {musicConnection} from '../lib/musicNetwork';
 import {clearLiveAudioQuality,getStreamAudioQuality,setLiveAudioQuality} from '../lib/audioQualityState';
 type StreamAudioResult={url:string;codec?:string;bitrateKbps?:number;sampleRateHz?:number;itag?:number;qualityLabel?:string};
-type Options={track?:Track;getTrack?:()=>Track|undefined;url:string|null;onUrl:(url:string)=>void;onDirectStream?:(streamUrl:string,track:Track)=>Promise<boolean>|boolean|void;onStop:()=>void;onNotice:(text:string)=>void;onFallback?:()=>boolean};
+type Options={track?:Track;getTrack?:()=>Track|undefined;url:string|null;onUrl:(url:string)=>void;onDirectStream?:(streamUrl:string,track:Track)=>Promise<boolean>|boolean|void;onTryEmbed?:(url:string)=>void;onStop:()=>void;onNotice:(text:string)=>void;onFallback?:()=>boolean};
 export function useYouTubeRecovery(options:Options){
  const current=useRef(options);current.current=options;const trackId=options.getTrack?.()?.id ?? options.track?.id;
- const [generation,setGeneration]=useState(0),failed=useRef(new Set<string>()),retried=useRef(new Set<string>()),directTried=useRef(new Set<string>()),activeDirectUrl=useRef<string|null>(null),job=useRef<AbortController|null>(null),timer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
- useEffect(()=>{failed.current.clear();retried.current.clear();directTried.current.clear();},[trackId]);
- useEffect(()=>()=>{job.current?.abort();job.current=null;activeDirectUrl.current=null;clearTimeout(timer.current);timer.current=undefined;clearLiveAudioQuality(trackId);},[trackId,options.url]);
+ const [generation,setGeneration]=useState(0),failed=useRef(new Set<string>()),retried=useRef(new Set<string>()),directTried=useRef(new Set<string>()),embedTried=useRef(new Set<string>()),activeDirectUrl=useRef<string|null>(null),job=useRef<AbortController|null>(null),timer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
+ useEffect(()=>{
+  failed.current.clear();retried.current.clear();directTried.current.clear();embedTried.current.clear();
+  return ()=>{if(trackId)clearLiveAudioQuality(trackId);};
+ },[trackId]);
+ useEffect(()=>()=>{job.current?.abort();job.current=null;activeDirectUrl.current=null;clearTimeout(timer.current);timer.current=undefined;},[trackId,options.url]);
 
  const resolveStreamInfo=useCallback(async(url:string,forceRefresh:boolean):Promise<StreamAudioResult|null>=>{
   const net=musicConnection.getTransportOptions();
@@ -23,12 +26,13 @@ export function useYouTubeRecovery(options:Options){
    forceRefresh,
    quality:getStreamAudioQuality(),
   };
+  let timeout:ReturnType<typeof setTimeout>|undefined;
   try{
-   const info=await invoke<StreamAudioResult>('stream_youtube_audio_info',payload);
-   if(info?.url)return info;
-  }catch{/* fallback to plain stream command or mocked IPC */}
-  const fallbackUrl=await invoke<string>('stream_youtube_audio',payload).catch(()=>'');
-  return fallbackUrl?{url:fallbackUrl,codec:'Directo',bitrateKbps:0,sampleRateHz:48000,itag:0,qualityLabel:'Audio directo'}:null;
+   return await Promise.race([
+    invoke<StreamAudioResult>('stream_youtube_audio_info',payload).catch(()=>null),
+    new Promise<null>(resolve=>{timeout=setTimeout(()=>resolve(null),10000);}),
+   ]);
+  }finally{clearTimeout(timeout);}
  },[]);
 
  const resolveDirectStream=useCallback(async(url:string,videoId:string,liveTrack:Track,controller:AbortController,stillCurrent:()=>boolean,forceRefresh=false)=>{
@@ -38,6 +42,7 @@ export function useYouTubeRecovery(options:Options){
    if(controller.signal.aborted||!stillCurrent())return true;
    if(info?.url&&/^https?:\/\//i.test(info.url)){
     const played=await current.current.onDirectStream(info.url,liveTrack);
+    if(controller.signal.aborted||!stillCurrent())return true;
     if(played!==false){
      rememberDirectStream(videoId);
      if(info.qualityLabel){
@@ -58,6 +63,7 @@ export function useYouTubeRecovery(options:Options){
      if(controller.signal.aborted||!stillCurrent())return true;
      if(fresh?.url&&fresh.url!==info.url&&/^https?:\/\//i.test(fresh.url)){
       const replayed=await current.current.onDirectStream(fresh.url,liveTrack);
+      if(controller.signal.aborted||!stillCurrent())return true;
       if(replayed!==false){
        rememberDirectStream(videoId);
        if(fresh.qualityLabel){
@@ -97,6 +103,7 @@ export function useYouTubeRecovery(options:Options){
   const stop=(message?:string)=>{
    failed.current.delete(id);
    directTried.current.delete(id);
+   embedTried.current.delete(id);
    if(!stillCurrent())return;
    const handled=current.current.onFallback?.()===true;
    if(!handled)current.current.onStop();
@@ -115,6 +122,11 @@ export function useYouTubeRecovery(options:Options){
      const directOk=await resolveDirectStream(config.url,id,liveTrack,controller,stillCurrent,false);
      if(directOk)return;
     }
+    if(isTauri()&&config.url&&current.current.onTryEmbed&&!embedTried.current.has(id)&&!event.target){
+     embedTried.current.add(id);
+     current.current.onTryEmbed(config.url);
+     return;
+    }
     // Only mark recording unavailable if direct stream could not play it either.
     rememberUnavailableRecording(id,code);
     failed.current.add(id);
@@ -123,13 +135,6 @@ export function useYouTubeRecovery(options:Options){
      const altUrl=await recoverYouTubeRecording(liveTrack,failed.current,controller.signal);
      if(controller.signal.aborted||!stillCurrent())return;
      if(altUrl){
-      const altId=extractYouTubeId(altUrl);
-      // If original failed embed/player on desktop, try streaming the alternative copy directly too for instant reliable playback
-      if(isTauri()&&altId&&current.current.onDirectStream&&!directTried.current.has(altId)){
-       directTried.current.add(altId);
-       const altDirectOk=await resolveDirectStream(altUrl,altId,liveTrack,controller,stillCurrent,false);
-       if(altDirectOk)return;
-      }
       if(!controller.signal.aborted&&stillCurrent()){current.current.onUrl(altUrl);return;}
      }
     }

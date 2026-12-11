@@ -14,6 +14,7 @@ import { recorderSessionStore } from '../../lib/recorderSessionStore';
 import { fmtClock, useAppSlice } from '../../store/AppContext';
 import { usePluginsStore } from '../../lib/pluginsStore';
 import { transcribeVoiceAudioWithAi } from '../../lib/westAi';
+import { transcribeLocally } from '../../lib/localVoiceTranscription';
 import VoiceActionAgentModal from './VoiceActionAgentModal';
 import WestSelect from './WestSelect';
 import {
@@ -33,6 +34,7 @@ type TranscriptViewMode = 'timestamps' | 'flow';
 
 const VOICE_VIEW_MODE_KEY = 'west_recorder_view_mode_v1';
 const VOICE_WHISPER_MODEL_KEY = 'west_grabadora_whisper_model_v1';
+const MAX_WAVEFORM_DECODE_SECONDS = 300;
 
 interface WhisperModelInfo {
   id: string;
@@ -115,7 +117,7 @@ function buildSyntheticPeaks(seedStr: string, count = 112): number[] {
   return out;
 }
 
-function groupTranscriptIntoParagraphs(rawSegments: TranscriptSegment[], verbatim = false): TranscriptSegment[] {
+function groupTranscriptIntoParagraphs(rawSegments: TranscriptSegment[]): TranscriptSegment[] {
   const cleaned = rawSegments
     .map(s => ({
       startSec: Math.max(0, Number(s.startSec) || 0),
@@ -135,9 +137,7 @@ function groupTranscriptIntoParagraphs(rawSegments: TranscriptSegment[], verbati
     const span = seg.endSec - current.startSec;
     const combinedLen = current.text.length + 1 + seg.text.length;
     const endsCleanly = /[.!?…]$/.test(current.text);
-    const shouldBreak = verbatim
-      ? gap > 1.6 || (endsCleanly && (combinedLen > 260 || span > 24)) || combinedLen > 420
-      : gap > 1.8 || combinedLen > 280 || span > 26;
+    const shouldBreak = gap > 1.6 || (endsCleanly && (combinedLen > 260 || span > 24)) || combinedLen > 420;
 
     if (shouldBreak) {
       paragraphs.push(current);
@@ -153,31 +153,24 @@ function groupTranscriptIntoParagraphs(rawSegments: TranscriptSegment[], verbati
   }
   paragraphs.push(current);
 
-  if (verbatim) return paragraphs;
-  return paragraphs.map(p => {
-    const formatted = p.text.charAt(0).toUpperCase() + p.text.slice(1);
-    return {
-      ...p,
-      text: /[.!?…]$/.test(formatted) ? formatted : `${formatted}.`,
-    };
-  });
+  return paragraphs;
 }
 
 function buildFallbackSegments(text: string, durationSec: number): TranscriptSegment[] {
-  const clean = text.replace(/\s+/g, ' ').trim();
-  if (!clean) return [];
-  const sentences = clean.match(/[^.!?]+[.!?]*/g)?.map(s => s.trim()).filter(Boolean) || [clean];
   const groups: string[] = [];
-  let acc = '';
-  for (const s of sentences) {
-    if (acc && acc.length + s.length > 260) {
-      groups.push(acc);
-      acc = s;
-    } else {
-      acc = acc ? `${acc} ${s}` : s;
+  for (const paragraph of text.trim().split(/\r?\n\s*\r?\n/)) {
+    let current = '';
+    for (const word of paragraph.trim().split(/\s+/).filter(Boolean)) {
+      if (current && (current.length + word.length > 420 || (current.length >= 160 && /[.!?…]$/.test(current)))) {
+        groups.push(current);
+        current = word;
+      } else {
+        current = current ? `${current} ${word}` : word;
+      }
     }
+    if (current) groups.push(current);
   }
-  if (acc) groups.push(acc);
+  if (!groups.length) return [];
   const totalLen = Math.max(1, groups.reduce((n, g) => n + g.length, 0));
   const dur = Math.max(1, durationSec || 1);
   let cursor = 0;
@@ -230,6 +223,8 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
   );
   const recording = recSession.recording;
   const recordingPaused = recSession.paused;
+  const captureBlocked = recSession.starting || recSession.saving || recSession.savePending;
+  const captureStatus = recSession.saving ? 'Guardando grabación…' : recSession.starting ? 'Abriendo micrófono…' : null;
   const elapsedSec = recSession.elapsedSec;
   const liveDb = recSession.liveDb;
   const liveSpeaking = recSession.liveSpeaking;
@@ -278,10 +273,6 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
       return 'tiny';
     }
   });
-  const speechRecRef = useRef<any>(null);
-  const liveTranscriptSegsRef = useRef<TranscriptSegment[]>([]);
-  const liveTranscriptInterimRef = useRef<string>('');
-  const liveSegStartRef = useRef<number>(0);
   const [preparingModel, setPreparingModel] = useState<string | null>(null);
   const [prepareProgress, setPrepareProgress] = useState<WhisperPrepareProgress | null>(null);
   const [confirmDeleteClipId, setConfirmDeleteClipId] = useState<string | null>(null);
@@ -358,7 +349,6 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
     } catch (err) {
       const msg = typeof err === 'string' ? err : err instanceof Error ? err.message : 'No se pudo instalar el motor local.';
       toast.error(msg);
-      setTranscribeError(msg);
     } finally {
       setPreparingModel(null);
       setPrepareProgress(null);
@@ -366,7 +356,9 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
   };
 
   const [transcribingId, setTranscribingId] = useState<string | null>(null);
-  const [transcribeError, setTranscribeError] = useState<string | null>(null);
+  const [transcribeError, setTranscribeError] = useState<{ clipId: string; engine: 'local' | 'gemini'; message: string; model?: string | null } | null>(null);
+  const activeTranscriptionRef = useRef<AbortController | null>(null);
+  useEffect(() => () => activeTranscriptionRef.current?.abort(), []);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [savedFeedbackId, setSavedFeedbackId] = useState<string | null>(null);
   const [titleDraft, setTitleDraft] = useState('');
@@ -462,8 +454,8 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
     setAudioDuration(selectedClip?.durationSec || 0);
     setCurrentTime(0);
     setIsPlaying(false);
-    setTranscribeError(null);
     setTranscriptQuery('');
+    setEditingSegIdx(null);
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current = null;
@@ -514,7 +506,7 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
       setSpeechRegions([]);
     }
 
-    if (!selectedAudio) return;
+    if (!selectedAudio || selectedClip.durationSec > MAX_WAVEFORM_DECODE_SECONDS) return;
     let cancelled = false;
     (async () => {
       let ctx: AudioContext | null = null;
@@ -529,8 +521,8 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
         const bin = atob(b64);
         const bytes = new Uint8Array(bin.length);
         for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-        ctx = new AudioCtx();
-        const decoded = await ctx.decodeAudioData(bytes.buffer.slice(0));
+        ctx = new AudioCtx({ sampleRate: 16000 });
+        const decoded = await ctx.decodeAudioData(bytes.buffer);
         if (cancelled) return;
         const analysis = analyzeDecodedBuffer(decoded, 112);
         analysisCacheRef.current.set(selectedClip.id, {
@@ -932,14 +924,14 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
   }, []);
 
   useEffect(() => {
-    if (!recording || recordingPaused) {
+    if (!recording || recordingPaused || recSession.saving) {
       detachCaptureCanvasLoop();
       return;
     }
     const chain = recorderSessionStore.getCaptureChain();
     if (chain) startCaptureLoop(chain);
     return () => detachCaptureCanvasLoop();
-  }, [recording, recordingPaused, startCaptureLoop, detachCaptureCanvasLoop]);
+  }, [recording, recordingPaused, recSession.saving, startCaptureLoop, detachCaptureCanvasLoop]);
 
   const addLiveBookmark = useCallback(() => {
     recorderSessionStore.addBookmark();
@@ -1157,6 +1149,7 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || (e.target instanceof HTMLElement && e.target.closest('[role="dialog"]'))) return;
       if (enableShortcut && e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'f') {
         e.preventDefault();
         if (recording) stopRecording();
@@ -1167,6 +1160,7 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
       const tag = target?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === ' ' && target?.closest('button, a')) return;
 
       if (recording && e.key.toLowerCase() === 'm') {
         e.preventDefault();
@@ -1252,162 +1246,69 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
     }
   };
 
-  const handleTranscribeDetailed = async (clip: VoiceClipMeta) => {
-    if (transcribingId || !selectedAudio) return;
+  const handleTranscribe = async (clip: VoiceClipMeta, engine: 'local' | 'gemini', retryModel?: string | null) => {
+    if (activeTranscriptionRef.current || !selectedAudio) return;
+    const controller = new AbortController();
+    activeTranscriptionRef.current = controller;
     setTranscribingId(clip.id);
     setTranscribeError(null);
+    let model = retryModel;
     try {
-      const hasTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
-      if (!hasTauri) {
-        throw new Error('La transcripción local requiere la aplicación de escritorio West.');
-      }
-      const commaIdx = selectedAudio.indexOf(',');
-      const audioBase64 = commaIdx >= 0 ? selectedAudio.slice(commaIdx + 1) : selectedAudio;
-      if (!audioBase64) throw new Error('Audio vacío o corrupto.');
-
-      const makeReqId = () =>
-        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-          ? crypto.randomUUID()
-          : '00000000-0000-4000-8000-' + String(Date.now()).padStart(12, '0').slice(-12);
-
-      const { invoke } = await import('@tauri-apps/api/core');
-
-      // Refresh live status of the local Whisper engine before running
-      let liveStatus = whisperStatus;
-      try {
-        const fresh = await invoke<WhisperAsrStatus>('whisper_asr_status');
-        if (fresh && Array.isArray(fresh.models)) {
-          liveStatus = fresh;
-          setWhisperStatus(fresh);
-        }
-      } catch { /* ignore */ }
-
-      const preferredModel = liveStatus.installedModels.includes(selectedWhisperModel)
-        ? selectedWhisperModel
-        : liveStatus.activeModel;
-
-      let res: { text?: string; segments?: TranscriptSegment[]; language?: string; engine?: string };
-
-      if (liveStatus.binaryReady && preferredModel) {
-        res = await invoke<{ text?: string; segments?: TranscriptSegment[]; language?: string; engine?: string }>(
-          'whisper_local_transcribe',
-          { requestId: makeReqId(), audioBase64, modelId: preferredModel }
-        );
-      } else {
-        // Fallback to local Moonshine ES if already installed; otherwise auto-prepare ultra-light Whisper Tiny (~31 MB) inline
-        try {
-          res = await invoke<{ text?: string; segments?: TranscriptSegment[]; language?: string; engine?: string }>(
-            'charvis_local_transcribe',
-            { requestId: makeReqId(), audioBase64 }
-          );
-        } catch {
-          const autoModel = 'tiny';
-          setPreparingModel(autoModel);
-          setPrepareProgress({
-            stage: 'binary',
-            modelId: autoModel,
-            percent: 4,
-            downloadedBytes: 0,
-            totalBytes: 0,
-            message: 'Preparando motor ligero de voz (~31 MB)…',
-          });
-          toast('Preparando motor ligero (~31 MB) para transcribir…', { duration: 3500 });
-          try {
-            const prepared = await invoke<WhisperAsrStatus>('whisper_asr_prepare', { modelId: autoModel });
-            if (prepared && Array.isArray(prepared.models)) {
-              setWhisperStatus(prepared);
-              setSelectedWhisperModel(autoModel);
-            }
-          } catch (prepErr) {
+      let result;
+      if (engine === 'local') {
+        if (!('__TAURI_INTERNALS__' in window)) throw new Error('La transcripción local requiere West de escritorio.');
+        if (model === undefined) {
+          const { invoke } = await import('@tauri-apps/api/core');
+          const status = await invoke<WhisperAsrStatus>('whisper_asr_status').catch(() => null) ?? whisperStatus;
+          if (Array.isArray(status.models)) setWhisperStatus(status);
+          const preferredModel = status.installedModels.includes(selectedWhisperModel)
+            ? selectedWhisperModel
+            : status.activeModel;
+          if (!(status.binaryReady && preferredModel) && clip.durationSec > 900) {
             setShowEnginePanel(true);
-            throw prepErr instanceof Error
-              ? prepErr
-              : new Error(typeof prepErr === 'string' ? prepErr : 'No se pudo preparar el motor ligero de transcripción.');
-          } finally {
-            setPreparingModel(null);
-            setPrepareProgress(null);
+            throw new Error('Prepara un modelo Whisper en Motor local para transcribir grabaciones de más de 15 minutos.');
           }
-          res = await invoke<{ text?: string; segments?: TranscriptSegment[]; language?: string; engine?: string }>(
-            'whisper_local_transcribe',
-            { requestId: makeReqId(), audioBase64, modelId: autoModel }
-          );
+          model = status.binaryReady ? preferredModel : null;
+        }
+        result = await transcribeLocally(selectedAudio, model ?? undefined, controller.signal);
+      } else {
+        result = { text: await transcribeVoiceAudioWithAi(selectedAudio), language: 'es', engine: 'gemini' };
+      }
+      if (controller.signal.aborted) return;
+      const rawText = result.text?.trim() || '';
+      const paragraphs = groupTranscriptIntoParagraphs(result.segments || []);
+      const segments = paragraphs.length ? paragraphs : buildFallbackSegments(rawText, clip.durationSec);
+      if (!segments.length) throw new Error('No se detectó voz reconocible en esta grabación.');
+
+      const saved = await updateVoiceClips(prev => prev.map(item => item.id === clip.id
+        ? {
+            ...item,
+            transcriptSegments: segments,
+            transcriptText: segments.map(p => `[${formatClock(p.startSec)}] ${p.text}`).join('\n\n'),
+            transcriptUpdatedAt: new Date().toISOString(),
+            transcriptLanguage: result.language || 'es',
+            transcriptEngine: result.engine || 'local-offline',
+          }
+        : item));
+      if (!controller.signal.aborted) {
+        setClips(saved);
+        if (saved.some(item => item.id === clip.id)) {
+          toast.success(engine === 'local' ? 'Transcripción local guardada' : 'Transcripción con Gemini IA guardada');
         }
       }
-
-      const rawText = String(res?.text || '').trim();
-      const rawSegs = Array.isArray(res?.segments) ? res.segments : [];
-      const paragraphs =
-        rawSegs.length > 0
-          ? groupTranscriptIntoParagraphs(rawSegs, false)
-          : buildFallbackSegments(rawText, clip.durationSec);
-
-      if (paragraphs.length === 0 && !rawText) {
-        throw new Error('No se detectó voz reconocible en esta grabación.');
-      }
-
-      const fullText = paragraphs.map(p => `[${formatClock(p.startSec)}] ${p.text}`).join('\n\n') || rawText;
-      const updatedAt = new Date().toISOString();
-      const detectedLang = res?.language || 'es';
-      const usedEngine = res?.engine || 'local-offline';
-
-      persistClips(prev =>
-        prev.map(c =>
-          c.id === clip.id
-            ? {
-                ...c,
-                transcriptSegments: paragraphs,
-                transcriptText: fullText,
-                transcriptUpdatedAt: updatedAt,
-                transcriptLanguage: detectedLang,
-                transcriptEngine: usedEngine,
-              }
-            : c
-        )
-      );
-      toast.success('Transcripción local guardada');
     } catch (err) {
-      const msg = typeof err === 'string' ? err : err instanceof Error ? err.message : 'No se pudo transcribir la grabación.';
-      setTranscribeError(msg);
+      if (!controller.signal.aborted) {
+        const message = typeof err === 'string' ? err : err instanceof Error ? err.message : 'No se pudo transcribir la grabación.';
+        if (engine === 'local' && /no está preparado|no está instalado|aún no está instalado/.test(message)) {
+          setShowEnginePanel(true);
+        }
+        setTranscribeError({ clipId: clip.id, engine, message, model });
+      }
     } finally {
-      setTranscribingId(null);
+      activeTranscriptionRef.current = null;
+      if (!controller.signal.aborted) setTranscribingId(null);
     }
   };
-
-  const handleTranscribeWithGemini = async (clip: VoiceClipMeta) => {
-    if (transcribingId || !selectedAudio) return;
-    setTranscribingId(clip.id);
-    setTranscribeError(null);
-    try {
-      const rawText = await transcribeVoiceAudioWithAi(selectedAudio);
-      if (!rawText.trim()) {
-        throw new Error('No se detectó voz clara en esta grabación.');
-      }
-      const paragraphs = buildFallbackSegments(rawText, clip.durationSec);
-      const fullText = paragraphs.map(p => `[${formatClock(p.startSec)}] ${p.text}`).join('\n\n') || rawText;
-      const updatedAt = new Date().toISOString();
-      persistClips(prev =>
-        prev.map(c =>
-          c.id === clip.id
-            ? {
-                ...c,
-                transcriptSegments: paragraphs,
-                transcriptText: fullText,
-                transcriptUpdatedAt: updatedAt,
-                transcriptLanguage: 'es',
-                transcriptEngine: 'gemini',
-              }
-            : c
-        )
-      );
-      toast.success('Transcripción con Gemini IA guardada');
-    } catch (err) {
-      const msg = typeof err === 'string' ? err : err instanceof Error ? err.message : 'No se pudo transcribir con Gemini.';
-      setTranscribeError(msg);
-    } finally {
-      setTranscribingId(null);
-    }
-  };
-
   // Word-level forced-aligned segments (drives BOTH Por tiempos and Corrido karaoke modes)
   const activeSegments = useMemo(() => {
     if (!selectedClip) return [];
@@ -1421,6 +1322,10 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
   }, [selectedClip]);
 
   const alignedSegments = useMemo(() => alignAllSegments(activeSegments), [activeSegments]);
+  const transcriptWordCount = useMemo(
+    () => alignedSegments.reduce((count, segment) => count + segment.words.length, 0),
+    [alignedSegments],
+  );
 
   const activeCursor = useMemo(
     () => findActiveWordAtTime(alignedSegments, currentTime, playerOpen || isPlaying),
@@ -1576,7 +1481,7 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
                 }}
               />
               <span style={{ fontSize: 12, fontWeight: 650, color: recording ? (recordingPaused ? '#d97706' : '#ef4444') : 'var(--ink-2)', fontFamily: 'var(--font-mono)' }}>
-                {recording ? formatClock(elapsedSec) : 'Grabadora'}
+                {captureStatus || (recording ? formatClock(elapsedSec) : 'Grabadora')}
               </span>
               {recording && (
                 <span
@@ -1696,6 +1601,7 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
               <button
                 type="button"
                 className="btn-secondary"
+                disabled={recSession.saving}
                 onClick={togglePauseRecording}
                 title={recordingPaused ? 'Reanudar grabación' : 'Pausar grabación'}
                 style={{
@@ -1715,6 +1621,7 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
               <button
                 type="button"
                 className="btn-secondary"
+                disabled={recSession.saving}
                 onClick={addLiveBookmark}
                 title="Añadir marcador en este segundo (tecla M)"
                 style={{
@@ -1733,6 +1640,7 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
               </button>
               <button
                 type="button"
+                disabled={recSession.saving}
                 onClick={stopRecording}
                 style={{
                   flex: 1,
@@ -1753,10 +1661,18 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
                 <Square size={12} fill="currentColor" /> Detener
               </button>
             </div>
+          ) : recSession.savePending ? (
+            <div role="alert" style={{ display: 'grid', gap: 6, fontSize: 12 }}>
+              <span>La grabación sigue en memoria.</span>
+              <button type="button" className="btn-primary" disabled={recSession.saving} onClick={() => void recorderSessionStore.retrySave()}>
+                Reintentar guardado
+              </button>
+            </div>
           ) : (
             <button
               type="button"
               className="btn-primary"
+              disabled={captureBlocked}
               onClick={() => void startRecording()}
               style={{
                 height: 38,
@@ -2063,7 +1979,7 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
                 </span>
               ))}
             </div>
-            {!recording && (
+            {!recording && !captureBlocked && (
               <button
                 type="button"
                 className="btn-primary"
@@ -2141,8 +2057,8 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
                   <button
                     type="button"
                     className="btn-primary"
-                    disabled={!selectedAudio || transcribingId === selectedClip.id}
-                    onClick={() => void handleTranscribeDetailed(selectedClip)}
+                    disabled={!selectedAudio || transcribingId !== null}
+                    onClick={() => void handleTranscribe(selectedClip, 'local')}
                     style={{ height: 32, minHeight: 32, padding: '0 13px', fontSize: 12, fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 6 }}
                   >
                     {transcribingId === selectedClip.id ? (
@@ -2159,12 +2075,12 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
                   <button
                     type="button"
                     className="btn-secondary"
-                    disabled={!selectedAudio || transcribingId === selectedClip.id}
-                    onClick={() => void handleTranscribeWithGemini(selectedClip)}
-                    title="Transcribir directamente usando tu clave API de Google Gemini"
+                    disabled={!selectedAudio || transcribingId !== null}
+                    onClick={() => void handleTranscribe(selectedClip, 'gemini')}
+                    title="Enviar este audio a Gemini para transcribir"
                     style={{ height: 32, minHeight: 32, padding: '0 10px', fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 5 }}
                   >
-                    <Sparkles size={12.5} style={{ color: 'var(--accent)' }} /> Transcribir IA
+                    <Sparkles size={12.5} style={{ color: 'var(--accent)' }} /> Transcribir con Gemini
                   </button>
 
                   <button
@@ -2425,26 +2341,53 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
 
             {/* Transcript Body */}
             <div style={{ flex: 1, overflowY: 'auto', padding: '18px 26px 32px', display: 'flex', flexDirection: 'column', gap: 14 }}>
-              {transcribeError && (
+              {transcribeError?.clipId === selectedClip.id && (
                 <div
+                  role="alert"
                   style={{
                     padding: '12px 14px',
                     borderRadius: 10,
                     border: '1px solid color-mix(in srgb, #e5484d 35%, var(--line))',
                     background: 'color-mix(in srgb, #e5484d 7%, var(--surface-1))',
                     display: 'flex',
-                    alignItems: 'flex-start',
-                    gap: 10,
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    flexWrap: 'wrap',
+                    gap: 12,
                     fontSize: 12.5,
                     color: 'var(--ink)',
                     lineHeight: 1.5,
                   }}
                 >
-                  <AlertCircle size={15} style={{ color: '#e5484d', flexShrink: 0, marginTop: 2 }} />
-                  <div>
-                    <div style={{ fontWeight: 600 }}>No se pudo completar la transcripción</div>
-                    <div style={{ color: 'var(--ink-2)', marginTop: 2 }}>{transcribeError}</div>
+                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, minWidth: 0, flex: '1 1 280px' }}>
+                    <AlertCircle size={15} style={{ color: '#e5484d', flexShrink: 0, marginTop: 2 }} />
+                    <div>
+                      <div style={{ fontWeight: 600 }}>No se pudo completar la transcripción</div>
+                      <div style={{ color: 'var(--ink-2)', marginTop: 2 }}>{transcribeError.message}</div>
+                    </div>
                   </div>
+                  {selectedAudio && (
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      disabled={transcribingId !== null}
+                      onClick={() => void handleTranscribe(selectedClip, transcribeError.engine, transcribeError.model)}
+                      style={{
+                        height: 30,
+                        minHeight: 30,
+                        padding: '0 11px',
+                        fontSize: 12,
+                        fontWeight: 600,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        whiteSpace: 'nowrap',
+                        flexShrink: 0,
+                      }}
+                    >
+                      <RefreshCw size={12.5} /> Reintentar transcripción
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -2469,7 +2412,7 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
                     Sin transcripción generada
                   </div>
                   <p style={{ margin: 0, maxWidth: 440, fontSize: 12.5, color: 'var(--ink-3)', lineHeight: 1.55 }}>
-                    Pulsa «Transcribir audio» para obtener el texto sincronizado en dos modos: <strong>Por tiempos</strong> y <strong>Corrido</strong> con iluminación palabra por palabra.
+                    Pulsa «Transcribir audio» para leer la grabación y seguir el texto durante la reproducción.
                   </p>
                 </div>
               ) : (
@@ -2669,16 +2612,16 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
                     >
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 11, color: 'var(--ink-3)', paddingBottom: 10, borderBottom: '1px solid var(--line-soft)' }}>
                         <span>Lectura continua sincronizada · Haz clic en cualquier palabra para reproducir desde ese punto</span>
-                        <span style={{ fontFamily: 'var(--font-mono)' }}>{alignedSegments.reduce((n, s) => n + s.words.length, 0)} palabras</span>
+                        <span style={{ fontFamily: 'var(--font-mono)' }}>{transcriptWordCount} palabras</span>
                       </div>
-                      <div style={{ maxWidth: 780, display: 'flex', flexDirection: 'column', gap: 16 }}>
+                      <div className="west-transcript-prose">
                         {alignedSegments.map((seg, sIdx) => (
                           <p
                             key={`${seg.startSec}-${sIdx}`}
                             style={{
                               margin: 0,
-                              fontSize: 16.5,
-                              lineHeight: 1.95,
+                              fontSize: 16,
+                              lineHeight: 1.8,
                               letterSpacing: '-0.005em',
                               color: 'var(--ink)',
                               wordBreak: 'break-word',
@@ -2706,8 +2649,7 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
                                     style={{
                                       display: 'inline',
                                       border: 'none',
-                                      padding: isCurrent ? '2px 5px' : isMatch ? '1px 4px' : '1px 1.5px',
-                                      margin: isCurrent ? '0 1px' : 0,
+                                      padding: 0,
                                       borderRadius: 6,
                                       font: 'inherit',
                                       lineHeight: 'inherit',
@@ -2721,8 +2663,8 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
                                         ? 'var(--ink)'
                                         : isPast || !hasCursor
                                           ? 'var(--ink)'
-                                          : 'var(--ink-3)',
-                                      fontWeight: isCurrent ? 650 : 420,
+                                          : 'var(--ink-2)',
+                                      fontWeight: 420,
                                       boxShadow: isCurrent ? 'inset 0 -2px 0 var(--accent)' : 'none',
                                       transition: 'background 110ms ease, color 140ms ease, box-shadow 110ms ease',
                                     }}
@@ -2746,6 +2688,7 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
                           <div
                             key={`${seg.startSec}-${sIdx}`}
                             ref={isActiveSeg ? activeSegmentRef : undefined}
+                            className="west-transcript-timed-block"
                             data-seg-block={sIdx}
                             data-seg-active={isActiveSeg ? 'true' : 'false'}
                             onClick={() => { if (!isEditingThis) handleSeekTo(seg.startSec, true); }}
@@ -2759,7 +2702,6 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
                                 : 'var(--surface-1)',
                               cursor: isEditingThis ? 'default' : 'pointer',
                               display: 'grid',
-                              gridTemplateColumns: '68px minmax(0, 1fr) auto',
                               gap: 12,
                               alignItems: 'start',
                               transition: 'border-color 0.16s ease, background 0.16s ease',
@@ -2867,7 +2809,7 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
                                         style={{
                                           display: 'inline',
                                           border: 'none',
-                                          padding: isCurrent ? '1px 4px' : isMatch ? '1px 3px' : 0,
+                                          padding: 0,
                                           borderRadius: 5,
                                           font: 'inherit',
                                           lineHeight: 'inherit',
@@ -2878,7 +2820,7 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
                                               ? 'rgba(245, 158, 11, 0.25)'
                                               : 'transparent',
                                           color: 'var(--ink)',
-                                          fontWeight: isCurrent ? 640 : isActiveSeg ? 500 : 400,
+                                          fontWeight: 400,
                                           transition: 'background 100ms ease',
                                         }}
                                       >

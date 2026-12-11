@@ -35,6 +35,7 @@ import {
 import EventModal, { PlanEvent } from './planificacion/EventModal';
 import ScheduleBuilder, { ScheduleClass } from './planificacion/ScheduleBuilder';
 import { SCHEDULE_EDITOR_EVENT } from '../../lib/scheduleShortcut';
+import { getPlannerScheduleProfileIds, hydrateScheduleStoreFromBackup, loadScheduleStore, SCHEDULE_STORE_EVENT, type ScheduleStoreState } from '../../lib/scheduleProfiles';
 import HabitsView from './planificacion/HabitsView';
 import LateralPanel, { SelectedItem } from './planificacion/LateralPanel';
 import { fuzzyMatch } from '../../lib/fuzzy';
@@ -84,15 +85,16 @@ function eventHeight(ev: PlanEvent | ScheduleClass): number {
 
 const HOURS = Array.from({ length: H_END - H_START + 1 }, (_, i) => H_START + i);
 
-function getLayout(events: (PlanEvent | ScheduleClass)[]) {
-  const sorted = [...events].sort((a,b) => timeToFrac(a.startTime) - timeToFrac(b.startTime));
-  let groups: (PlanEvent | ScheduleClass)[][] = [];
-  let currentGroup: (PlanEvent | ScheduleClass)[] = [];
+function getLayout(events: (PlanEvent | ScheduleClass)[], overlays: { id: string; start: number; end: number }[]) {
+  const sorted = [...events.map(event => ({ id: event.id, start: timeToFrac(event.startTime), end: timeToFrac(event.endTime) })), ...overlays]
+    .sort((a, b) => a.start - b.start);
+  let groups: (typeof sorted)[] = [];
+  let currentGroup: typeof sorted = [];
   let groupEnd = 0;
   
   for (const ev of sorted) {
-    const s = timeToFrac(ev.startTime);
-    const e = timeToFrac(ev.endTime);
+    const s = ev.start;
+    const e = ev.end;
     if (currentGroup.length === 0) {
       currentGroup.push(ev);
       groupEnd = e;
@@ -109,12 +111,12 @@ function getLayout(events: (PlanEvent | ScheduleClass)[]) {
   
   const layout = new Map<string, { left: number, width: number }>();
   for (const g of groups) {
-    const cols: (PlanEvent | ScheduleClass)[][] = [];
+    const cols: (typeof sorted)[] = [];
     for (const ev of g) {
       let placed = false;
       for (let i=0; i<cols.length; i++) {
         const last = cols[i][cols[i].length - 1];
-        if (timeToFrac(last.endTime) <= timeToFrac(ev.startTime)) {
+        if (last.end <= ev.start) {
           cols[i].push(ev);
           placed = true;
           break;
@@ -142,7 +144,7 @@ function getMergedClasses(classes: ScheduleClass[]) {
       current = { ...cls };
     } else {
       // If consecutive, same day, same class title and type, merge them
-      if (current.dayOfWeek === cls.dayOfWeek && current.endTime === cls.startTime && current.title === cls.title && current.type === cls.type) {
+      if (!current.source && !cls.source && current.dayOfWeek === cls.dayOfWeek && current.endTime === cls.startTime && current.title === cls.title && current.type === cls.type && current.courseId === cls.courseId) {
         current.endTime = cls.endTime;
       } else {
         merged.push(current);
@@ -167,6 +169,36 @@ export default function Planificacion() {
 
   const [events, setEvents]    = useState<PlanEvent[]>([]);
   const [classes, setClasses]  = useState<ScheduleClass[]>([]);
+  const [scheduleStore, setScheduleStore] = useState(loadScheduleStore);
+  useEffect(() => {
+    let alive = true;
+    const sync = (event: Event) => {
+      setScheduleStore((event as CustomEvent<ScheduleStoreState>).detail || loadScheduleStore());
+    };
+    window.addEventListener(SCHEDULE_STORE_EVENT, sync);
+    window.addEventListener('storage', sync);
+    void hydrateScheduleStoreFromBackup().then(store => { if (alive && store) setScheduleStore(store); });
+    return () => {
+      alive = false;
+      window.removeEventListener(SCHEDULE_STORE_EVENT, sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, []);
+
+  const classesByDay = useMemo(() => {
+    const courseColors = new Map(courses.map(course => [course.id, course.color]));
+    const linkedProfiles = getPlannerScheduleProfileIds(scheduleStore);
+    const recurring: ScheduleClass[] = scheduleStore.profiles.filter(profile => linkedProfiles.includes(profile.id))
+      .flatMap(profile => profile.blocks.map(block => ({
+        ...block,
+        id: `schedule:${profile.id}:${block.id}`,
+        source: { profileId: profile.id, blockId: block.id },
+        dayOfWeek: block.day,
+        color: courseColors.get(block.courseId || '') || block.color,
+      })));
+    const combined = [...classes.map(block => ({ ...block, color: courseColors.get(block.courseId || '') || block.color })), ...recurring];
+    return Array.from({ length: 7 }, (_, day) => getMergedClasses(combined.filter(block => block.dayOfWeek === day)));
+  }, [classes, courses, scheduleStore]);
 
   const [showEventModal, setShowEventModal]   = useState(false);
   const [modalDefaults, setModalDefaults]     = useState<Partial<PlanEvent>>({});
@@ -425,7 +457,21 @@ export default function Planificacion() {
 
   function getTimedEventsForDate(iso: string): PlanEvent[] { return getEventsForDate(iso).filter(e => !e.allDay); }
   function getAllDayEventsForDate(iso: string): PlanEvent[] { return getEventsForDate(iso).filter(e => e.allDay); }
-  function getClassesForDay(di: number): ScheduleClass[] { return getMergedClasses(classes.filter(c => c.dayOfWeek === di)); }
+  function getClassesForDay(di: number): ScheduleClass[] { return classesByDay[di]; }
+
+  function renderClass(block: ScheduleClass, date: Date, pos: { left: number; width: number }) {
+    const time = fmtTimeRange(block.startTime, block.endTime, settings?.timeFormat);
+    const color = block.type === 'break' ? 'var(--text-muted)' : block.type === 'meal' ? '#f59e0b' : block.color;
+    return (
+      <button key={block.id} type="button" className="planner-schedule-block unstyled-btn"
+        aria-label={`${block.title}, ${time}`} title={`${block.title} · ${time}`}
+        onClick={() => setSelectedItem({ type: 'schedule', block, date })}
+        style={{ position: 'absolute', top: eventTop(block), left: `${pos.left}%`, width: `${pos.width}%`, height: eventHeight(block), '--schedule-color': color } as React.CSSProperties}>
+        <span>{block.title}</span>
+        {eventHeight(block) >= 36 && <small>{time}</small>}
+      </button>
+    );
+  }
 
   function isValidDateStr(d: string | undefined | null): d is string {
     if (!d) return false;
@@ -456,39 +502,34 @@ export default function Planificacion() {
     });dayCache.set(key,result);return result;
   }
 
-  /* Distribuye bloques de tiempo (sesiones registradas + planificadas) en
-     carriles SIN superposición: dos bloques que se pisan en el horario se
-     muestran lado a lado en vez de apilarse uno encima del otro. Se agrupan
-     por componentes conexas de solape para que un bloque aislado conserve su
-     ancho completo. */
-  function layoutTimeLanes<T extends { id: string; start: number; end: number }>(blocks: T[]): Map<string, { col: number; cols: number }> {
-    const sorted = [...blocks].sort((a, b) => a.start - b.start || b.end - a.end);
-    const res = new Map<string, { col: number; cols: number }>();
-    let i = 0;
-    while (i < sorted.length) {
-      let j = i;
-      let gEnd = sorted[i].end;
-      while (j + 1 < sorted.length && sorted[j + 1].start < gEnd) {
-        j++;
-        gEnd = Math.max(gEnd, sorted[j].end);
-      }
-      const colEnd: number[] = [];
-      let maxCols = 1;
-      for (let k = i; k <= j; k++) {
-        const b = sorted[k];
-        let c = 0;
-        while (colEnd[c] !== undefined && colEnd[c] > b.start) c++;
-        colEnd[c] = b.end;
-        maxCols = Math.max(maxCols, c + 1);
-        res.set(b.id, { col: c, cols: 0 });
-      }
-      for (let k = i; k <= j; k++) {
-        const a = res.get(sorted[k].id);
-        if (a) res.set(sorted[k].id, { ...a, cols: maxCols });
-      }
-      i = j + 1;
-    }
-    return res;
+  function getTimelineOverlays(iso: string, timedEvs: PlanEvent[], minStudyHeight: number) {
+    const dayStudy = getStudySessionsForDate(iso).filter(s => isValidDateStr(s.startedAt)).map(s => {
+      const stD = new Date(s.startedAt);
+      const stH = stD.getHours() + stD.getMinutes() / 60 + stD.getSeconds() / 3600;
+      return { id: s.id, kind: 'study' as const, start: stH, end: stH + s.duration / 3600, sTop: (stH - H_START) * H_PX, sH: Math.max((s.duration / 3600) * H_PX, minStudyHeight), s };
+    });
+    const dayPlanned = getPlannedSessionsForDate(iso).filter(ps => !!ps.startTime && !dayStudy.some(x => x.s.plannedSessionId === ps.id)).map(ps => {
+      const [sh, sm] = (ps.startTime as string).split(':').map(Number);
+      const stH = sh + sm / 60;
+      const sH = Math.max((ps.durationMinutes / 60) * H_PX, 22);
+      const sTop = (stH - H_START) * H_PX;
+      if (sTop < -sH) return null;
+      return { id: `planned-${ps.id}`, kind: 'planned' as const, start: stH, end: stH + ps.durationMinutes / 60, sTop, sH, ps };
+    }).filter((x): x is NonNullable<typeof x> => !!x);
+    const evLinkedIds = new Set(timedEvs.map(e => e.taskId).filter(Boolean));
+    const dayTasksTimed = (tasksByDate.get(iso)||[]).filter(t=>!evLinkedIds.has(t.id)).map(t => {
+      const hasT = (t.dueDate as string).includes('T');
+      const hhmm = hasT ? (t.dueDate as string).slice(11, 16) : '';
+      const [th, tm] = (hasT ? hhmm.split(':').map(Number) : [H_START, 0]);
+      if (!isFinite(th) || !isFinite(tm)) return null;
+      const durMin = hasT ? 30 : 60;
+      const stH = th + tm / 60;
+      const sH = Math.max((durMin / 60) * H_PX, 22);
+      const sTop = (stH - H_START) * H_PX;
+      if (sTop < -sH) return null;
+      return { id: `task-${t.id}`, kind: 'task' as const, start: stH, end: stH + durMin / 60, sTop, sH, t, hasT };
+    }).filter((x): x is NonNullable<typeof x> => !!x);
+    return { dayStudy, dayPlanned, dayTasksTimed };
   }
 
   const isOld = (dateStr: string) => {
@@ -785,7 +826,8 @@ export default function Planificacion() {
                     const tod = isToday(d);
                     const timedEvs = getTimedEventsForDate(iso);
                     const schedCls = getClassesForDay(di);
-                    const layout = getLayout([...timedEvs, ...schedCls]);
+                    const { dayStudy, dayPlanned, dayTasksTimed } = getTimelineOverlays(iso, timedEvs, 26);
+                    const layout = getLayout([...timedEvs, ...schedCls], [...dayStudy, ...dayPlanned, ...dayTasksTimed]);
                     const opacity = isOld(iso) ? 0.35 : 1;
 
                     return (
@@ -809,24 +851,8 @@ export default function Planificacion() {
                           const top = eventTop(item);
                           const hpx = eventHeight(item);
                           const pos = layout.get(item.id) || { left: 0, width: 100 };
-                          const itemColor = isClass && item.type === 'break' ? 'var(--text-muted)' : isClass && item.type === 'meal' ? '#f59e0b' : item.color;
-                          
-                          if (isClass) {
-                            return (
-                              <div key={item.id}
-                                onClick={e => { e.stopPropagation(); setSelectedItem({ type: 'day', date: d, events: timedEvs, tasks: [], sessions: getPlannedSessionsForDate(iso) }); }}
-                                style={{
-                                  position:'absolute', top, left: `${pos.left}%`, width: `${pos.width}%`, height: hpx,
-                                  borderRadius: '4px',
-                                  background: `color-mix(in srgb, ${itemColor} 4%, transparent)`,
-                                  zIndex: 0, cursor: 'pointer', display:'flex', flexDirection:'column', padding: '4px 8px', overflow: 'hidden',
-                                  opacity: 0.55,
-                                }}
-                              >
-                                <span style={{ fontSize: 10, fontWeight: 500, color: 'var(--text-muted)', whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>{item.title}</span>
-                              </div>
-                            );
-                          }
+                          if (isClass) return renderClass(item, d, pos);
+                          const itemColor = item.color;
                           
                           return (
                             <DraggablePlanEvent key={item.id} id={item.id}>
@@ -874,43 +900,15 @@ export default function Planificacion() {
                           );
                         })}
                         {(() => {
-                          const dayStudy = getStudySessionsForDate(iso).filter(s => isValidDateStr(s.startedAt)).map(s => {
-                            const stD = new Date(s.startedAt);
-                            const stH = stD.getHours() + stD.getMinutes() / 60 + stD.getSeconds() / 3600;
-                            return { id: s.id, kind: 'study' as const, start: stH, end: stH + s.duration / 3600, sTop: (stH - H_START) * H_PX, sH: Math.max((s.duration / 3600) * H_PX, 26), s };
-                          });
-                          const dayPlanned = getPlannedSessionsForDate(iso).filter(ps => !!ps.startTime && !dayStudy.some(x => x.s.plannedSessionId === ps.id)).map(ps => {
-                            const [sh, sm] = (ps.startTime as string).split(':').map(Number);
-                            const stH = sh + sm / 60;
-                            const sH = Math.max((ps.durationMinutes / 60) * H_PX, 22);
-                            const sTop = (stH - H_START) * H_PX;
-                            if (sTop < -sH) return null;
-                            return { id: `planned-${ps.id}`, kind: 'planned' as const, start: stH, end: stH + ps.durationMinutes / 60, sTop, sH, ps };
-                          }).filter((x): x is NonNullable<typeof x> => !!x);
-                          const evLinkedIds = new Set(timedEvs.map(e => (e as PlanEvent).taskId).filter(Boolean));
-                          const dayTasksTimed = (tasksByDate.get(iso)||[]).filter(t=>!evLinkedIds.has(t.id)).map(t => {
-                            const hasT = (t.dueDate as string).includes('T');
-                            const hhmm = hasT ? (t.dueDate as string).slice(11, 16) : '';
-                            const [th, tm] = (hasT ? hhmm.split(':').map(Number) : [H_START, 0]);
-                            if (!isFinite(th) || !isFinite(tm)) return null;
-                            const durMin = hasT ? 30 : 60;
-                            const stH = th + tm / 60;
-                            const sH = Math.max((durMin / 60) * H_PX, 22);
-                            const sTop = (stH - H_START) * H_PX;
-                            if (sTop < -sH) return null;
-                            return { id: `task-${t.id}`, kind: 'task' as const, start: stH, end: stH + durMin / 60, sTop, sH, t, hasT };
-                          }).filter((x): x is NonNullable<typeof x> => !!x);
-                          const lanes = layoutTimeLanes([...dayStudy, ...dayPlanned, ...dayTasksTimed]);
                           return (
                             <>
                               {dayStudy.map(x => {
                                 const b = studyBlock(x.s);
-                                const ln = lanes.get(x.id) || { col: 0, cols: 1 };
-                                const wPct = 96 / ln.cols;
+                                const lane = layout.get(x.id) || { left: 0, width: 100 };
                                 return (
                                   <div key={x.id} title={`${b.label} — ${b.mins} min registrados${b.isPlan ? ' · sesión planificada' : ''}`}
                                     style={{
-                                      position:'absolute', top: x.sTop, left: `${2 + ln.col * wPct}%`, width: `${wPct}%`, height: x.sH,
+                                      position:'absolute', top: x.sTop, left: `${2 + lane.left * 0.96}%`, width: `${lane.width * 0.96}%`, height: x.sH,
                                       borderRadius: 6, zIndex: 1, pointerEvents: 'none',
                                       background: `linear-gradient(135deg, ${b.color}1c, ${b.color}06)`,
                                       borderLeft: `3px ${b.isPlan ? 'dashed' : 'solid'} ${b.color}99`,
@@ -933,8 +931,7 @@ export default function Planificacion() {
                               })}
                               {dayPlanned.map(x => {
                                 const ps = x.ps;
-                                const ln = lanes.get(x.id) || { col: 0, cols: 1 };
-                                const wPct = 96 / ln.cols;
+                                const lane = layout.get(x.id) || { left: 0, width: 100 };
                                 const courseInfo = courses.find(c => c.id === ps.courseId);
                                 const pCol = courseInfo?.color || '#9CA3AF';
                                 const psInt = Math.max(0, Math.min(10, ps.intensity || 0));
@@ -944,7 +941,7 @@ export default function Planificacion() {
                                   <div key={`planned-${ps.id}`} title={`${ps.title || 'Sesión'} — ${ps.durationMinutes}m · intensidad ${psInt}/10${done ? ' · completada' : ''}`}
                                     onClick={e => { e.stopPropagation(); setPlanOccurrenceDate(iso); setSelectedItem({ type: 'plansession', session: ps }); }}
                                     style={{
-                                      position:'absolute', top: x.sTop, left: `${2 + ln.col * wPct}%`, width: `${wPct}%`, height: x.sH,
+                                      position:'absolute', top: x.sTop, left: `${2 + lane.left * 0.96}%`, width: `${lane.width * 0.96}%`, height: x.sH,
                                       borderRadius: 6, zIndex: 2, cursor: 'pointer',
                                       background: `linear-gradient(135deg, ${pCol}16, ${pCol}05)`,
                                       borderLeft: `3px solid ${pCol}66`,
@@ -975,8 +972,7 @@ export default function Planificacion() {
                               })}
                               {dayTasksTimed.map(x => {
                                 const t = x.t;
-                                const ln = lanes.get(x.id) || { col: 0, cols: 1 };
-                                const wPct = 96 / ln.cols;
+                                const lane = layout.get(x.id) || { left: 0, width: 100 };
                                 const col = t.courseColor || '#9CA3AF';
                                 const done = t.status === 'completado';
                                 const hhmm = (t.dueDate as string).slice(11, 16);
@@ -984,7 +980,7 @@ export default function Planificacion() {
                                   <div key={x.id} title={`${t.title} — entrega ${x.hasT ? hhmm : 'sin hora'}`}
                                     onClick={e => { e.stopPropagation(); setSelectedItem({ type: 'task', task: t }); }}
                                     style={{
-                                      position:'absolute', top: x.sTop, left: `${2 + ln.col * wPct}%`, width: `${wPct}%`, height: x.sH,
+                                      position:'absolute', top: x.sTop, left: `${2 + lane.left * 0.96}%`, width: `${lane.width * 0.96}%`, height: x.sH,
                                       borderRadius: 6, zIndex: 2, cursor: 'pointer',
                                       background: `linear-gradient(135deg, ${col}14, ${col}05)`,
                                       borderLeft: `3px dashed ${col}99`,
@@ -1066,30 +1062,31 @@ export default function Planificacion() {
                         style={{ height:H_PX, borderBottom:'1px dashed var(--border-soft)', cursor:'cell' }}/>
                     ))}
                     {(()=>{
-                      const timedEvs = getTimedEventsForDate(format(navDate,'yyyy-MM-dd'));
+                      const isoD = format(navDate, 'yyyy-MM-dd');
+                      const timedEvs = getTimedEventsForDate(isoD);
                       const schedCls = getClassesForDay((navDate.getDay()+6)%7);
-                      const layout = getLayout([...timedEvs, ...schedCls]);
+                      const { dayStudy, dayPlanned, dayTasksTimed } = getTimelineOverlays(isoD, timedEvs, 28);
+                      const layout = getLayout([...timedEvs, ...schedCls], [...dayStudy, ...dayPlanned, ...dayTasksTimed]);
                       
-                      return [...schedCls, ...timedEvs].map(item => {
-                        const isClass = 'dayOfWeek' in item;
+                      return <>
+                      {[...schedCls, ...timedEvs].map(item => {
                         const top=eventTop(item), hpx=eventHeight(item);
                         const pos = layout.get(item.id) || { left: 0, width: 100 };
+                        if ('dayOfWeek' in item) return renderClass(item, navDate, pos);
                         return (
-                          <div key={item.id} onClick={e=>{e.stopPropagation(); if (!isClass) { setOccurrenceDate(format(navDate,'yyyy-MM-dd')); setSelectedItem({ type: 'event', event: item as PlanEvent }); }}} 
+                          <div key={item.id} onClick={e=>{e.stopPropagation(); setOccurrenceDate(format(navDate,'yyyy-MM-dd')); setSelectedItem({ type: 'event', event: item });}}
                             style={{ 
                               position:'absolute', top, left:`${pos.left}%`, width:`${pos.width}%`, height:hpx, 
-                              borderLeft: isClass ? 'none' : `3px solid ${item.color}`,
-                              background: isClass ? `color-mix(in srgb, ${item.color} 3%, transparent)` : `color-mix(in srgb, ${item.color} 18%, var(--bg-base))`, 
-                              zIndex: isClass ? 0 : 3, cursor: isClass ? 'default' : 'pointer', display:'flex', flexDirection:'column', padding: isClass ? '4px 10px' : (hpx <= 34 ? '3px 10px' : '12px 16px'), overflow:'hidden',
-                              opacity: isClass ? 0.5 : 1,
-                              pointerEvents: isClass ? 'none' : 'auto',
-                              borderRight: isClass ? 'none' : '1px solid var(--border-soft)', borderTop: isClass ? 'none' : '1px solid var(--border-soft)', borderBottom: isClass ? 'none' : '1px solid var(--border-soft)',
+                              borderLeft: `3px solid ${item.color}`,
+                              background: `color-mix(in srgb, ${item.color} 18%, var(--bg-base))`,
+                              zIndex: 3, cursor: 'pointer', display:'flex', flexDirection:'column', padding: hpx <= 34 ? '3px 10px' : '12px 16px', overflow:'hidden',
+                              borderRight: '1px solid var(--border-soft)', borderTop: '1px solid var(--border-soft)', borderBottom: '1px solid var(--border-soft)',
                               transition: 'filter 150ms'
                             }}
-                            onMouseEnter={e => !isClass && (e.currentTarget.style.filter = 'brightness(1.2)')}
-                            onMouseLeave={e => !isClass && (e.currentTarget.style.filter = 'none')}
+                            onMouseEnter={e => { e.currentTarget.style.filter = 'brightness(1.2)'; }}
+                            onMouseLeave={e => { e.currentTarget.style.filter = 'none'; }}
                           >
-                             {!isClass && hpx <= 62 ? (
+                             {hpx <= 62 ? (
                                <div title={item.title} style={{ display:'flex', flexDirection:'column', justifyContent:'center', minWidth:0, height:'100%' }}>
                                  <span style={{ fontSize: hpx <= 30 ? 11 : 12, fontWeight:600, color:item.color, lineHeight:1.25, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>{item.title}</span>
                                  {hpx > 30 && pos.width > 40 && (
@@ -1098,60 +1095,27 @@ export default function Planificacion() {
                                </div>
                              ) : (
                              <>
-                             <div title={item.title} style={{ fontSize: isClass ? 11 : (hpx <= 34 ? 13 : 15), fontWeight: isClass ? 500 : 600, color: isClass ? 'var(--text-muted)' : item.color, lineHeight: 1.3, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis', flexShrink:0 }}>{item.title}</div>
-                             {!isClass && <div title={fmtTimeRange(item.startTime, item.endTime, settings?.timeFormat)} style={{ fontSize: hpx <= 34 ? 11 : 12, color:'var(--text-muted)', marginTop: hpx <= 34 ? 1 : 4, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis', flexShrink:0 }}>{fmtTimeRange(item.startTime, item.endTime, settings?.timeFormat)}</div>}
-                             {!isClass && hpx > 40 && (item as PlanEvent).taskId && (() => { const lt = tasks.find(t => t.id === (item as PlanEvent).taskId); return lt ? (
+                             <div title={item.title} style={{ fontSize: hpx <= 34 ? 13 : 15, fontWeight: 600, color: item.color, lineHeight: 1.3, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis', flexShrink:0 }}>{item.title}</div>
+                             <div title={fmtTimeRange(item.startTime, item.endTime, settings?.timeFormat)} style={{ fontSize: hpx <= 34 ? 11 : 12, color:'var(--text-muted)', marginTop: hpx <= 34 ? 1 : 4, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis', flexShrink:0 }}>{fmtTimeRange(item.startTime, item.endTime, settings?.timeFormat)}</div>
+                             {hpx > 40 && item.taskId && (() => { const lt = tasks.find(t => t.id === item.taskId); return lt ? (
                                <div style={{ display:'flex', alignItems:'center', gap:6, marginTop:6, padding:'4px 8px', borderRadius:6, background:`${lt.courseColor||'var(--text-muted)'}10`, borderLeft:`2px solid ${lt.courseColor||'var(--text-muted)'}` }}>
                                  <CheckCircle2 size={10} style={{ color: lt.courseColor||'var(--text-muted)', flexShrink:0 }} />
                                  <span style={{ fontSize:11, color: lt.courseColor||'var(--text-secondary)', fontWeight:500, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>{lt.title}</span>
                                </div>
                              ) : null; })()}
-                             {!isClass && (item as PlanEvent).description && <div style={{ fontSize:13, color:'var(--text-secondary)', marginTop:8, overflow:'hidden', textOverflow:'ellipsis', display:'-webkit-box', WebkitLineClamp:2, WebkitBoxOrient:'vertical' }}>{(item as PlanEvent).description}</div>}
+                             {item.description && <div style={{ fontSize:13, color:'var(--text-secondary)', marginTop:8, overflow:'hidden', textOverflow:'ellipsis', display:'-webkit-box', WebkitLineClamp:2, WebkitBoxOrient:'vertical' }}>{item.description}</div>}
                              </>
                              )}
                           </div>
                         );
-                      });
-                    })()}
-                    {(() => {
-                      const isoD = format(navDate, 'yyyy-MM-dd');
-                      const dayStudy = getStudySessionsForDate(isoD).filter(s => isValidDateStr(s.startedAt)).map(s => {
-                        const stD = new Date(s.startedAt);
-                        const stH = stD.getHours() + stD.getMinutes() / 60 + stD.getSeconds() / 3600;
-                        return { id: s.id, kind: 'study' as const, start: stH, end: stH + s.duration / 3600, sTop: (stH - H_START) * H_PX, sH: Math.max((s.duration / 3600) * H_PX, 28), s };
-                      });
-                      const dayPlanned = getPlannedSessionsForDate(isoD).filter(ps => !!ps.startTime && !dayStudy.some(x => x.s.plannedSessionId === ps.id)).map(ps => {
-                        const [sh, sm] = (ps.startTime as string).split(':').map(Number);
-                        const stH = sh + sm / 60;
-                        const sH = Math.max((ps.durationMinutes / 60) * H_PX, 22);
-                        const sTop = (stH - H_START) * H_PX;
-                        if (sTop < -sH) return null;
-                        return { id: `planned-${ps.id}`, kind: 'planned' as const, start: stH, end: stH + ps.durationMinutes / 60, sTop, sH, ps };
-                      }).filter((x): x is NonNullable<typeof x> => !!x);
-                      const evLinkedIds2 = new Set(getTimedEventsForDate(isoD).map(e => (e as PlanEvent).taskId).filter(Boolean));
-                      const dayTasksTimed = (tasksByDate.get(isoD)||[]).filter(t=>!evLinkedIds2.has(t.id)).map(t => {
-                        const hasT = (t.dueDate as string).includes('T');
-                        const hhmm = hasT ? (t.dueDate as string).slice(11, 16) : '';
-                        const [th, tm] = (hasT ? hhmm.split(':').map(Number) : [H_START, 0]);
-                        if (!isFinite(th) || !isFinite(tm)) return null;
-                        const durMin = hasT ? 30 : 60;
-                        const stH = th + tm / 60;
-                        const sH = Math.max((durMin / 60) * H_PX, 22);
-                        const sTop = (stH - H_START) * H_PX;
-                        if (sTop < -sH) return null;
-                        return { id: `task-${t.id}`, kind: 'task' as const, start: stH, end: stH + durMin / 60, sTop, sH, t, hasT };
-                      }).filter((x): x is NonNullable<typeof x> => !!x);
-                      const lanes = layoutTimeLanes([...dayStudy, ...dayPlanned, ...dayTasksTimed]);
-                      return (
-                        <>
+                      })}
                       {dayStudy.map(x => {
                         const b = studyBlock(x.s);
-                        const ln = lanes.get(x.id) || { col: 0, cols: 1 };
-                        const wPct = 95 / ln.cols;
+                        const lane = layout.get(x.id) || { left: 0, width: 100 };
                         return (
                           <div key={x.id} title={`${b.label} — ${b.mins} min registrados${b.isPlan ? ' · sesión planificada' : ''}`}
                             style={{
-                              position:'absolute', top: x.sTop, left: `${2.5 + ln.col * wPct}%`, width: `${wPct}%`, height: x.sH,
+                              position:'absolute', top: x.sTop, left: `${2.5 + lane.left * 0.95}%`, width: `${lane.width * 0.95}%`, height: x.sH,
                               borderRadius: 6, zIndex: 1, pointerEvents: 'none',
                               background: `linear-gradient(135deg, ${b.color}1c, ${b.color}06)`,
                               borderLeft: `3px ${b.isPlan ? 'dashed' : 'solid'} ${b.color}99`,
@@ -1174,8 +1138,7 @@ export default function Planificacion() {
                       })}
                       {dayPlanned.map(x => {
                         const ps = x.ps;
-                        const ln = lanes.get(x.id) || { col: 0, cols: 1 };
-                        const wPct = 95 / ln.cols;
+                        const lane = layout.get(x.id) || { left: 0, width: 100 };
                         const courseInfo = courses.find(c => c.id === ps.courseId);
                         const pCol = courseInfo?.color || '#9CA3AF';
                         const psInt = Math.max(0, Math.min(10, ps.intensity || 0));
@@ -1185,7 +1148,7 @@ export default function Planificacion() {
                           <div key={`planned-${ps.id}`} title={`${ps.title || 'Sesión'} — ${ps.durationMinutes}m · intensidad ${psInt}/10${done ? ' · completada' : ''}`}
                             onClick={e => { e.stopPropagation(); setPlanOccurrenceDate(isoD); setSelectedItem({ type: 'plansession', session: ps }); }}
                             style={{
-                              position:'absolute', top: x.sTop, left: `${2.5 + ln.col * wPct}%`, width: `${wPct}%`, height: x.sH,
+                              position:'absolute', top: x.sTop, left: `${2.5 + lane.left * 0.95}%`, width: `${lane.width * 0.95}%`, height: x.sH,
                               borderRadius: 6, zIndex: 2, cursor: 'pointer',
                               background: `linear-gradient(135deg, ${pCol}18, ${pCol}06)`,
                               borderLeft: `3px solid ${pCol}66`,
@@ -1216,8 +1179,7 @@ export default function Planificacion() {
                       })}
                       {dayTasksTimed.map(x => {
                         const t = x.t;
-                        const ln = lanes.get(x.id) || { col: 0, cols: 1 };
-                        const wPct = 95 / ln.cols;
+                        const lane = layout.get(x.id) || { left: 0, width: 100 };
                         const col = t.courseColor || '#9CA3AF';
                         const done = t.status === 'completado';
                         const hhmm = (t.dueDate as string).slice(11, 16);
@@ -1225,7 +1187,7 @@ export default function Planificacion() {
                           <div key={x.id} title={`${t.title} — entrega ${x.hasT ? hhmm : 'sin hora'}`}
                             onClick={e => { e.stopPropagation(); setSelectedItem({ type: 'task', task: t }); }}
                             style={{
-                              position:'absolute', top: x.sTop, left: `${2.5 + ln.col * wPct}%`, width: `${wPct}%`, height: x.sH,
+                              position:'absolute', top: x.sTop, left: `${2.5 + lane.left * 0.95}%`, width: `${lane.width * 0.95}%`, height: x.sH,
                               borderRadius: 6, zIndex: 2, cursor: 'pointer',
                               background: `linear-gradient(135deg, ${col}14, ${col}05)`,
                               borderLeft: `3px dashed ${col}99`,
@@ -1249,7 +1211,6 @@ export default function Planificacion() {
                       </div>
                     )}
                         </>
-                      );
                     })()}
 
                   </div>

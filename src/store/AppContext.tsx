@@ -1,4 +1,9 @@
-import { setAudioSoundProfile } from '../lib/audioAnalyser';
+import { isLocalAudioSource, setAudioSoundProfile } from '../lib/audioAnalyser';
+import {
+  getPerformanceTier,
+  setPerformanceMode,
+  type PerformanceMode,
+} from '../lib/performanceProfile';
 import {
   syncAudioPreferencesCache,
   type AudioSoundPreset,
@@ -16,7 +21,7 @@ import type {SavedMusicArtist} from '../lib/artistIdentity';
 import {savedArtistMatches} from '../lib/artistIdentity';
 import {readQueueIntent,rememberQueueSource,resumeLibraryQueue} from '../lib/queueResume';
 import {prepareTaskSteps,appendTaskStep,taskMinutes} from '../lib/taskStudyPlan';
-import {isLibraryTrack,libraryRadioOrder,nextMusicSelection,radioTracks,randomMusicQueue,recordRecentMusicPlay,removeRecentMusicPlays,sequentialContextOrder,sequentialUnseenOrder,MUSIC_REPEAT_MODES,type MusicRepeatMode} from '../lib/musicRadio';
+import {isLibraryTrack,libraryRadioOrder,nextMusicSelection,radioTracks,recordRecentMusicPlay,removeRecentMusicPlays,sequentialContextOrder,sequentialUnseenOrder,MUSIC_REPEAT_MODES,type MusicRepeatMode} from '../lib/musicRadio';
 import {recoverYouTubeRecording,resolvedYouTubeUrl} from '../lib/youtubePlayback';
 import {useNetworkOnline} from '../lib/networkState';
 import {canPlayOffline,canPlayTrack} from '../lib/musicAvailability';
@@ -65,9 +70,26 @@ import {
 const emit: typeof nativeEmit = (event, payload) => isTauri() ? nativeEmit(event, payload) : Promise.resolve();
 const listen: typeof nativeListen = (event, handler, options) => isTauri() ? nativeListen(event, handler, options) : Promise.resolve(() => {});
 
-const audioHost=globalThis as typeof globalThis & {__aphekaAudio?:HTMLAudioElement};
+const audioHost=globalThis as typeof globalThis & {__aphekaAudio?:HTMLAudioElement;__westRemoteAudio?:HTMLAudioElement};
 if(!audioHost.__aphekaAudio){audioHost.__aphekaAudio=new Audio();audioHost.__aphekaAudio.volume=.7;}
-export const globalAudio = audioHost.__aphekaAudio;
+const localMusicAudio=audioHost.__aphekaAudio;
+const remoteMusicAudio=audioHost.__westRemoteAudio??=new Audio();
+const musicAudioElements=[localMusicAudio,remoteMusicAudio];
+export let globalAudio=localMusicAudio;
+
+// A Web Audio source owns its media element permanently and silences cross-origin media without CORS.
+export function selectGlobalAudioSource(src:string){
+  const next=isLocalAudioSource(src)?localMusicAudio:remoteMusicAudio;
+  if(next!==globalAudio){
+    const previous=globalAudio;
+    globalAudio=next;
+    next.volume=previous.volume;
+    previous.pause();
+    previous.removeAttribute('src');
+    previous.load();
+  }
+  return next;
+}
 
 // Ã¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢ÂÃ¢â€¢Â
 //  CORE TYPES
@@ -435,6 +457,7 @@ export interface Settings {
   chronoGoal: number; // seconds, default 25 * 60
   theme: 'claro' | 'oscuro' | 'sistema' | 'vibrante' | 'pastel' | 'retro';
   reduceMotion?: 'system' | 'on' | 'off';
+  performanceMode?: PerformanceMode;
   updateChannel?: 'stable' | 'beta';
   autoUpdateCheck?: boolean;
   navigationMode?: 'auto' | 'pinned';
@@ -812,6 +835,7 @@ const defaultCourses: Course[] = [];
 const defaultSettings: Settings = {
   chronoGoal: 25 * 60,
   theme: 'oscuro',
+  performanceMode: 'auto',
   accentColor: '#E11D48',
   userName: 'MaxCB',
   uiOpacity: 0.85,
@@ -1096,17 +1120,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const setShuffleMode = useCallback((mode: boolean) => {
     _setShuffleMode(mode);
     shuffleModeRef.current=mode;
-    const selected=radioTracks(tracksRef.current,queueSourceRef.current?.pool);
-    const source={pool:selected.map(t=>t.id),name:queueSourceRef.current?.name||'Tu biblioteca'};
-    queueSourceRef.current=source;setQueueSource(source);
+    const source=queueSourceRef.current;
+    const offline=playbackSettingsRef.current.musicOffline;
+    const selected=radioTracks(tracksRef.current,source?.pool);
     const seen=Array.from(cyclePlayedRef.current);
     if (mode) {
-      const radio=randomMusicQueue(selected.filter(t=>canPlayTrack(t,playbackSettingsRef.current.musicOffline)).map(t=>t.id),
-        [...seen,currentTrackIdRef.current||'']);
+      const radio=libraryRadioOrder(selected,currentTrackIdRef.current,trackHistoryRef.current,playCountsRef.current,offline,Math.random,!!source,seen);
       musicQueueRef.current=radio;setMusicQueue(radio);
     }else{
-      const eligibleIds = source.pool.filter(id=>tracksRef.current.some(t=>t.id===id&&canPlayTrack(t,playbackSettingsRef.current.musicOffline)));
-      const ordered = queueSourceRef.current
+      const eligibleIds=selected.filter(track=>canPlayTrack(track,offline)).map(track=>track.id);
+      const ordered = source
         ? sequentialContextOrder(eligibleIds, currentTrackIdRef.current, repeatModeRef.current === 'all')
         : sequentialUnseenOrder(eligibleIds, currentTrackIdRef.current, seen);
       musicQueueRef.current=ordered;setMusicQueue(ordered);
@@ -1189,16 +1212,46 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return () => clearInterval(check);
   }, [musicListeningDate]);
 
-  // Increment listening time every second while music plays
+  // Batch listening time increments every 5s (flushing on pause/hide/stats request) to avoid 1Hz global context rebuilds
+  const pendingMusicSecsRef = useRef(0);
+  const flushMusicListeningCounters = useCallback(() => {
+    const pending = pendingMusicSecsRef.current;
+    if (pending <= 0) return;
+    pendingMusicSecsRef.current = 0;
+    const today = format(new Date(), 'yyyy-MM-dd');
+    setMusicListeningTime(prev => prev + pending);
+    setDailyMusicTime(prev => ({ ...prev, [today]: (prev[today] || 0) + pending }));
+  }, []);
+
   useEffect(() => {
-    if (!isPlayingMusic) return;
+    const onStatsFlush = () => flushMusicListeningCounters();
+    const onHide = () => {
+      if (document.hidden) flushMusicListeningCounters();
+    };
+    window.addEventListener('west:stats-flush-now', onStatsFlush);
+    document.addEventListener('visibilitychange', onHide);
+    return () => {
+      window.removeEventListener('west:stats-flush-now', onStatsFlush);
+      document.removeEventListener('visibilitychange', onHide);
+    };
+  }, [flushMusicListeningCounters]);
+
+  useEffect(() => {
+    if (!isPlayingMusic) {
+      flushMusicListeningCounters();
+      return;
+    }
     const interval = setInterval(() => {
-      setMusicListeningTime(prev => prev + 1);
-      const today = format(new Date(), 'yyyy-MM-dd');
-      setDailyMusicTime(prev => ({ ...prev, [today]: (prev[today] || 0) + 1 }));
+      pendingMusicSecsRef.current += 1;
+      if (pendingMusicSecsRef.current >= 5) {
+        flushMusicListeningCounters();
+      }
     }, 1000);
-    return () => clearInterval(interval);
-  }, [isPlayingMusic]);
+    return () => {
+      clearInterval(interval);
+      flushMusicListeningCounters();
+    };
+  }, [isPlayingMusic, flushMusicListeningCounters]);
 
    const currentTrackIdRef = useRef(currentTrackId);
    const tracksRef = useRef(tracks);
@@ -1563,6 +1616,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           }
           if (data.playCounts) setPlayCounts(data.playCounts);
           if (data.musicQueue) setMusicQueue(data.musicQueue);
+          if (Array.isArray(data.musicCyclePlayed)) resetMusicCycle(data.musicCyclePlayed.filter((id:unknown)=>typeof id==='string'));
           if (data.playlists) setPlaylists(data.playlists);
           if (data.shuffleMode !== undefined) _setShuffleMode(data.shuffleMode);
           if (MUSIC_REPEAT_MODES.includes(data.repeatMode)) _setRepeatMode(data.repeatMode);
@@ -2520,17 +2574,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
       // Restauración pendiente de recarga: no pisar lo restaurado.
       if (sessionStorage.getItem('owa_restore_pending')) return;
     } catch { /* noop */ }
-    const runtimeJson = JSON.stringify({
-      _savedAt: nextSavedAt(),
-        sessionTime, sessionType, isRest, isTimerActive, weeklyStudyTime, dailyStudyTime, dailyStudyDate, pomodoroSessions,
-        trackHistory, playCounts, musicQueue, musicVolume, shuffleMode, repeatMode,
-        currentTrackId, isPlayingMusic: isPlayingMusic && !globalAudio.paused, musicListeningTime, musicListeningDate, dailyMusicTime,
-        musicProgress: musicProgressRef.current, musicDuration: musicDurationRef.current,
-        accumulatedPauseTime, pauseStartTime, distractionCount,
-        focusPomodoroTime, focusChronoTime, breakTime, dailyBreakTime,
-        dailyFocusPomodoro, dailyFocusChrono, dailyPerformances,
+    latestJsonRef.defer(() => {
+      const runtimeJson = JSON.stringify({
+        _savedAt: nextSavedAt(),
+          sessionTime, sessionType, isRest, isTimerActive, weeklyStudyTime, dailyStudyTime, dailyStudyDate, pomodoroSessions,
+          trackHistory, playCounts, musicQueue, musicCyclePlayed, musicVolume, shuffleMode, repeatMode,
+          currentTrackId, isPlayingMusic: isPlayingMusic && !globalAudio.paused, musicListeningTime, musicListeningDate, dailyMusicTime,
+          musicProgress: musicProgressRef.current, musicDuration: musicDurationRef.current,
+          accumulatedPauseTime, pauseStartTime, distractionCount,
+          focusPomodoroTime, focusChronoTime, breakTime, dailyBreakTime,
+          dailyFocusPomodoro, dailyFocusChrono, dailyPerformances,
+      });
+      return runtimeJson.slice(0, -1) + ',"tasks":' + JSON.stringify(tasks) + ',' + stableCollectionsJson.slice(1);
     });
-    latestJsonRef.defer(()=>runtimeJson.slice(0,-1)+',"tasks":'+JSON.stringify(tasks)+','+stableCollectionsJson.slice(1));
     const structureChanged=savedStructureRef.current!==collectionStructure;savedStructureRef.current=collectionStructure;
     // El último estado queda disponible AL INSTANTE para el flush síncrono de cierre
     // (beforeunload/pagehide). Antes se asignaba DENTRO del debounce de 300ms: si la
@@ -2599,7 +2655,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [
     tasks, habits, notes, noteFolders, courses, events, studySessions, plannedSessions, settings,
     sessionTime, musicListeningTime, dailyMusicTime, dailyPerformances,
-    weeklyStudyTime, dailyStudyTime, dailyStudyDate, pomodoroSessions, trackHistory, playCounts, musicQueue,
+    weeklyStudyTime, dailyStudyTime, dailyStudyDate, pomodoroSessions, trackHistory, playCounts, musicQueue, musicCyclePlayed,
     musicVolume, artists, playlists, currentTrackId, isPlayingMusic, musicListeningDate,
     downloadPath, youtubeVideoUrl,
     accumulatedPauseTime, pauseStartTime, distractionCount,
@@ -2718,6 +2774,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const canvasQuality = settings.canvasQuality || 'max';
     const audioPreset = settings.audioPreset || 'flat';
     const audioNormalize = Boolean(settings.audioNormalize);
+    setPerformanceMode(settings.performanceMode || 'auto');
     setAudioSoundProfile(audioPreset, audioNormalize);
     syncAudioPreferencesCache({
       streamAudioQuality,
@@ -2725,7 +2782,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       audioPreset,
       audioNormalize,
     });
-  }, [settings.streamAudioQuality, settings.canvasQuality, settings.audioPreset, settings.audioNormalize]);
+  }, [settings.performanceMode, settings.streamAudioQuality, settings.canvasQuality, settings.audioPreset, settings.audioNormalize]);
 
   // Programador ÚNICO de recordatorios nativos (cada 60 s).
   // El anti-spam vive en lib/notifications (canNotifyItem con clave id+fecha
@@ -4249,30 +4306,32 @@ export function AppProvider({ children }: { children: ReactNode }) {
     void normalizeMusicFilenames(true).catch(() => {});
   }, [hydrated, tracks.length, normalizeMusicFilenames]);
 
-  // One-time upgrade to replace compilation covers (e.g. "Los Nominados 2016") with official single/studio artwork.
+  // One-time upgrade to replace compilation or YouTube 16:9 covers with official single/studio artwork.
   useEffect(() => {
     if (!hydrated || !musicMetadataLoadedRef.current || tracks.length === 0) return;
     if (playbackSettingsRef.current.musicOffline) return;
     try {
-      if (localStorage.getItem('west_music_cover_upgrade_v6') === '1') return;
+      if (localStorage.getItem('west_music_cover_upgrade_v7') === '1') return;
     } catch { return; }
     const candidates = tracksRef.current.filter(t =>
       !t.coverImage &&
       t.coverSource !== 'manual' &&
-      !isUnknownArtist(t.artist) &&
-      !isJunkUploaderArtist(t.artist) &&
+      (!isOfficialSquareCoverUrl(t.coverUrl) || (!isUnknownArtist(t.artist) && !isJunkUploaderArtist(t.artist))) &&
       t.title.trim().length >= 2
     );
-    try { localStorage.setItem('west_music_cover_upgrade_v6', '1'); } catch { /* noop */ }
+    try { localStorage.setItem('west_music_cover_upgrade_v7', '1'); } catch { /* noop */ }
     if (!candidates.length) return;
     let cancelled = false;
     void (async () => {
       let idx = 0;
+      const concurrency = getPerformanceTier() === 'fluid' ? 2 : 3;
       const worker = async () => {
         while (!cancelled && idx < candidates.length) {
           const item = candidates[idx++];
           if (!item) continue;
-          const nextCover = await resolveOfficialArtwork(item.title, item.artist, item.duration, undefined, item.url).catch(() => null);
+          const nextCover = await resolveOfficialArtwork(item.title, item.artist, item.duration, undefined, item.url, {
+            coverHint: item.coverUrl,
+          }).catch(() => null);
           if (cancelled || !nextCover || nextCover === item.coverUrl) continue;
           const live = tracksRef.current.find(t => t.id === item.id);
           if (!live || live.coverImage || live.coverSource === 'manual' || live.coverUrl === nextCover) continue;
@@ -4282,7 +4341,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           void saveTrackMetadata(next).catch(() => {});
         }
       };
-      await Promise.all(Array.from({ length: Math.min(3, candidates.length) }, () => worker()));
+      await Promise.all(Array.from({ length: Math.min(concurrency, candidates.length) }, () => worker()));
       if (!cancelled) flushTracksMirrorNow(tracksRef.current);
     })();
     return () => { cancelled = true; };
@@ -4417,11 +4476,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setMusicQueue(prev => {
         const remaining=prev.filter(tid=>tid!==id&&tracksRef.current.some(t=>t.id===tid));
         if(preserveQueue||remaining.length)return remaining;
-        const pool=radioTracks(tracksRef.current,queueSourceRef.current?.pool).filter(t=>canPlayTrack(t,playbackSettingsRef.current.musicOffline)).map(t=>t.id);
+        const source=queueSourceRef.current;
+        const offline=playbackSettingsRef.current.musicOffline;
+        const selected=radioTracks(tracksRef.current,source?.pool);
+        const pool=selected.filter(t=>canPlayTrack(t,offline)).map(t=>t.id);
         const seen=Array.from(cyclePlayedRef.current);
-        const unseen=pool.filter(tid=>tid!==id&&!seen.includes(tid));
-        if(!unseen.length)return [];
-        if(shuffleModeRef.current)return randomMusicQueue(unseen,[]);
+        if(shuffleModeRef.current)return libraryRadioOrder(selected,id,trackHistoryRef.current,playCountsRef.current,offline,Math.random,!!source,seen);
         return queueSourceRef.current
           ? sequentialContextOrder(pool,id,repeatModeRef.current==='all')
           : sequentialUnseenOrder(pool,id,seen);
@@ -4592,10 +4652,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
           loadingTrackIdRef.current = null;
           loadedTrackIdRef.current = id;
-          try { globalAudio.removeAttribute('crossorigin'); } catch { /* noop */ }
-          globalAudio.crossOrigin = null;
-          globalAudio.src = srcUrl;
-          globalAudio.load();
+          const audio=selectGlobalAudioSource(srcUrl);
+          audio.src=srcUrl;
+          audio.load();
 
           // If resuming in paused state, set source but don't auto-play
           if (resumeStayPausedRef.current) {
@@ -4617,8 +4676,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
           if (loadingTrackIdRef.current !== id) return;
           loadingTrackIdRef.current = null;
           loadedTrackIdRef.current = id;
-          globalAudio.src = effectiveUrl;
-          globalAudio.load();
+          const audio=selectGlobalAudioSource(effectiveUrl);
+          audio.src=effectiveUrl;
+          audio.load();
 
           if (resumeStayPausedRef.current) {
             resumeStayPausedRef.current = false;
@@ -4644,23 +4704,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
     // Refill queue strictly from unseen tracks in the active pool so songs never loop before all options play
     setMusicQueue(prev => {
-      const after = prev.filter(tid => tid !== id && (!shuffleModeRef.current || tracksRef.current.some(t => t.id === tid && (isLibraryTrack(t) || queueSourceRef.current?.pool.includes(tid)))));
+      const after = prev.filter(tid => tid !== id);
       if (preserveQueue || after.length >= 5) return after;
-      const pool = radioTracks(tracksRef.current, queueSourceRef.current?.pool)
-        .filter(t => canPlayTrack(t, playbackSettingsRef.current.musicOffline))
-        .map(t => t.id);
-      const seen = new Set(cyclePlayedRef.current);
-      seen.add(id);
-      const unseen = pool.filter(tid => !seen.has(tid) && !after.includes(tid));
-      if (!unseen.length) return after;
+      const source=queueSourceRef.current;
+      const offline=playbackSettingsRef.current.musicOffline;
+      const selected=radioTracks(tracksRef.current,source?.pool);
+      const seen=new Set([...cyclePlayedRef.current,id]);
+      const queued=new Set(after);
       if (shuffleModeRef.current) {
-        const shuffled = randomMusicQueue(unseen, []);
-        return [...after, ...shuffled];
+        const shuffled=libraryRadioOrder(selected,id,trackHistoryRef.current,playCountsRef.current,offline,Math.random,!!source,[...seen]);
+        return [...after,...shuffled.filter(tid=>!seen.has(tid)&&!queued.has(tid))];
       }
+      const pool=selected.filter(t=>canPlayTrack(t,offline)).map(t=>t.id);
       const ordered = (queueSourceRef.current
         ? sequentialContextOrder(pool, id, repeatModeRef.current === 'all')
         : sequentialUnseenOrder(pool, id, Array.from(seen))
-      ).filter(tid => !after.includes(tid));
+      ).filter(tid=>!seen.has(tid)&&!queued.has(tid));
       return [...after, ...ordered];
     });
 
@@ -4790,10 +4849,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // Music audio engine: init events
   useEffect(() => {
     globalAudio.volume = musicVolume;
-    const audio = globalAudio;
 
     let publishedSecond = -1;
     const publishProgress = () => {
+      const audio=globalAudio;
       if (!Number.isFinite(audio.duration) || audio.duration <= 0) return;
       publishedSecond = Math.floor(audio.currentTime);
       setMusicProgress(Math.max(0, Math.min(1, audio.currentTime / audio.duration)));
@@ -4801,10 +4860,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const onTimeUpdate = () => {
       // The shared context also renders courses, notes and the music library.
       // Publish the clock once per second; seeks and pauses remain immediate.
-      if (Math.floor(audio.currentTime) !== publishedSecond) publishProgress();
+      if (Math.floor(globalAudio.currentTime) !== publishedSecond) publishProgress();
     };
     const onDurationChange = () => {
-      const dur = audio.duration;
+      const dur = globalAudio.duration;
       if (isFinite(dur) && dur > 0) {
         restoreDurationRef.current = null;
         setMusicDuration(dur);
@@ -4875,11 +4934,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
         tracksRef.current.some(track => track.id === id && canPlayTrack(track, playbackSettingsRef.current.musicOffline)));
       if (next) playTrackRef.current(next, true, undefined, true);
       else {
-        audio.pause();
+        globalAudio.pause();
         addNotification('No se pudo reproducir esta pista. Revisa la conexión o el archivo y vuelve a intentarlo.', 'error');
       }
     };
     const onError = () => {
+      const audio=globalAudio;
       if (generalYtControl.directAudioPending || !audio.getAttribute('src')) return;
       const cid = currentTrackIdRef.current;
       if (!cid) { setIsPlayingMusic(false); return; }
@@ -4974,7 +5034,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
     };
     const onPauseExternal = () => {
-      if (!audio.paused || !audio.getAttribute('src')) return;
+      const audio=globalAudio;
+      if (!audio.paused || !audio.getAttribute('src') || generalYtControl.directAudioPending) return;
       publishProgress();
       if (intentionalPauseRef.current || !isPlayingMusicRef.current) return;
       // Browser paused audio externally (lid close, sleep, etc.)
@@ -4993,6 +5054,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setIsPlayingMusic(false);
     };
     const onPlayExternal = () => {
+      const audio=globalAudio;
       if (audio.paused || !audio.getAttribute('src')) return;
       publishProgress();
       if (!currentTrackStartTimeRef.current) {
@@ -5003,16 +5065,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
 
     const onPlaying=()=>{recovery.played();if(retryTimer){clearTimeout(retryTimer);retryTimer=null;}};
-    audio.addEventListener('timeupdate', onTimeUpdate);
-    audio.addEventListener('seeked', publishProgress);
-    audio.addEventListener('durationchange', onDurationChange);
-    audio.addEventListener('ended', onEnded);
-    audio.addEventListener('error', onError);
-    audio.addEventListener('stalled', onStalled);
-    audio.addEventListener('canplay', onCanPlay);
-    audio.addEventListener('pause', onPauseExternal);
-    audio.addEventListener('play', onPlayExternal);
-    audio.addEventListener('playing',onPlaying);
+    const handlers={timeupdate:onTimeUpdate,seeked:publishProgress,durationchange:onDurationChange,ended:onEnded,
+      error:onError,stalled:onStalled,canplay:onCanPlay,pause:onPauseExternal,play:onPlayExternal,playing:onPlaying};
+    const audioListeners=Object.entries(handlers).map(([event,handler])=>[event,(e:Event)=>{
+      if(e.currentTarget===globalAudio)handler();
+    }] as const);
+    for(const audio of musicAudioElements)for(const [event,handler] of audioListeners)audio.addEventListener(event,handler);
 
     // sync state when tab becomes visible again (lid open, tab switch)
     const onVisibilityChange = () => {
@@ -5066,16 +5124,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return () => {
       if (retryTimer) clearTimeout(retryTimer);
       catalogRecovery?.abort();
-      audio.removeEventListener('timeupdate', onTimeUpdate);
-      audio.removeEventListener('seeked', publishProgress);
-      audio.removeEventListener('durationchange', onDurationChange);
-      audio.removeEventListener('ended', onEnded);
-      audio.removeEventListener('error', onError);
-      audio.removeEventListener('stalled', onStalled);
-      audio.removeEventListener('canplay', onCanPlay);
-      audio.removeEventListener('pause', onPauseExternal);
-      audio.removeEventListener('play', onPlayExternal);
-      audio.removeEventListener('playing',onPlaying);
+      for(const audio of musicAudioElements)for(const [event,handler] of audioListeners)audio.removeEventListener(event,handler);
       document.removeEventListener('visibilitychange', onVisibilityChange);
       if (currentBlobUrlRef.current) {
         URL.revokeObjectURL(currentBlobUrlRef.current);

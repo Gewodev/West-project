@@ -222,23 +222,101 @@ function isVibrantPalette(colors: string[]): boolean {
     return vivid >= 2;
 }
 
-const videoScenePaletteCache = new Map<string, string[][]>();
+const videoSceneThemeCache = new Map<string, VideoSceneTheme>();
 
-/** Extracts letterbox-cropped vibrant palettes from a YouTube video's keyframes without CORS canvas taint. */
-export async function extractVideoScenePalettes(videoId: string, signal?: AbortSignal): Promise<string[][]> {
-    if (!/^[\w-]{11}$/.test(videoId)) return [];
-    const hit = videoScenePaletteCache.get(videoId);
+export interface VideoSceneTheme {
+    palettes: string[][];
+    letterboxScale: number;
+    surfaceColor: string;
+    secondaryColor: string;
+    accentColor: string;
+    lyricActiveColor: string;
+    lyricSecondaryColor: string;
+}
+
+export function measureLetterboxFraction(data: Uint8ClampedArray, width: number, height: number): number {
+    const maxScan = Math.floor(height * 0.32);
+    let topRows = 0;
+    for (let y = 0; y < maxScan; y++) {
+        let lumaSum = 0;
+        let spreadSum = 0;
+        const rowOff = y * width * 4;
+        for (let x = 0; x < width; x++) {
+            const idx = rowOff + x * 4;
+            const r = data[idx], g = data[idx + 1], b = data[idx + 2];
+            lumaSum += 0.299 * r + 0.587 * g + 0.114 * b;
+            spreadSum += Math.max(r, g, b) - Math.min(r, g, b);
+        }
+        if (lumaSum / width < 18 && spreadSum / width < 22) topRows = y + 1;
+        else break;
+    }
+    let bottomRows = 0;
+    for (let y = height - 1; y >= height - maxScan; y--) {
+        let lumaSum = 0;
+        let spreadSum = 0;
+        const rowOff = y * width * 4;
+        for (let x = 0; x < width; x++) {
+            const idx = rowOff + x * 4;
+            const r = data[idx], g = data[idx + 1], b = data[idx + 2];
+            lumaSum += 0.299 * r + 0.587 * g + 0.114 * b;
+            spreadSum += Math.max(r, g, b) - Math.min(r, g, b);
+        }
+        if (lumaSum / width < 18 && spreadSum / width < 22) bottomRows = height - y;
+        else break;
+    }
+    const top = topRows / height;
+    const bottom = bottomRows / height;
+    // Real letterboxing is approximately symmetric. A dark sky or floor alone
+    // should not cause the player to zoom in and crop the artist.
+    if (Math.min(top, bottom) < 0.03 || Math.abs(top - bottom) > 0.095) return 0;
+    return Math.min(0.28, Math.max(top, bottom));
+}
+
+/** Extracts true letterbox scale and video-coherent palettes from YouTube keyframes. */
+function measure43Bar16x9(data: Uint8ClampedArray, w: number, h: number): number {
+    if (w <= 0 || h <= 0) return 0;
+    const isDarkRow = (y: number): boolean => {
+        let sum = 0;
+        let maxLum = 0;
+        for (let x = 0; x < w; x++) {
+            const idx = (y * w + x) * 4;
+            const lum = 0.2126 * data[idx] + 0.7152 * data[idx + 1] + 0.0722 * data[idx + 2];
+            sum += lum;
+            if (lum > maxLum) maxLum = lum;
+        }
+        return sum / w < 18 && maxLum < 38;
+    };
+    let top = 0;
+    const maxScan = Math.floor(h * 0.36);
+    while (top < maxScan && isDarkRow(top)) top++;
+    let bottom = 0;
+    while (bottom < maxScan && isDarkRow(h - 1 - bottom)) bottom++;
+    const bar43 = Math.min(top, bottom) / h;
+    if (bar43 <= 0.135) return 0;
+    const active16x9 = (1 - 2 * bar43) / 0.75;
+    return Math.max(0, (1 - active16x9) / 2);
+}
+
+export async function extractVideoSceneTheme(videoId: string, signal?: AbortSignal): Promise<VideoSceneTheme | null> {
+    if (!/^[\w-]{11}$/.test(videoId)) return null;
+    const hit = videoSceneThemeCache.get(videoId);
     if (hit) return hit;
 
-    const frames = ['1.jpg', '2.jpg', '3.jpg', 'hqdefault.jpg'];
-    const loadScene = (name: string): Promise<string[] | null> => new Promise(resolve => {
+    const frames = ['mqdefault.jpg', '1.jpg', '2.jpg', '3.jpg'] as const;
+    type SceneSample = {
+        palette: ReturnType<typeof paletteFromPixels>;
+        vibrant: boolean;
+        barFrac: number;
+    };
+
+    const loadScene = (name: string): Promise<SceneSample | null> => new Promise(resolve => {
         if (signal?.aborted) { resolve(null); return; }
         const img = new Image();
         img.crossOrigin = 'anonymous';
         img.referrerPolicy = 'no-referrer';
         img.decoding = 'async';
         let settled = false;
-        const finish = (val: string[] | null) => {
+        const finish = (val: SceneSample | null) => {
             if (settled) return;
             settled = true;
             window.clearTimeout(timer);
@@ -251,26 +329,34 @@ export async function extractVideoScenePalettes(videoId: string, signal?: AbortS
             signal?.removeEventListener('abort', onAbort);
             try {
                 if (!img.naturalWidth || !img.naturalHeight) { finish(null); return; }
+                const isNative16x9 = name === 'mqdefault.jpg';
+                const sw = 64;
+                const sh = isNative16x9 ? 36 : 48;
                 const scan = document.createElement('canvas');
-                scan.width = 64;
-                scan.height = 64;
+                scan.width = sw;
+                scan.height = sh;
                 const sctx = scan.getContext('2d', { willReadFrequently: true });
                 if (!sctx) { finish(null); return; }
-                sctx.drawImage(img, 0, 0, 64, 64);
-                const full = sctx.getImageData(0, 0, 64, 64).data;
-                const crop = computeActiveCrop(full, 64, 64, true);
+                sctx.drawImage(img, 0, 0, sw, sh);
+                const full = sctx.getImageData(0, 0, sw, sh).data;
+                const barFrac = isNative16x9 ? measureLetterboxFraction(full, sw, sh) : measure43Bar16x9(full, sw, sh);
+                const crop = computeActiveCrop(full, sw, sh, !isNative16x9);
 
                 const cropCanvas = document.createElement('canvas');
                 cropCanvas.width = 64;
                 cropCanvas.height = 64;
                 const cctx = cropCanvas.getContext('2d', { willReadFrequently: true });
                 if (!cctx) { finish(null); return; }
-                const srcY = Math.round((crop.sy / 64) * img.naturalHeight);
-                const srcH = Math.max(1, Math.round((crop.sh / 64) * img.naturalHeight));
+                const srcY = Math.round((crop.sy / sh) * img.naturalHeight);
+                const srcH = Math.max(1, Math.round((crop.sh / sh) * img.naturalHeight));
                 cctx.drawImage(img, 0, srcY, img.naturalWidth, srcH, 0, 0, 64, 64);
                 const croppedPixels = cctx.getImageData(0, 0, 64, 64).data;
                 const pal = paletteFromPixels(croppedPixels, true);
-                finish(isVibrantPalette(pal.symbioteColors) ? pal.symbioteColors : null);
+                finish({
+                    palette: pal,
+                    vibrant: isVibrantPalette(pal.symbioteColors),
+                    barFrac,
+                });
             } catch {
                 finish(null);
             }
@@ -283,14 +369,44 @@ export async function extractVideoScenePalettes(videoId: string, signal?: AbortS
     });
 
     const settled = await Promise.all(frames.map(loadScene));
-    if (signal?.aborted) return [];
-    const result = settled.filter((p): p is string[] => Array.isArray(p) && p.length >= 3);
-    if (result.length) {
-        if (videoScenePaletteCache.size >= 40) {
-            const oldest = videoScenePaletteCache.keys().next().value;
-            if (oldest) videoScenePaletteCache.delete(oldest);
-        }
-        videoScenePaletteCache.set(videoId, result);
+    if (signal?.aborted) return null;
+    const valid = settled.filter((s): s is SceneSample => Boolean(s));
+    if (!valid.length) return null;
+
+    const videoKeyframeBars = valid.slice(1).map((s) => s.barFrac);
+    const minKeyframeBar = videoKeyframeBars.length > 0 ? Math.min(...videoKeyframeBars) : 0;
+    const maxMqBar = valid[0]?.barFrac ?? 0;
+    const effectiveBarFrac = minKeyframeBar >= 0.04 ? minKeyframeBar : maxMqBar;
+    const letterboxScale = effectiveBarFrac >= 0.04
+        ? Math.min(1.68, Math.max(1.2, (1 / Math.max(0.46, 1 - 2 * effectiveBarFrac)) * 1.04))
+        : 1.06;
+
+    const vibrantSamples = valid.filter(s => s.vibrant);
+    const ordered = vibrantSamples.length ? vibrantSamples : valid;
+    const palettes = ordered
+        .map(s => s.palette.symbioteColors)
+        .filter(cols => Array.isArray(cols) && cols.length >= 3);
+    const primary = ordered[0].palette;
+    const theme: VideoSceneTheme = {
+        palettes: palettes.length ? palettes : [primary.symbioteColors],
+        letterboxScale,
+        surfaceColor: primary.surfaceColor,
+        secondaryColor: primary.secondaryColor,
+        accentColor: primary.accentColor,
+        lyricActiveColor: primary.lyricActiveColor,
+        lyricSecondaryColor: primary.lyricSecondaryColor,
+    };
+
+    if (videoSceneThemeCache.size >= 40) {
+        const oldest = videoSceneThemeCache.keys().next().value;
+        if (oldest) videoSceneThemeCache.delete(oldest);
     }
-    return result;
+    videoSceneThemeCache.set(videoId, theme);
+    return theme;
+}
+
+/** Extracts letterbox-cropped vibrant palettes from a YouTube video's keyframes without CORS canvas taint. */
+export async function extractVideoScenePalettes(videoId: string, signal?: AbortSignal): Promise<string[][]> {
+    const theme = await extractVideoSceneTheme(videoId, signal);
+    return theme?.palettes || [];
 }

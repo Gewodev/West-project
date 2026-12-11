@@ -45,6 +45,7 @@ export interface ScheduleBlock {
   teacher?: string;
   courseId?: string;
   coverImage?: string;
+  detectedCourseKey?: string;
 }
 
 export interface DetectedScheduleCourse {
@@ -54,6 +55,8 @@ export interface DetectedScheduleCourse {
   code?: string;
   matchedCourseId?: string;
 }
+
+export type ScheduleImportMode = 'append' | 'replace';
 
 export interface ScheduleTemporalities {
   morningFree: string;
@@ -75,7 +78,12 @@ export interface ScheduleProfile {
 export interface ScheduleStoreState {
   activeProfileId: string;
   profiles: ScheduleProfile[];
+  plannerProfileIds?: string[];
   updatedAt?: number;
+}
+
+export function getPlannerScheduleProfileIds(store: ScheduleStoreState): readonly string[] {
+  return store.plannerProfileIds ?? [store.activeProfileId];
 }
 
 export const DEFAULT_TEMPORALITIES: ScheduleTemporalities = {
@@ -174,8 +182,12 @@ export function compressScheduleImageDataUrl(src: string, maxW = 1600, quality =
 
 export function normalizeHHMM(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
-  const trimmed = raw.trim().toLowerCase();
-  // Support 24h "8:00", "08:30", "14:00", or 12h "2:30 pm"
+  const trimmed = raw
+    .trim()
+    .toLowerCase()
+    .replace(/^(\d{1,2})\s*[h.]\s*(\d{2})/i, '$1:$2')
+    .replace(/\./g, '');
+  // Support 24h "8:00", "08:30", "14:00", "14h30", "08.00", or 12h "2:30 pm"
   const m12 = trimmed.match(/^(\d{1,2})(?::(\d{2}))?\s*(am|pm)$/);
   if (m12) {
     let h = parseInt(m12[1], 10);
@@ -186,7 +198,7 @@ export function normalizeHHMM(raw: unknown): string | null {
     if (ap === 'am' && h === 12) h = 0;
     return `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
   }
-  const m24 = trimmed.match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
+  const m24 = trimmed.match(/^(\d{1,2}):(\d{2})(?::\d{2})?(?:\s*hrs?)?$/);
   if (!m24) return null;
   const h = parseInt(m24[1], 10);
   const min = parseInt(m24[2], 10);
@@ -258,12 +270,15 @@ const ROMAN_COURSE_MAP: Record<string, string> = {
   viii: '8',
 };
 
+const SCHEDULE_MODALITY_RE = /\b(?:lab|laboratorio|teoria|practica|taller|seminario|grupo|sec|seccion|turno|virtual|presencial)\b/g;
+const COURSE_STOPWORDS = new Set(['de', 'del', 'la', 'el', 'los', 'las', 'y', 'e', 'en', 'para', 'con', 'al']);
+
 export function normalizeScheduleCourseName(raw: string): string {
   return raw
     .normalize('NFD')
     .replace(/\p{M}/gu, '')
-    .replace(/\[[^\]]{2,14}\]|\([^)]{2,14}\)/g, ' ')
-    .replace(/^\s*[a-z]{2,5}[-\s]?\d{2,5}[a-z]?\s*[-:|]?\s*/i, '')
+    .replace(/\[[^\]]{1,28}\]|\([^)]{1,28}\)/g, ' ')
+    .replace(/^\s*[a-z]{2,6}[-\s]?\d{2,5}[a-z]?\s*[-:|]?\s*/i, '')
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim()
@@ -273,6 +288,68 @@ export function normalizeScheduleCourseName(raw: string): string {
     .join(' ');
 }
 
+function stripCourseNoise(norm: string): string {
+  return norm
+    .replace(SCHEDULE_MODALITY_RE, ' ')
+    .replace(/\s+[a-z]\b/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function singularizeEs(tok: string): string {
+  if (tok.length > 4 && tok.endsWith('es') && !tok.endsWith('ses')) return tok.slice(0, -2);
+  if (tok.length > 4 && tok.endsWith('s')) return tok.slice(0, -1);
+  return tok;
+}
+
+export function findBestCourseMatch<T extends { id: string; name: string; color?: string }>(
+  rawName: string,
+  courses: readonly T[]
+): T | undefined {
+  const key = normalizeScheduleCourseName(rawName);
+  if (!key || key === 'general' || courses.length === 0) return undefined;
+  const cleanKey = stripCourseNoise(key) || key;
+  const keyTokens = new Set(
+    cleanKey.split(' ').filter(t => t && !COURSE_STOPWORDS.has(t)).map(singularizeEs)
+  );
+
+  let bestCourse: T | undefined;
+  let bestScore = 0;
+
+  for (const course of courses) {
+    const cNorm = normalizeScheduleCourseName(course.name);
+    if (!cNorm) continue;
+    const cleanCourse = stripCourseNoise(cNorm) || cNorm;
+    if (cNorm === key || cleanCourse === cleanKey) {
+      return course;
+    }
+    if (cleanKey.length >= 4 && cleanCourse.length >= 4 && (cleanCourse.includes(cleanKey) || cleanKey.includes(cleanCourse))) {
+      const ratio = Math.min(cleanKey.length, cleanCourse.length) / Math.max(cleanKey.length, cleanCourse.length);
+      const score = 0.72 + ratio * 0.25;
+      if (score > bestScore) {
+        bestScore = score;
+        bestCourse = course;
+      }
+      continue;
+    }
+    const cTokens = new Set(
+      cleanCourse.split(' ').filter(t => t && !COURSE_STOPWORDS.has(t)).map(singularizeEs)
+    );
+    if (keyTokens.size === 0 || cTokens.size === 0) continue;
+    let shared = 0;
+    for (const t of keyTokens) {
+      if (cTokens.has(t)) shared++;
+    }
+    if (shared === 0) continue;
+    const jaccard = shared / (keyTokens.size + cTokens.size - shared);
+    if (jaccard >= 0.6 && jaccard > bestScore) {
+      bestScore = jaccard;
+      bestCourse = course;
+    }
+  }
+  return bestCourse;
+}
+
 function expandRawDays(raw: unknown, oneBasedHint: boolean): number[] {
   if (Array.isArray(raw)) {
     return Array.from(new Set(raw.flatMap(item => expandRawDays(item, oneBasedHint))));
@@ -280,6 +357,14 @@ function expandRawDays(raw: unknown, oneBasedHint: boolean): number[] {
   const single = parseDayValue(raw, oneBasedHint);
   if (single !== null) return [single];
   if (typeof raw === 'string') {
+    const rangeMatch = raw.trim().match(/^([a-zA-Záéíóúüñ0-9]+)(?:\s*[-–—]\s*|\s+a\s+|\s+al\s+)([a-zA-Záéíóúüñ0-9]+)$/i);
+    if (rangeMatch) {
+      const a = parseDayValue(rangeMatch[1], oneBasedHint);
+      const b = parseDayValue(rangeMatch[2], oneBasedHint);
+      if (a !== null && b !== null && b >= a) {
+        return Array.from({ length: b - a + 1 }, (_, i) => a + i);
+      }
+    }
     const parts = raw
       .split(/[,;/|]+|\s+-\s+|\s+y\s+|\s+/)
       .map(s => s.trim())
@@ -415,6 +500,9 @@ export function sanitizeScheduleStore(raw: unknown): ScheduleStoreState | null {
   return {
     activeProfileId,
     profiles,
+    plannerProfileIds: Array.isArray(obj.plannerProfileIds)
+      ? [...new Set(obj.plannerProfileIds.filter((id): id is string => typeof id === 'string' && profiles.some(p => p.id === id)))]
+      : undefined,
     updatedAt: typeof obj.updatedAt === 'number' ? obj.updatedAt : undefined,
   };
 }
@@ -499,41 +587,28 @@ export function parseScheduleJsonImport(
 
   const blocks: ScheduleBlock[] = [];
   const normalizeName = (name: string) => normalizeScheduleCourseName(name);
-  const indexedCourses = courses
-    .map(course => ({ course, key: normalizeName(course.name) }))
-    .filter(item => item.key.length > 0);
-  const findCourseMatch = (rawName: string) => {
-    const key = normalizeName(rawName);
-    if (!key) return undefined;
-    const exact = indexedCourses.find(item => item.key === key);
-    if (exact) return exact.course;
-    if (key.length < 4) return undefined;
-    return indexedCourses.find(
-      item =>
-        (item.key.length >= 4 && (item.key.includes(key) || key.includes(item.key)))
-    )?.course;
-  };
+  const findCourseMatch = (rawName: string) => findBestCourseMatch(rawName, courses);
 
   const detectedByKey = new Map<string, DetectedScheduleCourse>();
   const registerDetectedCourse = (rawName: string, color: string, teacher?: string, code?: string) => {
     const cleanName = rawName.trim();
     const norm = normalizeName(cleanName);
-    if (!cleanName || !norm) return undefined;
+    if (!cleanName || !norm) return { course: undefined, norm: '' };
     const existingCourse = findCourseMatch(cleanName);
     const prev = detectedByKey.get(norm);
     if (prev) {
       if (!prev.teacher && teacher) prev.teacher = teacher;
       if (!prev.code && code) prev.code = code;
-      return existingCourse;
+      return { course: existingCourse, norm };
     }
     detectedByKey.set(norm, {
-      name: existingCourse?.name || cleanName,
+      name: existingCourse && normalizeName(existingCourse.name) === norm ? existingCourse.name : cleanName,
       color: existingCourse?.color || color,
       teacher,
       code,
       matchedCourseId: existingCourse?.id,
     });
-    return existingCourse;
+    return { course: existingCourse, norm };
   };
 
   if (Array.isArray(rootObj?.detectedCourses)) {
@@ -562,14 +637,14 @@ export function parseScheduleJsonImport(
     const endTime = normalizeHHMM(it.endTime ?? it.end ?? it.fin);
     if (!startTime || !endTime) return;
     if (parseTimeToMinutes(endTime) <= parseTimeToMinutes(startTime)) return;
-    const rawDays = Array.isArray(it.days)
+    const rawDays = it.days !== undefined
       ? it.days
-      : Array.isArray(it.dias)
+      : it.dias !== undefined
         ? it.dias
         : it.day !== undefined
-          ? [it.day]
+          ? it.day
           : it.dia !== undefined
-            ? [it.dia]
+            ? it.dia
             : [];
     const parsedDays = expandRawDays(rawDays, oneBased);
     if (parsedDays.length === 0) return;
@@ -582,9 +657,11 @@ export function parseScheduleJsonImport(
     const coverImage =
       typeof it.coverImage === 'string' && it.coverImage.trim() ? it.coverImage.trim() : undefined;
     const explicitCourse = typeof it.courseName === 'string' ? it.courseName.trim() : '';
-    const course =
-      (explicitCourse ? registerDetectedCourse(explicitCourse, color, teacher) : undefined) ||
-      registerDetectedCourse(title, color, teacher);
+    const reg = explicitCourse
+      ? registerDetectedCourse(explicitCourse, color, teacher)
+      : registerDetectedCourse(title, color, teacher);
+    const course = reg.course;
+    const courseKey = reg.norm || normalizeName(title);
 
     for (const d of parsedDays) {
       const blockKey = `${d}:${startTime}:${endTime}:${normalizeName(title)}`;
@@ -598,6 +675,7 @@ export function parseScheduleJsonImport(
         endTime,
         color: course?.color || color,
         ...(course ? { courseId: course.id } : {}),
+        ...(courseKey ? { detectedCourseKey: courseKey } : {}),
         room,
         ...(teacher ? { teacher } : {}),
         coverImage,
@@ -632,6 +710,10 @@ export function applyScheduleImportWithCourses(
   opts: {
     createMissingCourses: boolean;
     fallbackProfileName?: string;
+    targetProfileId?: string;
+    mode?: ScheduleImportMode;
+    courses?: readonly { id: string; name: string; color?: string }[];
+    courseAssignments?: Record<string, string>;
     addCourse?: (course: {
       name: string;
       color: string;
@@ -643,49 +725,73 @@ export function applyScheduleImportWithCourses(
     }) => string;
   }
 ): { blocks: ScheduleBlock[]; createdCourseCount: number; savedStore: ScheduleStoreState } {
+  const store = loadScheduleStore();
+  const target = store.profiles.find(p => p.id === (opts.targetProfileId ?? store.activeProfileId));
+  if (!target) throw new Error('El horario de destino ya no existe. Selecciona otro horario.');
+
+  const append = opts.mode === 'append';
+  const blockSlot = (b: ScheduleBlock) => `${b.day}:${b.startTime}:${b.endTime}:${normalizeScheduleCourseName(b.title)}`;
+  const existingSlots = new Set(target.blocks.map(blockSlot));
+  const incoming = append ? parsed.blocks.filter(block => !existingSlots.has(blockSlot(block))) : parsed.blocks;
+  if (incoming.length === 0) return { blocks: [], createdCourseCount: 0, savedStore: store };
+
+  const incomingKeys = new Set(incoming.map(b => b.detectedCourseKey || normalizeScheduleCourseName(b.title)));
   const createdByKey = new Map<string, { id: string; color: string }>();
+  const existingById = new Map((opts.courses || []).map(c => [c.id, c]));
   let createdCourseCount = 0;
 
-  if (opts.createMissingCourses && opts.addCourse) {
-    for (const dc of parsed.detectedCourses) {
-      if (dc.matchedCourseId) continue;
-      const key = normalizeScheduleCourseName(dc.name);
-      if (!key || createdByKey.has(key)) continue;
-      const newId = opts.addCourse({
-        name: dc.name,
-        color: dc.color,
-        progress: 0,
-        totalTasks: 0,
-        completedTasks: 0,
-        hoursStudied: 0,
-        studyTopics: [],
-      });
-      if (newId) {
-        createdByKey.set(key, { id: newId, color: dc.color });
-        createdCourseCount++;
-      }
+  for (const dc of parsed.detectedCourses) {
+    const key = normalizeScheduleCourseName(dc.name);
+    if (!key || (append && !incomingKeys.has(key))) continue;
+    const assigned = opts.courseAssignments?.[key];
+    const shouldCreate = assigned === '__create__' || (assigned === undefined && !dc.matchedCourseId && opts.createMissingCourses);
+    if (!shouldCreate || !opts.addCourse || createdByKey.has(key)) continue;
+    const newId = opts.addCourse({
+      name: dc.name,
+      color: dc.color,
+      progress: 0,
+      totalTasks: 0,
+      completedTasks: 0,
+      hoursStudied: 0,
+      studyTopics: [],
+    });
+    if (newId) {
+      createdByKey.set(key, { id: newId, color: dc.color });
+      createdCourseCount++;
     }
   }
 
-  const finalBlocks = parsed.blocks.map(block => {
+  const finalBlocks: ScheduleBlock[] = incoming.map(({ detectedCourseKey, ...block }) => {
+    const key = detectedCourseKey || normalizeScheduleCourseName(block.title);
+    const assigned = key && opts.courseAssignments ? opts.courseAssignments[key] : undefined;
+    if (assigned !== undefined) {
+      if (assigned === '') {
+        const { courseId: _drop, ...rest } = block;
+        return rest;
+      }
+      if (assigned === '__create__') {
+        const created = key ? createdByKey.get(key) : undefined;
+        if (created) return { ...block, courseId: created.id, color: created.color };
+      }
+      const existing = existingById.get(assigned);
+      if (existing) return { ...block, courseId: existing.id, color: existing.color || block.color };
+      const { courseId: _drop, ...rest } = block;
+      return rest;
+    }
     if (block.courseId) return block;
-    const match = createdByKey.get(normalizeScheduleCourseName(block.title));
+    const match = key ? createdByKey.get(key) : undefined;
     return match ? { ...block, courseId: match.id, color: match.color } : block;
   });
 
-  const store = loadScheduleStore();
-  const activeId = store.profiles.some(p => p.id === store.activeProfileId)
-    ? store.activeProfileId
-    : store.profiles[0]?.id;
   const savedStore = saveScheduleStore({
     ...store,
     profiles: store.profiles.map(p =>
-      p.id === activeId
+      p.id === target.id
         ? {
             ...p,
-            name: parsed.name || opts.fallbackProfileName || p.name,
-            blocks: finalBlocks,
-            temporalities: parsed.temporalities || p.temporalities || { ...DEFAULT_TEMPORALITIES },
+            name: append ? p.name : parsed.name || opts.fallbackProfileName || p.name,
+            blocks: append ? [...p.blocks, ...finalBlocks] : finalBlocks,
+            temporalities: append ? p.temporalities : parsed.temporalities || p.temporalities,
           }
         : p
     ),
@@ -798,6 +904,10 @@ let scheduleHydrationPromise: Promise<ScheduleStoreState | null> | null = null;
 
 export function loadScheduleStore(): ScheduleStoreState {
   const candidate = readLocalScheduleCandidate();
+  if (lastHydratedSchedule && (!candidate || (lastHydratedSchedule.updatedAt || 0) >= (candidate.store.updatedAt || 0))) {
+    // The primary copy may lack covers or still contain an older revision if storage was full.
+    return applyStoredActiveProfile(lastHydratedSchedule);
+  }
   if (candidate) {
     if (!candidate.fromPrimary) {
       try {
@@ -808,7 +918,6 @@ export function loadScheduleStore(): ScheduleStoreState {
     }
     return candidate.store;
   }
-  if (lastHydratedSchedule) return applyStoredActiveProfile(lastHydratedSchedule);
   return createDefaultStore();
 }
 
@@ -854,7 +963,7 @@ function safeWriteScheduleLocalStorage(stamped: ScheduleStoreState): void {
 
 export function saveScheduleStore(state: ScheduleStoreState): ScheduleStoreState {
   scheduleLocalMutation = true;
-  const now = Math.max(Date.now(), (lastHydratedSchedule?.updatedAt || 0) + 1);
+  const now = Math.max(Date.now(), (lastHydratedSchedule?.updatedAt || 0) + 1, (state.updatedAt || 0) + 1);
   const clean = sanitizeScheduleStore(state) || createDefaultStore();
   const stamped: ScheduleStoreState = { ...clean, updatedAt: now };
   lastHydratedSchedule = stamped;

@@ -756,7 +756,8 @@ export async function fetchPersonalizedMoodCategory(
 }
 
 const officialVideosCache=new Map<string,string[]>();
-const NON_VIDEO_HINT_RE=/\b(?:official\s+audio|audio\s+oficial|\(audio\)|\[audio\]|lyric\s+video|lyrics?|letra|sub\s*esp(?:a[nñ]ol|anol)|subtitulad[oa]|karaoke|instrumental|slowed|reverb|nightcore|sped\s+up|mashup|cover|remix|live|en\s+vivo|reacci[oó]n|reaction|tutorial|piano|8d|teaser|trailer|shorts?|tiktok|edit|status|1\s*hour)\b/i;
+const ALWAYS_REJECT_MV_RE=/\b(?:official\s*audio|audio\s*oficial|full\s*audio|album\s*audio|\(audio\)|\[audio\]|audio\s*track|lyric\s*video|video\s*lyric|official\s*lyric|video\s*letra|letra\s*oficial|con\s*letra|sub\s*esp(?:a[nñ]ol|anol)?|subtitulad[oa]s?|traducid[oa]s?|visuali[sz]er|cover\s*art|8d\s*audio|fan\s*video|fan\s*edit|1\s*hour|type\s*beat|prod\.|full\s*album|playlist|dance\s*practice|making\s*of|behind\s*the\s*scenes|interview|entrevista|podcast|gameplay|en\s*espa[nñ]ol)\b/i;
+const NON_VIDEO_HINT_RE=/\b(?:lyrics?|letra|karaoke|instrumental|slowed|reverb|nightcore|sped\s*up|speed\s*up|mashup|cover|remix|live|en\s+vivo|reacci[oó]n|reaction|tutorial|piano|8d|teaser|trailer|shorts?|tiktok|edit|status|amv|gmv|loop|snippet)\b/i;
 
 function parseDurationText(raw?:string):number{
  const clean=String(raw||'').trim();
@@ -800,13 +801,14 @@ function scoreVideoTitleArtist(
  badges:string[]=[]
 ):number{
  const queryNorm=musicText(`${wantTitle} ${wantArtist}`);
+ if(ALWAYS_REJECT_MV_RE.test(candTitle))return 0;
  // Reject unwanted variants unless explicitly present in the track's own title/artist
  const hintMatch=candTitle.match(NON_VIDEO_HINT_RE);
  if(hintMatch){
   const word=musicText(hintMatch[0]);
   if(word&&!queryNorm.includes(word))return 0;
  }
- if(/\s-\s*Topic$/i.test(candOwner))return 0;
+ if(/\s-\s*Topic$/i.test(candOwner)||isJunkUploaderArtist(candOwner))return 0;
  if(candDur>0&&duration&&duration>15&&Math.abs(candDur-duration)>60)return 0;
 
  const parsed=extractArtistAndTitleFromYouTube(candTitle,candOwner);
@@ -841,17 +843,23 @@ function scoreVideoTitleArtist(
   }
  }
 
+ const isOmvType=badges.some(b=>b==='MUSIC_VIDEO_TYPE_OMV');
  const isOfficialBadge=badges.some(b=>/official artist|oficial|verificado|verified/i.test(b));
- const officialTitleHint=/\b(?:official\s*(?:music\s*)?video|video\s*oficial|videoclip)\b/i.test(candTitle)?26
-  :/\b(?:visualizer|visualiser)\b/i.test(candTitle)?14:0;
+ const hasMvTitleKeyword=/\b(?:official\s*(?:music\s*)?video|music\s*video|video\s*oficial|videoclip|video\s*musical|m\/v|mv)\b/i.test(candTitle);
+ const officialTitleHint=/\b(?:official\s*(?:music\s*)?video|music\s*video|video\s*oficial|videoclip|video\s*musical)\b/i.test(candTitle)?26
+  :/\b(?:m\/v|mv)\b/i.test(candTitle)?18:0;
  const vevoBoost=/vevo$/i.test(candOwner)?20:0;
- // Require at least one verifiable official source signal (artist-owned channel, official/verified badge, Vevo, or explicit Official Video title)
- // so random fan reupload channels never masquerade as official clips.
- if(cleanWantA&&!ownerMatchesArtist&&!isOfficialBadge&&vevoBoost===0&&officialTitleHint<20){
+ // Require an authentic verified music video signal (OMV classification, Vevo official clip, or explicit Official Video from artist/verified channel).
+ const hasVerifiedMvSignal=
+  isOmvType||
+  (vevoBoost>0)||
+  (officialTitleHint>=20&&(ownerMatchesArtist||isOfficialBadge||!cleanWantA))||
+  (isOfficialBadge&&hasMvTitleKeyword);
+ if(!hasVerifiedMvSignal){
   return 0;
  }
  const durBonus=candDur>0&&duration&&duration>15&&Math.abs(candDur-duration)<=12?14:candDur>0&&duration&&Math.abs(candDur-duration)<=28?6:0;
- return Math.max(relTitle,relFull)+titleCoverage*30+artistScore+(isOfficialBadge?34:0)+officialTitleHint+vevoBoost+durBonus;
+ return Math.max(relTitle,relFull)+titleCoverage*30+artistScore+(isOfficialBadge?34:0)+(isOmvType?24:0)+officialTitleHint+vevoBoost+durBonus;
 }
 
 async function searchYouTubeOfficialVideos(
@@ -945,7 +953,7 @@ export async function findOfficialMusicVideos(
       const mvt=cfg?.musicVideoType;
       if(mvt==='MUSIC_VIDEO_TYPE_ATV')continue;
       const candDur=Number(n.duration?.seconds||0);
-      const s=scoreVideoTitleArtist(cleanT,cleanA,candTitle,candArtist,duration,candDur,mvt==='MUSIC_VIDEO_TYPE_OMV'?['official']:[]);
+      const s=scoreVideoTitleArtist(cleanT,cleanA,candTitle,candArtist,duration,candDur,mvt==='MUSIC_VIDEO_TYPE_OMV'?['MUSIC_VIDEO_TYPE_OMV']:[]);
       if(s<=0)continue;
       const isOmv=mvt==='MUSIC_VIDEO_TYPE_OMV';
       list.push({id:vid,score:s+(isOmv?32:0),isOmv});

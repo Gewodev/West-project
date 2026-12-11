@@ -9,7 +9,38 @@ async function main() {
     page.setDefaultTimeout(18000);
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
-    await page.route('**/*', route => route.request().url().startsWith(base) ? route.continue() : route.abort());
+    await page.route('**/*', route => {
+      const url = route.request().url();
+      if (url.startsWith('https://www.youtube.com/youtubei/v1/search')) {
+        return route.fulfill({
+          headers: { 'access-control-allow-origin': '*' },
+          json: {
+            contents: {
+              twoColumnSearchResultsRenderer: {
+                primaryContents: {
+                  sectionListRenderer: {
+                    contents: [{
+                      itemSectionRenderer: {
+                        contents: [{
+                          videoRenderer: {
+                            videoId: 'dQw4w9WgXcQ',
+                            title: { simpleText: 'Artista de prueba - Sala de prueba (Video Oficial)' },
+                            ownerText: { runs: [{ text: 'Artista de prueba' }] },
+                            lengthText: { simpleText: '3:25' },
+                            ownerBadges: [{ metadataBadgeRenderer: { tooltip: 'Official Artist Channel' } }],
+                          },
+                        }],
+                      },
+                    }],
+                  },
+                },
+              },
+            },
+          },
+        });
+      }
+      return url.startsWith(base) ? route.continue() : route.abort();
+    });
     await page.addInitScript(() => {
       if (window !== window.top) return;
       localStorage.setItem('owa_studio_data', JSON.stringify({ _savedAt: Date.now(),

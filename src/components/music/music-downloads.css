@@ -36,7 +36,7 @@
 .music-import-field input::placeholder{color:var(--text-muted)}
 .music-import-clear{flex:none;display:grid;place-items:center;width:28px;height:28px;border:0;border-radius:6px;background:transparent;color:var(--text-muted);cursor:pointer}
 .music-import-clear:hover{background:var(--bg-hover);color:var(--text-primary)}
-.music-import-submit{flex:none;min-height:48px!important;padding:0 20px!important;border-radius:10px!important;gap:8px;font:500 13px var(--font-primary)!important}
+.music-import-submit{flex:none;display:inline-flex;align-items:center;justify-content:center;white-space:nowrap;flex-shrink:0;min-height:48px!important;padding:0 20px!important;border-radius:10px!important;gap:8px;font:500 13px var(--font-primary)!important}
 .music-import-progress{display:flex;align-items:center;gap:10px;padding:12px 14px;border:1px solid var(--border-subtle);border-radius:9px;background:var(--bg-surface);font:12px var(--font-primary);color:var(--text-secondary)}
 .music-import-progress .btn-ghost{margin-left:auto}
 .music-import-spinner{width:13px;height:13px;border-radius:50%;border:2px solid color-mix(in srgb,var(--accent) 35%,transparent);border-top-color:var(--accent);animation:music-import-spin 800ms linear infinite}

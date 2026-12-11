@@ -218,7 +218,11 @@
   .west-home-metric-copy { display: grid; gap: 0; }
 }
 
-.west-home-schedule { display: flex; flex-direction: column; gap: 9px; height: 100%; min-width: 0; min-height: 0; overflow: hidden; }
+.west-home-schedule { position: relative; isolation: isolate; display: flex; flex-direction: column; gap: 9px; height: 100%; min-width: 0; min-height: 0; overflow: hidden; }
+.west-home-schedule > :not(.west-home-schedule-cover-full) { position: relative; }
+.west-home-schedule[data-section-cover="true"] { padding: 10px; border-radius: 12px; }
+.west-home-schedule[data-section-cover="true"] :is(.west-home-schedule-head h2, .west-home-schedule-head time) { color: #fff; }
+.west-home-schedule[data-section-cover="true"] :is(.west-home-schedule-slot, .west-home-schedule-empty) { background: rgb(10 13 23 / .52); }
 .west-home-schedule-head, .west-home-schedule-head > div, .west-home-schedule-head h2 {
   display: flex;
   align-items: center;
@@ -266,7 +270,7 @@
   height: 100%;
   box-sizing: border-box;
   overflow: hidden;
-  padding: 11px 14px 11px 18px;
+  padding: 10px 11px;
   border: 1px solid var(--line-soft);
   border-radius: 13px;
   background: var(--surface-1);
@@ -274,9 +278,10 @@
   contain: layout style;
   transition: border-color 140ms ease-out, background-color 140ms ease-out;
 }
-.west-home-schedule-slot > :not(.west-home-schedule-fill):not(.west-home-schedule-cover) {
+.west-home-schedule-slot > :not(.west-home-schedule-fill):not(.west-home-schedule-cover),
+.west-home-schedule-empty > :not(.west-home-schedule-cover) {
   position: relative;
-  z-index: 1;
+  z-index: 2;
 }
 .west-home-schedule-fill {
   position: absolute;
@@ -289,19 +294,8 @@
   );
   border-right: 2px solid color-mix(in srgb, var(--slot-color, var(--accent)) 55%, transparent);
   pointer-events: none;
-  z-index: 0;
+  z-index: 1;
   transition: width 600ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-.west-home-schedule-slot::before {
-  content: '';
-  position: absolute;
-  left: 5px;
-  top: 9px;
-  bottom: 9px;
-  width: 3.5px;
-  border-radius: 999px;
-  background: var(--slot-color, var(--accent));
-  z-index: 2;
 }
 .west-home-schedule-slot[data-live="true"] {
   border-color: color-mix(in srgb, var(--slot-color, var(--accent)) 34%, var(--line-soft));
@@ -335,7 +329,30 @@
 .west-home-schedule-slot progress { grid-column:1 / -1; margin-top: 2px; --progress-tone:var(--slot-color); }
 .west-home-schedule-slot:hover { border-color: var(--line-strong); background: var(--surface-2); }
 .west-home-schedule-slot:focus-visible, .west-home-schedule-actions > button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.west-home-schedule :is(.west-home-schedule-slot, .west-home-schedule-empty):has(.west-home-schedule-cover) { padding-inline-end: 54px; }
+.west-home-schedule-slot[data-has-cover="true"],
+.west-home-schedule-empty[data-has-cover="true"] {
+  color: #ffffff;
+  border-color: color-mix(in srgb, var(--slot-color, rgba(255, 255, 255, 0.28)) 48%, rgba(255, 255, 255, 0.16));
+}
+.west-home-schedule-slot[data-has-cover="true"]:hover {
+  border-color: rgba(255, 255, 255, 0.38);
+}
+.west-home-schedule-slot[data-has-cover="true"] strong,
+.west-home-schedule-empty[data-has-cover="true"] strong,
+.west-home-schedule-slot[data-has-cover="true"] .west-home-schedule-pct {
+  color: #ffffff !important;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
+}
+.west-home-schedule-slot[data-has-cover="true"] .west-home-schedule-meta,
+.west-home-schedule-slot[data-has-cover="true"] small,
+.west-home-schedule-empty[data-has-cover="true"] small {
+  color: rgba(255, 255, 255, 0.88) !important;
+}
+.west-home-schedule-slot[data-has-cover="true"] .west-home-schedule-badge {
+  color: #ffffff;
+  background: rgba(10, 12, 18, 0.62);
+  border-color: rgba(255, 255, 255, 0.22);
+}
 .west-home-schedule-slot strong { font-size: 13.5px; line-height:1.25; font-weight: 660; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .west-home-schedule-meta { grid-column:1 / -1; display:flex; align-items:center; justify-content:space-between; gap:6px; font-size:11px; line-height:1.2; color:var(--ink-2); white-space:nowrap; font-variant-numeric:tabular-nums; }
 .west-home-schedule-badge {
@@ -370,8 +387,27 @@
   background: color-mix(in srgb, var(--ink) 7%, var(--surface-2));
 }
 .west-home-schedule small { font-size: 10.5px; line-height:1.2; color:var(--ink-2); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.west-home-schedule-cover { position: absolute; inset-inline-end: 9px; top: 50%; translate: 0 -50%; width: 36px; aspect-ratio: 1; border-radius: 7px; background-size: cover; background-position: center; }
-.west-home-schedule-empty { flex: 1; padding: 12px 16px; }
+.west-home-schedule-cover {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background-size: cover;
+  background-position: center;
+  transform: scale(1.02);
+  pointer-events: none;
+}
+.west-home-schedule-cover::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    135deg,
+    rgba(8, 10, 16, 0.72) 0%,
+    rgba(8, 10, 16, 0.56) 52%,
+    rgba(8, 10, 16, 0.84) 100%
+  );
+}
+.west-home-schedule-empty { flex: 1; padding: 14px 16px; }
 .west-home-schedule-empty > :is(strong,small) { grid-column:1 / -1; }
 .west-home-schedule-empty strong { font-size: 13px; }
 @container (width < 330px) {
@@ -470,47 +506,51 @@
   gap: 6px;
 }
 .west-home-pulse-tile {
+  position: relative;
   min-width: 0;
   min-height: 0;
   height: 100%;
   box-sizing: border-box;
   overflow: hidden;
-  padding: 6px 9px;
-  border-radius: 10px;
-  border: 1px solid var(--line-soft);
-  background: var(--surface-1);
+  padding: 9px 11px;
+  border-radius: 11px;
+  border: 1px solid color-mix(in srgb, var(--pulse-color, var(--accent)) 24%, var(--line-soft));
+  background:
+    radial-gradient(circle at top right, color-mix(in srgb, var(--pulse-color, var(--accent)) 15%, transparent), transparent 65%),
+    color-mix(in srgb, var(--pulse-color, var(--accent)) 6%, var(--surface-1));
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 1.5px;
+  gap: 2px;
   text-align: left;
   cursor: pointer;
   transition: border-color 140ms ease, background 140ms ease, transform 140ms ease;
 }
 [data-widget-h="2"] .west-home-pulse-tile {
-  padding: 5px 8px;
-  gap: 1px;
+  padding: 7px 10px;
+  gap: 1.5px;
 }
 .west-home-pulse-tile > span {
   font-size: 9.5px;
-  font-weight: 600;
-  color: var(--ink-3);
+  font-weight: 650;
+  color: var(--ink-2);
   text-transform: uppercase;
-  letter-spacing: 0.05em;
-  line-height: 1.1;
+  letter-spacing: 0.055em;
+  line-height: 1.15;
 }
 .west-home-pulse-tile > strong {
-  font-size: 18px;
-  font-weight: 700;
+  font-size: 20px;
+  font-weight: 740;
   color: var(--pulse-color, var(--accent));
   font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   line-height: 1.08;
 }
 [data-widget-h="2"] .west-home-pulse-tile > strong {
-  font-size: 16px;
+  font-size: 17px;
 }
 .west-home-pulse-tile > small {
-  font-size: 10px;
+  font-size: 10.5px;
   color: var(--ink-3);
   line-height: 1.15;
   overflow: hidden;
@@ -518,8 +558,11 @@
   white-space: nowrap;
 }
 .west-home-pulse-tile:hover {
-  border-color: var(--line-strong) !important;
-  background: var(--surface-2) !important;
+  border-color: color-mix(in srgb, var(--pulse-color, var(--accent)) 46%, var(--line-strong)) !important;
+  background:
+    radial-gradient(circle at top right, color-mix(in srgb, var(--pulse-color, var(--accent)) 22%, transparent), transparent 65%),
+    color-mix(in srgb, var(--pulse-color, var(--accent)) 11%, var(--surface-2)) !important;
+  transform: translateY(-1px);
 }
 .west-home-goal { display:grid; align-content:center; gap:5px; width:100%; height:100%; text-align:start; min-width:0; --goal-color:var(--accent); --progress-tone:var(--goal-color); color:var(--ink); }
 .west-home-goal[data-met="true"] { --goal-color:#18875f; }

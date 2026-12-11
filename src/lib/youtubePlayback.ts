@@ -74,7 +74,8 @@ export async function findPublicYouTubeCopy(
  * public copy of the same song is accepted, and its identity is verified.
  */
 export async function recoverYouTubeRecording(track:Track,failed:Set<string>,signal:AbortSignal){
- const original=track.url;if(!original)return null;
+ const original=track.url||(track.catalogId?.startsWith('ytm:')?'https://www.youtube.com/watch?v='+track.catalogId.slice(4):'');
+ if(!original)return null;
  const excluded=new Set(failed);const originalId=extractYouTubeId(original);if(originalId)excluded.add(originalId);
  const alternative=await findPublicYouTubeCopy(track,excluded,signal);
  if(!alternative)return null;

@@ -19,7 +19,7 @@ import {
 import { globalAudio, useAppSlice, useAppSnapshot } from '../../store/AppContext';
 import { useCoverPalette } from '../../hooks/useCoverPalette';
 import { useLiveAudioQuality } from '../../lib/audioQualityState';
-import { extractVideoScenePalettes } from '../../lib/imagePalette';
+import { extractVideoSceneTheme, type VideoSceneTheme } from '../../lib/imagePalette';
 import { useMusicTransport } from '../../lib/musicTransport';
 import { cleanMusicDisplayText } from '../../lib/textSanitize';
 import SongArtwork from './SongArtwork';
@@ -101,7 +101,7 @@ export default function MusicListeningRoom({ onBack }: { onBack: () => void }) {
   const effectiveClip = cachedClip || (track && resolvedClipState && resolvedClipState.trackId === track.id ? resolvedClipState.result : null);
 
   useEffect(() => {
-    if (!track || a.settings.musicOffline) return;
+    if (!track || a.settings.musicOffline || (!canvasModeEnabled && pendingIframeTrackId !== track.id)) return;
     const hit = getCachedCanvasClip({
       trackId: track.id,
       title: track.title,
@@ -130,7 +130,7 @@ export default function MusicListeningRoom({ onBack }: { onBack: () => void }) {
       })
       .catch(() => {});
     return () => controller.abort();
-  }, [track?.id, track?.title, track?.artist, track?.duration, directVideoId, a.settings.musicOffline]);
+  }, [track?.id, track?.title, track?.artist, track?.duration, directVideoId, a.settings.musicOffline, canvasModeEnabled, pendingIframeTrackId]);
 
   const [video, setVideo] = useState<VideoSession | null>(null);
   const videoSession = useRef<VideoSession | null>(null);
@@ -147,7 +147,8 @@ export default function MusicListeningRoom({ onBack }: { onBack: () => void }) {
       effectiveClip?.kind === 'clip'
   );
   const videoMode = iframeVideoMode || canvasVideoMode;
-  const hasRealVideo = Boolean(effectiveClip && effectiveClip.kind !== 'none');
+  const canRequestVideo = !!track && !a.settings.musicOffline && effectiveClip?.kind !== 'none';
+  const findingVideo = pendingIframeTrackId === track?.id;
 
   const readVideoTime = useCallback(() => videoPlayer.current?.getCurrentTime() ?? NaN, []);
   const seekVideo = useCallback((seconds: number) => {
@@ -250,52 +251,50 @@ export default function MusicListeningRoom({ onBack }: { onBack: () => void }) {
   const closeRoom = useCallback(() => { closeVideo(); onBack(); }, [closeVideo, onBack]);
   const cover = track?.coverImage || track?.coverUrl;
   const palette = useCoverPalette(cover);
-  const paletteVideoId = videoMode
-    ? (effectiveClip?.kind === 'clip' ? effectiveClip.paletteVideoId : iframeVideoMode ? video?.id : undefined)
-    : undefined;
-  const [videoPalettes, setVideoPalettes] = useState<string[][]>([]);
+  const videoArtwork = videoMode && effectiveClip?.kind === 'clip' ? effectiveClip.paletteArtworkUrl : undefined;
+  const videoArtworkPalette = useCoverPalette(videoArtwork);
+  const paletteVideoId =
+    videoMode && effectiveClip?.kind === 'clip'
+      ? effectiveClip.paletteVideoId
+      : iframeVideoMode
+        ? video?.id
+        : undefined;
+  const [sceneTheme, setSceneTheme] = useState<{ videoId: string; theme: VideoSceneTheme } | null>(null);
+  const videoTheme = sceneTheme?.videoId === paletteVideoId ? sceneTheme?.theme : undefined;
 
   useEffect(() => {
-    setVideoPalettes([]);
     if (!paletteVideoId || a.settings.musicOffline) return;
     const controller = new AbortController();
-    void extractVideoScenePalettes(paletteVideoId, controller.signal)
-      .then(scenes => {
-        if (!controller.signal.aborted && scenes.length) setVideoPalettes(scenes);
+    void extractVideoSceneTheme(paletteVideoId, controller.signal)
+      .then(theme => {
+        if (!controller.signal.aborted && theme) setSceneTheme({ videoId: paletteVideoId, theme });
       })
       .catch(() => {});
     return () => controller.abort();
   }, [paletteVideoId, a.settings.musicOffline]);
 
+  const activeVideoTheme = videoMode ? videoTheme : null;
+  const activePalette = (videoMode && videoArtworkPalette) || palette;
+  const activeAuraSurface = activeVideoTheme?.surfaceColor || activePalette?.surfaceColor;
+  const activeAuraColors = activeVideoTheme?.palettes[0] || activePalette?.symbioteColors;
+  const activeAuraCoverUrl =
+    videoMode && paletteVideoId
+      ? videoArtwork || `https://i.ytimg.com/vi/${paletteVideoId}/mqdefault.jpg`
+      : videoArtwork || cover;
+
   const blendedAuraFrames = useMemo(() => {
-    const base = palette?.symbioteColors;
-    if (!base?.length) return videoPalettes.length ? videoPalettes : undefined;
-    if (videoMode && videoPalettes.length) {
-      const firstScene = videoPalettes[0];
-      const frames: string[][] = videoPalettes.slice(0, 4).map(vp => [
-        base[0],
-        vp[0] || base[1] || base[0],
-        vp[1] || base[2] || base[1] || base[0],
-        base[2] || vp[2] || base[0],
-        vp[3] || base[4] || vp[0] || base[1] || base[0],
-      ]);
-      frames.unshift([
-        base[0],
-        base[1] || base[0],
-        firstScene[0] || base[2] || base[0],
-        base[3] || firstScene[1] || base[0],
-        firstScene[1] || base[4] || base[0],
-      ]);
-      return frames;
+    if (videoMode && videoTheme?.palettes.length) {
+      return videoTheme.palettes.slice(0, 4);
     }
-    if (base.length >= 4) {
+    const base = activePalette?.symbioteColors;
+    if (base && base.length >= 4) {
       return [
         base,
         [base[0], base[2], base[4] || base[1], base[1], base[3]],
       ];
     }
     return undefined;
-  }, [palette?.symbioteColors, videoMode, videoPalettes]);
+  }, [activePalette?.symbioteColors, videoMode, videoTheme]);
 
   const transport = useMusicTransport();
   const dialog = useRef<HTMLElement>(null);
@@ -411,19 +410,19 @@ export default function MusicListeningRoom({ onBack }: { onBack: () => void }) {
       }}
       style={
         {
-          '--album-surface': palette?.surfaceColor || '#0c0f14',
-          '--album-secondary': palette?.secondaryColor || palette?.accentColor || '#1c2430',
-          '--album-accent': palette?.accentColor || '#dce4ea',
-          '--room-text': palette?.lyricActiveColor || '#f5f7f8',
-          '--room-secondary': palette?.lyricSecondaryColor || '#bac5cb',
+          '--album-surface': activeAuraSurface || '#0c0f14',
+          '--album-secondary': activeVideoTheme?.secondaryColor || activePalette?.secondaryColor || activePalette?.accentColor || '#1c2430',
+          '--album-accent': activeVideoTheme?.accentColor || activePalette?.accentColor || '#dce4ea',
+          '--room-text': activeVideoTheme?.lyricActiveColor || activePalette?.lyricActiveColor || '#f5f7f8',
+          '--room-secondary': activeVideoTheme?.lyricSecondaryColor || activePalette?.lyricSecondaryColor || '#bac5cb',
         } as React.CSSProperties
       }
     >
       {effect !== 'clear' && <SymbioteAuraBackground
-        coverUrl={cover}
-        colors={palette?.symbioteColors}
+        coverUrl={activeAuraCoverUrl}
+        colors={activeAuraColors}
         paletteFrames={blendedAuraFrames}
-        surfaceColor={palette?.surfaceColor}
+        surfaceColor={activeAuraSurface}
         isPlaying={roomPlaying}
         visible={visible}
         mode={effect}
@@ -468,9 +467,11 @@ export default function MusicListeningRoom({ onBack }: { onBack: () => void }) {
             />
           ) : effectiveClip?.kind === 'clip' ? (
             <MusicRoomCanvasClip
+              key={effectiveClip.url}
               clip={effectiveClip}
-              coverUrl={cover}
+              coverUrl={activeAuraCoverUrl}
               playing={a.isPlayingMusic}
+              letterboxScale={videoTheme?.letterboxScale}
               onStageClick={a.toggleMusicPlayback}
               onStageContextMenu={openContextMenu}
               onFallback={() => {
@@ -582,16 +583,17 @@ export default function MusicListeningRoom({ onBack }: { onBack: () => void }) {
                         <AlignLeft size={15} />
                         <span>{lyrics ? 'Letra activa' : 'Letra'}</span>
                       </button>
-                      {hasRealVideo && !a.settings.musicOffline && (
+                      {canRequestVideo && (
                         <button
                           type="button"
                           className="cover-pill-btn cover-video-pill"
                           aria-label="Cambiar a video"
+                          disabled={findingVideo}
                           onClick={openVideo}
                           title="Ver videoclip y letra"
                         >
                           <Film size={14} />
-                          <span>Cambiar a video</span>
+                          <span>{findingVideo ? 'Buscando video…' : 'Cambiar a video'}</span>
                         </button>
                       )}
                     </div>

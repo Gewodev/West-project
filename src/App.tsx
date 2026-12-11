@@ -14,7 +14,7 @@ import WestUsageBridge from './components/ui/WestUsageBridge';
 import ClassroomCoursePicker from './components/ui/ClassroomCoursePicker';
 import CatalogDownloadBridge from './components/music/CatalogDownloadBridge';
 import {useWallpaperPalette} from './hooks/useWallpaperPalette';
-import {useAppSlice,useAppSnapshot,globalAudio} from './store/AppContext';
+import {useAppSlice,useAppSnapshot,globalAudio,selectGlobalAudioSource} from './store/AppContext';
 import {useWorkspaceNavigation} from './hooks/useWorkspaceNavigation';
 import {useAutoDock} from './hooks/useAutoDock';
 import WorkspaceLauncher from './components/ui/WorkspaceLauncher';
@@ -27,6 +27,7 @@ import UpdateDialog from './components/ui/UpdateDialog';
 import UpdateNotificationInjector from './components/ui/UpdateNotificationInjector';
 import McpBridge from './components/McpBridge';
 import { useFullscreenLifecycle } from './hooks/useWindowFullscreen';
+import { initHardwareProfile } from './lib/performanceProfile';
 import WestWordmark from './components/ui/WestWordmark';
 import { pluginsStore, usePluginsStore } from './lib/pluginsStore';
 import { checkWestOwnerAccess } from './lib/westAccount';
@@ -291,11 +292,15 @@ export function AppContent() {
   const ytReadyRef=useRef(false);
   const youtubeSourceRef=useRef(youtubeVideoUrl);youtubeSourceRef.current=youtubeVideoUrl;
   const [ytMode, setYtMode] = useState<'api' | 'fallback'>('api');
+  const [iframeFallbackUrl,setIframeFallbackUrl]=useState<string|null>(null);
+  const useDesktopDirect=Boolean(isTauri()&&!settings.musicOffline&&youtubeVideoUrl&&extractYouTubeId(youtubeVideoUrl)&&
+    !extractPlaylistId(youtubeVideoUrl)&&iframeFallbackUrl!==youtubeVideoUrl);
   const ytRecovery=useYouTubeRecovery({
     track:readState().tracks.find(track=>track.id===currentTrackId),
     getTrack:()=>readState().tracks.find(track=>track.id===readState().currentTrackId),
     url:youtubeVideoUrl,
     onUrl:setYoutubeVideoUrl,
+    onTryEmbed:setIframeFallbackUrl,
     onDirectStream:async (streamUrl, track)=>{
       const seconds = generalYtControl.getTime?.();
       const pendingSeek = generalYtControl.pendingSeek;
@@ -303,20 +308,19 @@ export function AppContent() {
         ? pendingSeek
         : undefined;
       try { ytPlayerRef.current?.pauseVideo?.(); } catch { /* noop */ }
-      try { globalAudio.removeAttribute('crossorigin'); } catch { /* noop */ }
-      globalAudio.crossOrigin = null;
-      globalAudio.preload = 'auto';
+      const audio=selectGlobalAudioSource(streamUrl);
+      audio.preload = 'auto';
       generalYtControl.directAudioTrackId = track.id;
       generalYtControl.directAudioPending = streamUrl;
-      globalAudio.src = streamUrl;
-      globalAudio.volume = Math.max(0, Math.min(1, musicVolumeRef.current));
+      audio.src = streamUrl;
+      audio.volume = Math.max(0, Math.min(1, musicVolumeRef.current));
       const needsSeek = Boolean((Number.isFinite(seconds) && seconds! > 0) || matchingSeek);
       const onDurationMeta = () => {
-        if (readState().currentTrackId === track.id && Number.isFinite(globalAudio.duration) && globalAudio.duration > 0) {
-          setMusicDuration(globalAudio.duration);
+        if (readState().currentTrackId === track.id && Number.isFinite(audio.duration) && audio.duration > 0) {
+          setMusicDuration(audio.duration);
         }
       };
-      globalAudio.addEventListener('loadedmetadata', onDurationMeta, { once: true });
+      audio.addEventListener('loadedmetadata', onDurationMeta, { once: true });
       try {
         if (!needsSeek && isPlayingMusicRef.current) {
           // Start playback immediately on the first decoded audio frame instead of waiting for full canplay buffering.
@@ -324,7 +328,7 @@ export function AppContent() {
             let settled = false;
             const cleanup = () => {
               window.clearTimeout(timer);
-              globalAudio.removeEventListener('error', onErr);
+              audio.removeEventListener('error', onErr);
             };
             const finish = (err?: unknown) => {
               if (settled) return;
@@ -333,9 +337,9 @@ export function AppContent() {
               if (err) reject(err); else resolve();
             };
             const onErr = () => finish(new Error('Direct stream error'));
-            const timer = window.setTimeout(() => finish(new Error('Direct stream timeout')), 5000);
-            globalAudio.addEventListener('error', onErr, { once: true });
-            globalAudio.play().then(() => finish(), err => finish(err));
+            const timer = window.setTimeout(() => finish(new Error('Direct stream timeout')), 10000);
+            audio.addEventListener('error', onErr, { once: true });
+            audio.play().then(() => finish(), err => finish(err));
           });
         } else {
           await new Promise<void>((resolve, reject) => {
@@ -344,10 +348,10 @@ export function AppContent() {
               if (settled) return;
               settled = true;
               window.clearTimeout(timer);
-              globalAudio.removeEventListener('loadedmetadata', onReady);
-              globalAudio.removeEventListener('loadeddata', onReady);
-              globalAudio.removeEventListener('canplay', onReady);
-              globalAudio.removeEventListener('error', onErr);
+              audio.removeEventListener('loadedmetadata', onReady);
+              audio.removeEventListener('loadeddata', onReady);
+              audio.removeEventListener('canplay', onReady);
+              audio.removeEventListener('error', onErr);
               if (err) reject(err); else resolve();
             };
             const onReady = () => {
@@ -355,49 +359,53 @@ export function AppContent() {
               finish();
             };
             const onErr = () => finish(new Error('Direct stream error'));
-            const timer = window.setTimeout(() => finish(new Error('Direct stream timeout')), 5000);
-            globalAudio.addEventListener('loadedmetadata', onReady, { once: true });
-            globalAudio.addEventListener('loadeddata', onReady, { once: true });
-            globalAudio.addEventListener('canplay', onReady, { once: true });
-            globalAudio.addEventListener('error', onErr, { once: true });
-            if (globalAudio.readyState >= 1) onReady();
+            const timer = window.setTimeout(() => finish(new Error('Direct stream timeout')), 10000);
+            audio.addEventListener('loadedmetadata', onReady, { once: true });
+            audio.addEventListener('loadeddata', onReady, { once: true });
+            audio.addEventListener('canplay', onReady, { once: true });
+            audio.addEventListener('error', onErr, { once: true });
+            if (audio.readyState >= 1) onReady();
           });
-          if (readState().currentTrackId !== track.id || globalAudio.getAttribute('src') !== streamUrl) return false;
-          if (Number.isFinite(seconds) && seconds! > 0 && Number.isFinite(globalAudio.duration) && seconds! < globalAudio.duration - 1) {
-            globalAudio.currentTime = seconds!;
-          } else if (matchingSeek && Number.isFinite(globalAudio.duration) && globalAudio.duration > 0) {
-            globalAudio.currentTime = Math.max(0, Math.min(globalAudio.duration - 0.5, matchingSeek.ratio * globalAudio.duration));
+          if (audio !== globalAudio || readState().currentTrackId !== track.id || audio.getAttribute('src') !== streamUrl) return false;
+          if (Number.isFinite(seconds) && seconds! > 0 && Number.isFinite(audio.duration) && seconds! < audio.duration - 1) {
+            audio.currentTime = seconds!;
+          } else if (matchingSeek && Number.isFinite(audio.duration) && audio.duration > 0) {
+            audio.currentTime = Math.max(0, Math.min(audio.duration - 0.5, matchingSeek.ratio * audio.duration));
             if (generalYtControl.pendingSeek === matchingSeek) generalYtControl.pendingSeek = undefined;
           }
-          if (isPlayingMusicRef.current) await globalAudio.play();
+          if (isPlayingMusicRef.current) await audio.play();
         }
-        if (readState().currentTrackId !== track.id || globalAudio.getAttribute('src') !== streamUrl) return false;
-        if (Number.isFinite(globalAudio.duration) && globalAudio.duration > 0) setMusicDuration(globalAudio.duration);
+        if (audio !== globalAudio || readState().currentTrackId !== track.id || audio.getAttribute('src') !== streamUrl) return false;
+        if (Number.isFinite(audio.duration) && audio.duration > 0) setMusicDuration(audio.duration);
         setYoutubeVideoUrl(null);
         return true;
       } catch {
-        if (globalAudio.getAttribute('src') === streamUrl) {
+        if (audio === globalAudio && audio.getAttribute('src') === streamUrl) {
           generalYtControl.directAudioTrackId = undefined;
-          globalAudio.pause();
-          globalAudio.removeAttribute('src');
-          globalAudio.load();
+          audio.pause();
+          audio.removeAttribute('src');
+          audio.load();
         }
         return false;
       } finally {
-        globalAudio.removeEventListener('loadedmetadata', onDurationMeta);
+        audio.removeEventListener('loadedmetadata', onDurationMeta);
         if (generalYtControl.directAudioPending === streamUrl) generalYtControl.directAudioPending = undefined;
       }
     },
-    onStop:()=>setIsPlayingMusic(false),
+    onStop:()=>{
+      setIframeFallbackUrl(null);
+      setIsPlayingMusic(false);
+    },
     onNotice:text=>addNotification(text,'error'),
     // Cuando una grabacion no se puede reproducir, se busca otra copia y, si
     // tampoco la hay, se continua con la siguiente cancion sin molestar.
     onFallback:()=>{
       const s=readState();
-      if (s.currentTrackId !== generalYtControl.automaticTrackId) return false;
-      const result=nextMusicSelection({tracks:s.tracks,currentId:s.currentTrackId,queue:s.musicQueue,sourcePool:s.queueSource?.pool,shuffle:s.shuffleMode,repeat:s.repeatMode,history:s.trackHistory,counts:s.playCounts,offline:s.settings.musicOffline,cyclePlayed:s.musicCyclePlayed});
+      if (s.currentTrackId !== generalYtControl.automaticTrackId || !isPlayingMusicRef.current) return false;
+      const result=nextMusicSelection({tracks:s.tracks,currentId:s.currentTrackId,queue:s.musicQueue,upNext:s.upNextQueue,sourcePool:s.queueSource?.pool,shuffle:s.shuffleMode,repeat:s.repeatMode,history:s.trackHistory,counts:s.playCounts,offline:s.settings.musicOffline,cyclePlayed:s.musicCyclePlayed});
       if(!result.id||result.id===s.currentTrackId)return false;
       if(result.cycleReset)s.resetMusicCycle([result.id]);
+      if(result.consumedUpNext)s.reorderUpNext(result.upNext||[]);
       setMusicQueue(result.queue);
       playTrack(result.id,true,undefined,true);
       return true;
@@ -406,6 +414,9 @@ export function AppContent() {
   const musicVolumeRef=useRef(musicVolume);musicVolumeRef.current=musicVolume;
   const isPlayingMusicRef = useRef(isPlayingMusic);
   isPlayingMusicRef.current = isPlayingMusic;
+  useEffect(()=>{
+    if(iframeFallbackUrl&&iframeFallbackUrl!==youtubeVideoUrl)setIframeFallbackUrl(null);
+  },[iframeFallbackUrl,youtubeVideoUrl]);
 
   // Pre-warm pooled YouTube InnerTube session early so the first song plays without cold-start delay.
   const warmedYtStreamRef = useRef(false);
@@ -487,11 +498,10 @@ export function AppContent() {
         setIsPlayingMusic(true);
         return;
       }
-      const again = nextMusicSelection({tracks:s.tracks,currentId:s.currentTrackId,queue:s.musicQueue,sourcePool:s.queueSource?.pool,shuffle:s.shuffleMode,repeat:s.repeatMode,history:s.trackHistory,counts:s.playCounts,offline:s.settings.musicOffline,cyclePlayed:s.musicCyclePlayed});
-      if (again.id) { setMusicQueue(again.queue); playTrack(again.id,true,undefined,true); setIsPlayingMusic(true); return; }
     }
-    const selected=nextMusicSelection({tracks:s.tracks,currentId:s.currentTrackId,queue:s.musicQueue,sourcePool:s.queueSource?.pool,shuffle:s.shuffleMode,repeat:s.repeatMode,history:s.trackHistory,counts:s.playCounts,offline:s.settings.musicOffline,cyclePlayed:s.musicCyclePlayed});
+    const selected=nextMusicSelection({tracks:s.tracks,currentId:s.currentTrackId,queue:s.musicQueue,upNext:s.upNextQueue,sourcePool:s.queueSource?.pool,shuffle:s.shuffleMode,repeat:s.repeatMode,history:s.trackHistory,counts:s.playCounts,offline:s.settings.musicOffline,cyclePlayed:s.musicCyclePlayed});
     if(selected.cycleReset)s.resetMusicCycle(selected.id?[selected.id]:[]);
+    if(selected.consumedUpNext)s.reorderUpNext(selected.upNext||[]);
     setMusicQueue(selected.queue);
     if(selected.id===s.currentTrackId&&selected.id&&youtubeVideoUrl){generalYtControl.seekTo?.(0);generalYtControl.playVideo?.();setIsPlayingMusic(true);return;}
     if(selected.id)playTrack(selected.id,true,undefined,true);else setIsPlayingMusic(false);
@@ -514,12 +524,7 @@ export function AppContent() {
     setYtMode('api');
     setMusicProgressRaw(generalYtControl.pendingSeek?.url===url?generalYtControl.pendingSeek.ratio:0);
     setMusicDuration(0);
-    const initialYtId = extractYouTubeId(url);
-    const initialYtList = extractPlaylistId(url);
-    if (isTauri() && initialYtId && !initialYtList) {
-      if (isPlayingMusicRef.current) ytRecovery.startDirect(url);
-      return;
-    }
+    if (useDesktopDirect || settings.musicOffline) return;
     let cancelled = false;
     ensureYouTubeApi().then((ok) => {
       if (cancelled) return;
@@ -596,6 +601,7 @@ export function AppContent() {
               }
             },
             onError:(e:any)=>{if(!cancelled)ytRecovery.onError(e);},
+            onAutoplayBlocked:()=>{if(!cancelled&&isPlayingMusicRef.current)ytRecovery.onError({data:5});},
             onStateChange: (e: any) => {
               if (cancelled) return;
               const actual = e.target.getVideoData?.()?.video_id;
@@ -641,37 +647,36 @@ export function AppContent() {
       ytPlayerRef.current = null;ytReadyRef.current=false;generalYtControl.restorePosition=undefined;
       generalYtControl.seekTo = undefined;generalYtControl.getTime=undefined;generalYtControl.getDuration=undefined;generalYtControl.playVideo=undefined;generalYtControl.pauseVideo=undefined;
     };
-  }, [!!youtubeVideoUrl, ytRecovery.generation, setMusicDuration, setMusicProgressRaw]);
-  useEffect(()=>{if(!youtubeVideoUrl)return;const id=extractYouTubeId(youtubeVideoUrl),list=extractPlaylistId(youtubeVideoUrl);if(isTauri()&&id&&!list){if(isPlayingMusicRef.current)ytRecovery.startDirect(youtubeVideoUrl);try{ytPlayerRef.current?.pauseVideo?.();}catch{}pendingLoadRef.current=null;return;}pendingLoadRef.current=youtubeVideoUrl;setMusicProgressRaw(generalYtControl.pendingSeek?.url===youtubeVideoUrl?generalYtControl.pendingSeek.ratio:0);setMusicDuration(0);const player=ytPlayerRef.current;if(!player||!ytReadyRef.current)return;try{if(list)player.loadPlaylist({list,listType:'playlist'});else if(id)player.loadVideoById(id);pendingLoadRef.current=null;generalYtControl.restorePosition?.();if(!isPlayingMusicRef.current)player.pauseVideo();}catch{if(isTauri()&&id&&!list)ytRecovery.onError({data:5});else{setIsPlayingMusic(false);addNotification('No se pudo cambiar de canción. Vuelve a intentarlo.','error');}}},[youtubeVideoUrl,setMusicDuration,setMusicProgressRaw,ytRecovery.startDirect,ytRecovery.onError]);
-
-  // On desktop, starting playback from a paused YouTube track immediately resolves the native direct audio stream.
+  }, [!!youtubeVideoUrl, useDesktopDirect, settings.musicOffline, ytRecovery.generation, setMusicDuration, setMusicProgressRaw]);
   useEffect(() => {
-    if (!isTauri() || !youtubeVideoUrl || !isPlayingMusic) return;
+    if (!youtubeVideoUrl || useDesktopDirect || settings.musicOffline) return;
+    pendingLoadRef.current = youtubeVideoUrl;
+    const player = ytPlayerRef.current;
+    if (!player || !ytReadyRef.current) return;
     const id = extractYouTubeId(youtubeVideoUrl);
     const list = extractPlaylistId(youtubeVideoUrl);
-    if (id && !list) {
-      ytRecovery.startDirect(youtubeVideoUrl);
-    }
-  }, [youtubeVideoUrl, isPlayingMusic, ytRecovery.startDirect]);
+    try {
+      if (list) player.loadPlaylist({ list, listType: 'playlist' });
+      else if (id) player.loadVideoById(id);
+      pendingLoadRef.current = null;
+      generalYtControl.restorePosition?.();
+      if (!isPlayingMusicRef.current) player.pauseVideo();
+    } catch { ytRecovery.onError({ data:5 }); }
+  }, [youtubeVideoUrl, useDesktopDirect, settings.musicOffline, ytRecovery.onError]);
 
-  // Stall watchdog: if YouTube iframe never begins playing on desktop within 3.8s, fall back to direct native stream.
   useEffect(() => {
-    if (!isTauri() || !youtubeVideoUrl || !isPlayingMusic) return;
-    const ytId = extractYouTubeId(youtubeVideoUrl);
-    const ytList = extractPlaylistId(youtubeVideoUrl);
-    if (!ytId || ytList) return;
-    const watchedUrl = youtubeVideoUrl;
+    if (!youtubeVideoUrl || !isPlayingMusic || settings.musicOffline) return;
+    if (useDesktopDirect) {
+      ytRecovery.startDirect(youtubeVideoUrl);
+      return;
+    }
+    if (!isTauri() || !extractYouTubeId(youtubeVideoUrl)) return;
     const timer = window.setTimeout(() => {
-      if (youtubeSourceRef.current !== watchedUrl || !isPlayingMusicRef.current) return;
-      const p = ytPlayerRef.current;
-      const state = p?.getPlayerState?.();
-      const pos = Number(p?.getCurrentTime?.() || 0);
-      if (state !== 1 && pos < 0.5) {
-        if (!ytRecovery.startDirect(watchedUrl)) ytRecovery.onError({ data: 5 });
-      }
-    }, 3800);
+      if (youtubeSourceRef.current !== youtubeVideoUrl || !isPlayingMusicRef.current) return;
+      if (ytPlayerRef.current?.getPlayerState?.() !== 1) ytRecovery.onError({ data:5 });
+    }, 9500);
     return () => window.clearTimeout(timer);
-  }, [youtubeVideoUrl, isPlayingMusic, ytRecovery.onError]);
+  }, [youtubeVideoUrl, isPlayingMusic, useDesktopDirect, settings.musicOffline, ytRecovery.startDirect, ytRecovery.onError]);
 
   // Play/Pausa del botón del reproductor general → playVideo/pauseVideo del iframe
   useEffect(() => {
@@ -736,6 +741,9 @@ export function AppContent() {
     typeof window !== 'undefined' ? window.matchMedia('(max-width: 900px)').matches : false
   );
   const [narrowSidebarExpanded, setNarrowSidebarExpanded] = useState(false);
+  useEffect(() => {
+    void initHardwareProfile();
+  }, []);
   useEffect(() => {
     const mqWide = window.matchMedia('(min-width: 561px)');
     const mqNarrow = window.matchMedia('(max-width: 900px)');

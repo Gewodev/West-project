@@ -52,80 +52,28 @@ function alignWordsToText(line: LyricLine): Array<{ from: number; to: number; wo
   return aligned;
 }
 
-/** Exact per-token [start, end] intervals when provider supplies authentic word-level timestamps. */
 export function buildDirectWordTimings(line: LyricLine, nextTime: number): DirectWordTiming[] | null {
-  if (!line.words?.length) return null;
-  const explicitEnd = line.endTime && line.endTime > line.time ? line.endTime : undefined;
-  const boundary = Math.min(explicitEnd ?? Infinity, nextTime > line.time ? nextTime : Infinity);
-  const words = line.words;
-  const out: DirectWordTiming[] = [];
-  for (let i = 0; i < words.length; i++) {
-    const word = words[i];
+  if (!line.words?.length || line.words.some(word => !Number.isFinite(word.time))) return null;
+  const lineEnd = typeof line.endTime === 'number' && line.endTime > line.time ? line.endTime : Infinity;
+  const boundary = Math.min(lineEnd, nextTime > line.time ? nextTime : Infinity);
+  return line.words.map(word => {
     const start = Math.max(line.time, word.time);
-    let nextNonBg: (typeof words)[number] | undefined;
-    for (let j = i + 1; j < words.length; j++) {
-      if (!words[j].isBackground || words[i].isBackground) {
-        nextNonBg = words[j];
-        break;
-      }
-    }
-    let end: number;
-    if (typeof word.endTime === 'number' && Number.isFinite(word.endTime) && word.endTime > start) {
-      const nextLimit = nextNonBg?.time && nextNonBg.time > start && word.endTime > nextNonBg.time + 0.12
-        ? nextNonBg.time + 0.08
-        : word.endTime;
-      end = Math.min(boundary, nextLimit);
-    } else {
-      const dur = Math.min(1.4, 0.24 + wordLength(word.text) * 0.082);
-      const nextFloor = nextNonBg?.time && nextNonBg.time > start ? nextNonBg.time : undefined;
-      end = Math.min(boundary, nextFloor ?? explicitEnd ?? Infinity, !nextNonBg && explicitEnd ? Infinity : start + dur);
-    }
-    out.push({ start, end: Math.max(start + 0.06, end) });
-  }
-  return out;
+    // Some formats provide real starts only. Those tokens highlight at onset.
+    const end = Number.isFinite(word.endTime) ? Math.max(start, Math.min(boundary, word.endTime!)) : start;
+    return { start, end };
+  });
 }
 
 export function buildLyricSweep(line: LyricLine, nextTime: number): SweepWord[] {
-  const text = line.text;
-  const length = Math.max(1, text.length);
-  const explicitEnd = line.endTime && line.endTime > line.time ? line.endTime : undefined;
-  const boundary = Math.min(explicitEnd ?? Infinity, nextTime > line.time ? nextTime : Infinity);
+  const length = Math.max(1, line.text.length);
   const aligned = alignWordsToText(line);
-  if (aligned) {
-    const timings: SweepWord[] = [];
-    for (let index = 0; index < aligned.length; index++) {
-      const { from, to, word } = aligned[index];
-      const start = Math.max(line.time, word.time);
-      const next = aligned[index + 1]?.word;
-      let end: number;
-      if (typeof word.endTime === 'number' && Number.isFinite(word.endTime) && word.endTime > start) {
-        const nextLimit = next?.time && word.endTime > next.time ? next.time : word.endTime;
-        end = Math.min(boundary, nextLimit);
-      } else {
-        const duration = Math.min(1.4, 0.3 + wordLength(word.text) * 0.085);
-        end = Math.min(boundary, next?.time ?? explicitEnd ?? Infinity,
-          !next && explicitEnd ? Infinity : start + duration);
-      }
-      timings.push({ start, end: Math.max(start, end), from: from / length, to: to / length });
-    }
-    if (timings.length) return timings;
+  const intervals = aligned ? buildDirectWordTimings(line, nextTime) : null;
+  if (aligned && intervals) {
+    return aligned.map(({ from, to }, index) => ({
+      ...intervals[index], from: from / length, to: to / length,
+    })).sort((a, b) => a.start - b.start);
   }
-
-  const words = Array.from(text.matchAll(/\S+\s*/g));
-  const weights = words.map(([word]) => estimateWordWeight(word));
-  const totalWeight = weights.reduce((total, weight) => total + weight, 0) || 1;
-  const naturalDuration = Math.max(0.55, totalWeight * 0.34 + 0.18);
-  const end = explicitEnd ? boundary : Math.min(boundary, line.time + naturalDuration);
-  const span = Math.max(0.01, end - line.time);
-  let start = line.time;
-  return words.map((word, index) => {
-    const next = index === words.length - 1 ? end : start + span * weights[index] / totalWeight;
-    const from = (word.index ?? 0) / length;
-    const to = ((word.index ?? 0) + word[0].length) / length;
-    const segment = { start, end: next, from, to };
-    start = next;
-    return segment;
-  });
+  return [{ start: line.time, end: line.time, from: 0, to: 1 }];
 }
 
 export function lyricSweepProgress(sweep: SweepWord[], seconds: number): number {
@@ -285,7 +233,8 @@ export function computeAutoIntroAlignment(firstVocalSeconds: number, lines: Lyri
   const firstLyric = lines[0]?.time ?? 0;
   if (firstLyric < 1.5) return 0;
   const delta = firstVocalSeconds - firstLyric;
-  if (Math.abs(delta) < 0.85 || Math.abs(delta) > 4.2) return 0;
+  // Never shift backwards on early percussion/instrument noise; only compensate extra intro before vocals.
+  if (delta < 0.85 || delta > 4.2) return 0;
 
   const last = lines[lines.length - 1];
   const lastEnd = last.endTime && last.endTime > last.time

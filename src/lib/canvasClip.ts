@@ -1,5 +1,6 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { getCanvasQuality } from './audioQualityState';
+import { getPerformanceTier } from './performanceProfile';
 import { catalogFetch, musicConnection } from './musicNetwork';
 import { cleanMusicQuery, musicText } from './musicSearch';
 import { cleanArtistName } from './trackMetadataEnrich';
@@ -13,6 +14,7 @@ export type CanvasClipResult =
       loopStart: number;
       loopDuration: number;
       paletteVideoId?: string;
+      paletteArtworkUrl?: string;
       width?: number;
       height?: number;
       codec?: string;
@@ -33,10 +35,14 @@ type ResolveCanvasArgs = {
 
 const clipCache = new Map<string, CanvasClipResult>();
 
+function effectiveCanvasQuality(): string {
+  return getPerformanceTier() === 'fluid' ? 'balanced' : getCanvasQuality();
+}
+
 function makeKey(args: ResolveCanvasArgs): string {
   const t = cleanMusicQuery(args.title);
   const a = cleanArtistName(args.artist);
-  return `${args.trackId}|${t}|${a}|${args.directVideoId || ''}|${getCanvasQuality()}|${isTauri() ? 'app' : 'web'}`;
+  return `${args.trackId}|${t}|${a}|${args.directVideoId || ''}|${effectiveCanvasQuality()}|${isTauri() ? 'app' : 'web'}`;
 }
 
 export function getCachedCanvasClip(args: ResolveCanvasArgs): CanvasClipResult | null {
@@ -76,7 +82,7 @@ async function searchItunesMusicVideoPreview(
   artist: string,
   duration?: number,
   signal?: AbortSignal
-): Promise<{ url: string; width: number; height: number } | null> {
+): Promise<{ url: string; artworkUrl?: string; width: number; height: number } | null> {
   const cleanT = cleanMusicQuery(title);
   const cleanA = cleanArtistName(artist);
   if (!cleanT) return null;
@@ -96,7 +102,7 @@ async function searchItunesMusicVideoPreview(
     const json = await res.json();
     const rows = Array.isArray(json?.results) ? json.results : [];
     const queryLower = musicText(`${title} ${artist}`);
-    let bestHit: { url: string; width: number; height: number } | null = null;
+    let bestHit: { url: string; artworkUrl?: string; width: number; height: number } | null = null;
     let bestScore = 0;
     for (const row of rows) {
       const preview = typeof row?.previewUrl === 'string' ? row.previewUrl.trim() : '';
@@ -119,6 +125,8 @@ async function searchItunesMusicVideoPreview(
         bestScore = score;
         bestHit = {
           url: preview,
+          artworkUrl: typeof row.artworkUrl100 === 'string' && /^https:\/\/[^/]+\.mzstatic\.com\//i.test(row.artworkUrl100)
+            ? row.artworkUrl100 : undefined,
           width: is1080 ? 1920 : is720 ? 1280 : 640,
           height: is1080 ? 1080 : is720 ? 720 : 480,
         };
@@ -145,8 +153,7 @@ export async function resolveTrackCanvasClip(args: ResolveCanvasArgs): Promise<C
       args.title,
       args.artist,
       args.duration,
-      args.signal,
-      args.directVideoId || undefined
+      args.signal
     ),
   ]);
   if (args.signal?.aborted) throw new DOMException('Cancelado', 'AbortError');
@@ -156,7 +163,26 @@ export async function resolveTrackCanvasClip(args: ResolveCanvasArgs): Promise<C
 
   if (isTauri()) {
     const conn = musicConnection.getTransportOptions();
-    const desiredQuality = getCanvasQuality();
+    const isFluid = getPerformanceTier() === 'fluid';
+    const desiredQuality = effectiveCanvasQuality();
+
+    // On 4-8 GB laptops (fluid), immediately use a verified iTunes 720p/1080p H.264 MV clip to avoid slow extra YouTube stream resolves.
+    if (isFluid && itunesHit && itunesHit.height >= 720) {
+      return storeCache(key, {
+        kind: 'clip',
+        url: itunesHit.url,
+        source: 'itunes-mv',
+        paletteArtworkUrl: itunesHit.artworkUrl,
+        loopStart: 1.5,
+        loopDuration: 24,
+        paletteVideoId: omvIds[0],
+        width: itunesHit.width,
+        height: itunesHit.height,
+        codec: 'H.264',
+        qualityLabel: itunesHit.height >= 1080 ? 'Canvas 1080p' : 'Canvas 720p',
+      });
+    }
+
     const tryDirectStream = async (vid: string): Promise<Extract<CanvasClipResult, { kind: 'clip' }> | null> => {
       try {
         const stream = await invoke<{ url: string; durationSeconds: number; width: number; height: number; codec?: string }>(
@@ -193,14 +219,16 @@ export async function resolveTrackCanvasClip(args: ResolveCanvasArgs): Promise<C
       return null;
     };
 
+    const candidateLimit = isFluid ? 2 : 3;
+    const minSatisfiedHeight = isFluid ? 720 : 1080;
     let bestYtClip: Extract<CanvasClipResult, { kind: 'clip' }> | null = null;
-    for (const vid of omvIds.slice(0, 3)) {
+    for (const vid of omvIds.slice(0, candidateLimit)) {
       const ytClip = await tryDirectStream(vid);
       if (!ytClip) continue;
       if (!bestYtClip || (ytClip.height || 0) > (bestYtClip.height || 0)) {
         bestYtClip = ytClip;
       }
-      if ((bestYtClip.height || 0) >= 1080) break;
+      if ((bestYtClip.height || 0) >= minSatisfiedHeight) break;
     }
 
     const itunesHeight = itunesHit?.height || 0;
@@ -215,6 +243,7 @@ export async function resolveTrackCanvasClip(args: ResolveCanvasArgs): Promise<C
         kind: 'clip',
         url: itunesHit.url,
         source: 'itunes-mv',
+        paletteArtworkUrl: itunesHit.artworkUrl,
         loopStart: 1.5,
         loopDuration: 24,
         paletteVideoId: omvIds[0],
@@ -229,11 +258,6 @@ export async function resolveTrackCanvasClip(args: ResolveCanvasArgs): Promise<C
       return storeCache(key, bestYtClip);
     }
 
-    if (!omvIds.length && args.directVideoId) {
-      const directClip = await tryDirectStream(args.directVideoId);
-      if (directClip) return storeCache(key, directClip);
-    }
-
     return storeCache(key, { kind: 'none' });
   }
 
@@ -243,6 +267,7 @@ export async function resolveTrackCanvasClip(args: ResolveCanvasArgs): Promise<C
       kind: 'clip',
       url: itunesHit.url,
       source: 'itunes-mv',
+      paletteArtworkUrl: itunesHit.artworkUrl,
       loopStart: 1.5,
       loopDuration: 24,
       paletteVideoId: omvIds[0],
@@ -252,7 +277,7 @@ export async function resolveTrackCanvasClip(args: ResolveCanvasArgs): Promise<C
       qualityLabel: itunesHit.height >= 1080 ? 'Canvas 1080p' : undefined,
     });
   }
-  const chosenId = omvIds[0] || args.directVideoId;
+  const chosenId = omvIds[0];
   if (chosenId) {
     return storeCache(key, { kind: 'iframe', videoId: chosenId });
   }

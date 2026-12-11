@@ -954,6 +954,8 @@ export default function WestOwnerPanel({
   const [feedbackSort, setFeedbackSort] = useState<FeedbackSort>('recent');
   const [query, setQuery] = useState('');
   const tabsRef = useRef<HTMLDivElement>(null);
+  const summaryRef = useRef<WestOwnerSummary | undefined>(undefined);
+  summaryRef.current = summary;
 
   const jumpToFeedbackFilter = useCallback((opts: { kind?: KindFilter; area?: string }) => {
     setTab('feedback');
@@ -966,17 +968,21 @@ export default function WestOwnerPanel({
     requestAnimationFrame(() => tabsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }));
   }, []);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (opts?: { silent?: boolean }) => {
+    if (!opts?.silent) setLoading(true);
     setError('');
+    window.dispatchEvent(new Event('west:usage-flush-now'));
     try {
+      if (!opts?.silent && navigator.onLine && summaryRef.current) {
+        await new Promise(resolve => window.setTimeout(resolve, 140));
+      }
       const data = await westAccountData<WestOwnerSummary>('west_admin_summary');
       setSummary(data);
       setSyncedAt(new Date().toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' }));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setLoading(false);
+      if (!opts?.silent) setLoading(false);
     }
   }, []);
 
@@ -986,6 +992,14 @@ export default function WestOwnerPanel({
     if (!account.connected || !isOwner) return;
     void load();
   }, [account.connected, account.email, isOwner, load]);
+
+  useEffect(() => {
+    if (!account.connected || !isOwner || tab !== 'usage') return;
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void load({ silent: true });
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [account.connected, isOwner, tab, load]);
 
   const periodDays = useMemo(() => westOwnerUsageWindow(summary?.days || [], period), [summary?.days, period]);
   const orderedDescDays = useMemo(() => [...periodDays].reverse(), [periodDays]);
@@ -1197,6 +1211,9 @@ export default function WestOwnerPanel({
             ))}
           </div>
           {syncedAt && <span className="west-owner-sync-time">Act. {syncedAt}</span>}
+          {tab === 'usage' && (
+            <span className="west-owner-sync-time" title="Actualización automática cada 30 s">· En vivo</span>
+          )}
         </div>
         <div className="west-owner-topbar-actions">
           {periodDays.length > 0 && (

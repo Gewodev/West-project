@@ -23,13 +23,13 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { fmtClock, useApp } from '../../store/AppContext';
+import { recorderBlobToDataUrl, requestRecorderMicrophone } from '../../lib/audioRecorderEngine';
+import { getLightestInstalledVoiceModel, transcribeLocally } from '../../lib/localVoiceTranscription';
 import { DAY_LABELS_FULL } from '../../lib/scheduleProfiles';
 import { DECK_META } from '../views/cursos/ToolDecks';
 import {
   executeVoiceActions,
   planVoiceActionsWithAi,
-  planVoiceAudioWithAi,
-  transcribeVoiceAudioWithAi,
   type VoiceActionPlan,
   type VoiceAppAction,
 } from '../../lib/westAi';
@@ -65,15 +65,17 @@ const QUICK_EXAMPLES = [
   'Inicia un pomodoro de 40 minutos y registra 500 ml de agua',
 ];
 
-function blobToDataUrl(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error('No se pudo leer el audio grabado.'));
-    reader.onload = () => resolve(String(reader.result || ''));
-    reader.readAsDataURL(blob);
-  });
-}
+type CaptureAction = 'none' | 'transcribe' | 'analyze';
 
+type CaptureSession = {
+  stream?: MediaStream;
+  recorder?: MediaRecorder;
+  timer?: number;
+  watchdog?: number;
+  action: CaptureAction;
+};
+
+const MAX_QUICK_RECORD_SECONDS = 180;
 function getActionPrimaryTitle(action: VoiceAppAction): string {
   switch (action.type) {
     case 'create_folder':
@@ -180,44 +182,39 @@ export default function VoiceActionAgentModal({
   const app = useApp();
   const timeFormat = app.settings?.timeFormat || '24h';
   const [inputText, setInputText] = useState(initialTranscript);
-  const [listening, setListening] = useState(false);
+  const [capturePhase, setCapturePhase] = useState<'idle' | 'opening' | 'recording' | 'stopping'>('idle');
+  const listening = capturePhase === 'recording';
+  const captureBusy = capturePhase !== 'idle';
   const [transcribing, setTranscribing] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
-  const [micSupported, setMicSupported] = useState(
-    () => typeof navigator !== 'undefined' && Boolean(navigator.mediaDevices?.getUserMedia) && typeof MediaRecorder !== 'undefined',
-  );
+  const micSupported = Boolean(navigator.mediaDevices?.getUserMedia) && typeof MediaRecorder !== 'undefined';
   const [analyzing, setAnalyzing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [plan, setPlan] = useState<VoiceActionPlan | null>(null);
   const [selectedIdx, setSelectedIdx] = useState<Set<number>>(new Set());
   const [applying, setApplying] = useState(false);
 
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const mediaStreamRef = useRef<MediaStream | null>(null);
-  const audioChunksRef = useRef<Blob[]>([]);
-  const recordTimerRef = useRef<number | null>(null);
-  const speechRecRef = useRef<any>(null);
-  const liveSpeechTextRef = useRef<string>('');
-  const stopActionRef = useRef<'none' | 'transcribe' | 'analyze'>('none');
+  const captureRef = useRef<CaptureSession | null>(null);
+  const transcriptionRef = useRef<AbortController | null>(null);
+  const [retryAudio, setRetryAudio] = useState<{ blob: Blob; action: CaptureAction; model?: string } | null>(null);
   const mountedRef = useRef(true);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
-  const cleanupMedia = useCallback(() => {
-    if (recordTimerRef.current !== null) {
-      window.clearInterval(recordTimerRef.current);
-      recordTimerRef.current = null;
+  const cleanupMedia = useCallback((capture: CaptureSession) => {
+    if (captureRef.current !== capture) return;
+    captureRef.current = null;
+    if (capture.timer !== undefined) window.clearInterval(capture.timer);
+    if (capture.watchdog !== undefined) window.clearTimeout(capture.watchdog);
+    if (capture.recorder) {
+      capture.recorder.ondataavailable = null;
+      capture.recorder.onstop = null;
+      capture.recorder.onerror = null;
+      if (capture.recorder.state !== 'inactive') {
+        try { capture.recorder.stop(); } catch { /* tracks are released below */ }
+      }
     }
-    try {
-      speechRecRef.current?.stop?.();
-    } catch { /* ignore */ }
-    speechRecRef.current = null;
-    try {
-      mediaStreamRef.current?.getTracks().forEach(t => t.stop());
-    } catch { /* ignore */ }
-    mediaStreamRef.current = null;
-    mediaRecorderRef.current = null;
+    capture.stream?.getTracks().forEach(track => track.stop());
   }, []);
-
   const runAnalysis = useCallback(
     async (textOverride?: string) => {
       const text = (textOverride ?? inputText).trim();
@@ -227,6 +224,7 @@ export default function VoiceActionAgentModal({
       }
       setAnalyzing(true);
       setError(null);
+      setPlan(null);
       try {
         const result = await planVoiceActionsWithAi(
           text,
@@ -253,182 +251,130 @@ export default function VoiceActionAgentModal({
     [app.courses, app.events, app.habits, app.noteFolders, app.tasks, inputText, mode],
   );
 
-  const runAudioAnalysis = useCallback(
-    async (audioDataUrl: string) => {
-      if (!audioDataUrl) {
-        setError('No se capturó audio suficiente. Intenta hablar un poco más o escribe tu orden.');
-        return;
-      }
-      setAnalyzing(true);
-      setError(null);
-      try {
-        const result = await planVoiceAudioWithAi(
-          audioDataUrl,
-          {
-            courses: app.courses,
-            noteFolders: app.noteFolders,
-            tasks: app.tasks,
-            events: app.events,
-            habits: app.habits,
-          },
-          mode,
-        );
-        if (!mountedRef.current) return;
-        if (result.transcript) {
-          setInputText(result.transcript);
-        }
-        setPlan(result);
-        setSelectedIdx(new Set(result.actions.map((_, idx) => idx)));
-      } catch (err) {
-        if (!mountedRef.current) return;
-        const msg = err instanceof Error ? err.message : String(err);
-        setError(msg || 'No se pudo analizar el audio en este momento.');
-      } finally {
-        if (mountedRef.current) setAnalyzing(false);
-      }
-    },
-    [app.courses, app.events, app.habits, app.noteFolders, app.tasks, mode],
-  );
-
-  const runAudioTranscribeOnly = useCallback(async (audioDataUrl: string) => {
+  const runLocalAudio = useCallback(async (
+    audio: Blob | string,
+    action: CaptureAction,
+    draft = '',
+    retry?: { model?: string },
+  ) => {
+    if (transcriptionRef.current) return;
+    const controller = new AbortController();
+    transcriptionRef.current = controller;
     setTranscribing(true);
     setError(null);
+    let model = retry?.model;
     try {
-      const transcript = await transcribeVoiceAudioWithAi(audioDataUrl);
-      if (!mountedRef.current) return;
-      if (transcript) {
-        setInputText(prev => (prev.trim() ? `${prev.trim()} ${transcript}` : transcript));
+      if (!retry) model = await getLightestInstalledVoiceModel();
+      controller.signal.throwIfAborted();
+      const dataUrl = typeof audio === 'string' ? audio : await recorderBlobToDataUrl(audio);
+      const result = await transcribeLocally(dataUrl, model, controller.signal);
+      if (!mountedRef.current || controller.signal.aborted) return;
+      const transcript = result.text?.trim();
+      if (!transcript) throw new Error('No se reconoció voz. Intenta de nuevo o escribe tu orden.');
+      const text = [draft.trim(), transcript].filter(Boolean).join(' ');
+      setInputText(text);
+      setRetryAudio(null);
+      if (action === 'analyze') {
+        await runAnalysis(text);
+      } else {
         requestAnimationFrame(() => textareaRef.current?.focus());
-      } else if (!liveSpeechTextRef.current.trim()) {
-        setError('No se entendió voz clara en la grabación. Puedes intentarlo de nuevo o escribir tu orden.');
       }
     } catch (err) {
-      if (!mountedRef.current) return;
-      // Keep any live speech-recognition text if available
-      if (!liveSpeechTextRef.current.trim()) {
-        const msg = typeof err === 'string' ? err : err instanceof Error ? err.message : '';
-        setError(msg || 'No se pudo transcribir el audio.');
-      }
+      if (!mountedRef.current || controller.signal.aborted) return;
+      const msg = typeof err === 'string' ? err : err instanceof Error ? err.message : '';
+      if (audio instanceof Blob) setRetryAudio({ blob: audio, action, model });
+      setError(msg || 'No se pudo transcribir el audio localmente.');
     } finally {
-      if (mountedRef.current) setTranscribing(false);
-    }
-  }, []);
-
-  const stopListening = useCallback(
-    (nextAction: 'none' | 'transcribe' | 'analyze' = 'none') => {
-      stopActionRef.current = nextAction;
-      const rec = mediaRecorderRef.current;
-      if (rec && rec.state !== 'inactive') {
-        try {
-          rec.stop();
-        } catch {
-          cleanupMedia();
-        }
-      } else {
-        cleanupMedia();
+      if (transcriptionRef.current === controller) {
+        transcriptionRef.current = null;
+        if (mountedRef.current) setTranscribing(false);
       }
-      setListening(false);
-    },
-    [cleanupMedia],
-  );
+    }
+  }, [runAnalysis]);
 
-  const startListening = useCallback(async () => {
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-      setMicSupported(false);
+  const stopListening = useCallback((action: CaptureAction = 'none') => {
+    const capture = captureRef.current;
+    if (!capture) return;
+    const recorder = capture.recorder;
+    if (action === 'none') {
+      cleanupMedia(capture);
+      if (mountedRef.current) setCapturePhase('idle');
       return;
     }
-    stopListening('none');
+    if (!recorder || recorder.state === 'inactive' || capture.action !== 'none') return;
+    capture.action = action;
+    if (capture.timer !== undefined) window.clearInterval(capture.timer);
+    setCapturePhase('stopping');
+    capture.watchdog = window.setTimeout(() => {
+      if (captureRef.current === capture) recorder.onstop?.(new Event('stop'));
+    }, 1800);
+    try {
+      recorder.stop();
+    } catch {
+      recorder.onstop?.(new Event('stop'));
+    }
+  }, [cleanupMedia]);
+
+  const startListening = useCallback(async () => {
+    if (!micSupported || captureRef.current || transcriptionRef.current || analyzing) return;
+    const capture: CaptureSession = { action: 'none' };
+    captureRef.current = capture;
+    setCapturePhase('opening');
     setError(null);
+    setPlan(null);
     setRecordSeconds(0);
-    audioChunksRef.current = [];
-    liveSpeechTextRef.current = '';
-    stopActionRef.current = 'none';
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-      });
-      if (!mountedRef.current) {
-        stream.getTracks().forEach(t => t.stop());
+      const stream = await requestRecorderMicrophone();
+      if (captureRef.current !== capture || !mountedRef.current) {
+        stream.getTracks().forEach(track => track.stop());
         return;
       }
-      mediaStreamRef.current = stream;
-
-      // Optional live caption preview when Web Speech API is supported
+      capture.stream = stream;
+      const preferredMime = ['audio/webm;codecs=opus', 'audio/webm'].find(mime => MediaRecorder.isTypeSupported(mime));
+      let recorder: MediaRecorder;
       try {
-        const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-        if (SR) {
-          const sr = new SR();
-          sr.lang = 'es-ES';
-          sr.continuous = true;
-          sr.interimResults = true;
-          sr.onresult = (ev: any) => {
-            let text = '';
-            for (let i = 0; i < ev.results.length; i++) {
-              text += ev.results[i][0]?.transcript || '';
-            }
-            const cleaned = text.trim();
-            if (cleaned) {
-              liveSpeechTextRef.current = cleaned;
-              setInputText(cleaned);
-            }
-          };
-          sr.onerror = () => { /* silent fallback to Gemini transcription */ };
-          sr.start();
-          speechRecRef.current = sr;
-        }
-      } catch { /* fallback seamlessly to MediaRecorder + Gemini */ }
-
-      const preferredMime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
-        ? 'audio/webm;codecs=opus'
-        : MediaRecorder.isTypeSupported('audio/webm')
-          ? 'audio/webm'
-          : '';
-      const recorder = preferredMime ? new MediaRecorder(stream, { mimeType: preferredMime }) : new MediaRecorder(stream);
+        recorder = new MediaRecorder(stream, { mimeType: preferredMime, audioBitsPerSecond: 64000 });
+      } catch {
+        recorder = new MediaRecorder(stream);
+      }
+      capture.recorder = recorder;
+      const chunks: Blob[] = [];
       recorder.ondataavailable = ev => {
-        if (ev.data && ev.data.size > 0) {
-          audioChunksRef.current.push(ev.data);
-        }
+        if (ev.data.size > 0) chunks.push(ev.data);
       };
-      recorder.onstop = async () => {
-        const nextAction = stopActionRef.current;
-        const chunks = audioChunksRef.current.slice();
-        audioChunksRef.current = [];
-        cleanupMedia();
-        if (!mountedRef.current || nextAction === 'none') return;
-        const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
-        if (blob.size < 400) {
-          if (!liveSpeechTextRef.current.trim()) {
-            setError('La grabación fue demasiado breve. Habla un poco más o escribe tu orden abajo.');
-          }
+      recorder.onstop = () => {
+        if (captureRef.current !== capture) return;
+        const blob = new Blob(chunks, { type: recorder.mimeType || chunks[0]?.type || 'audio/webm' });
+        cleanupMedia(capture);
+        if (!mountedRef.current) return;
+        setCapturePhase('idle');
+        if (!blob.size) {
+          setError('No se capturó audio. Habla un poco más o escribe tu orden.');
           return;
         }
-        try {
-          const dataUrl = await blobToDataUrl(blob);
-          if (nextAction === 'analyze') {
-            await runAudioAnalysis(dataUrl);
-          } else {
-            await runAudioTranscribeOnly(dataUrl);
-          }
-        } catch (err) {
-          if (mountedRef.current) {
-            setError(err instanceof Error ? err.message : 'No se pudo procesar el audio grabado.');
-          }
-        }
+        void runLocalAudio(blob, capture.action === 'analyze' ? 'analyze' : 'transcribe', inputText);
       };
-      mediaRecorderRef.current = recorder;
-      recorder.start(200);
-      setListening(true);
-      recordTimerRef.current = window.setInterval(() => {
-        setRecordSeconds(s => s + 1);
+      recorder.onerror = () => {
+        if (captureRef.current !== capture || capture.watchdog !== undefined) return;
+        capture.watchdog = window.setTimeout(() => recorder.onstop?.(new Event('stop')), 1800);
+      };
+      recorder.start(1000);
+      setRetryAudio(null);
+      setCapturePhase('recording');
+      const startedAt = performance.now();
+      capture.timer = window.setInterval(() => {
+        const elapsed = Math.min(MAX_QUICK_RECORD_SECONDS, Math.floor((performance.now() - startedAt) / 1000));
+        setRecordSeconds(elapsed);
+        if (elapsed >= MAX_QUICK_RECORD_SECONDS) stopListening('transcribe');
       }, 1000);
     } catch {
-      cleanupMedia();
-      setListening(false);
-      setError('No se pudo activar el micrófono. Verifica el permiso o escribe tu orden abajo.');
+      if (captureRef.current !== capture) return;
+      cleanupMedia(capture);
+      setCapturePhase('idle');
+      setError('No se pudo activar el micrófono. Verifica el permiso o escribe tu orden.');
     }
-  }, [cleanupMedia, runAudioAnalysis, runAudioTranscribeOnly, stopListening]);
-
+  }, [analyzing, cleanupMedia, inputText, micSupported, runLocalAudio, stopListening]);
   // Initial behavior based on mode
   useEffect(() => {
     mountedRef.current = true;
@@ -436,11 +382,13 @@ export default function VoiceActionAgentModal({
       if (initialTranscript.trim().length >= 3) {
         void runAnalysis(initialTranscript);
       } else if (initialAudioDataUrl) {
-        void runAudioAnalysis(initialAudioDataUrl);
+        void runLocalAudio(initialAudioDataUrl, 'analyze');
       }
     }
     return () => {
       mountedRef.current = false;
+      transcriptionRef.current?.abort();
+      transcriptionRef.current = null;
       stopListening('none');
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -558,7 +506,6 @@ export default function VoiceActionAgentModal({
         justifyContent: 'center',
         padding: 18,
         background: 'rgba(0, 0, 0, 0.58)',
-        backdropFilter: 'blur(6px)',
       }}
     >
       <div
@@ -567,15 +514,16 @@ export default function VoiceActionAgentModal({
         aria-label={mode === 'quick_order' ? 'Orden rápida' : 'Usar audio en la aplicación'}
         onClick={e => e.stopPropagation()}
         style={{
-          width: 620,
+          width: 636,
           maxWidth: 'calc(100vw - 28px)',
           maxHeight: 'min(86vh, 740px)',
           display: 'flex',
           flexDirection: 'column',
-          borderRadius: 16,
-          background: 'var(--canvas)',
-          border: '1px solid var(--line-strong, var(--line))',
-          boxShadow: '0 28px 72px rgba(0, 0, 0, 0.58)',
+          borderRadius: 18,
+          background:
+            'radial-gradient(ellipse at top right, color-mix(in srgb, var(--accent) 8%, transparent), transparent 58%), var(--canvas)',
+          border: '1px solid color-mix(in srgb, var(--accent) 20%, var(--line-strong, var(--line)))',
+          boxShadow: '0 32px 84px rgba(0, 0, 0, 0.62)',
           overflow: 'hidden',
           color: 'var(--ink)',
         }}
@@ -583,8 +531,9 @@ export default function VoiceActionAgentModal({
         {/* Header */}
         <header
           style={{
-            padding: '15px 20px 13px',
+            padding: '16px 20px 14px',
             borderBottom: '1px solid var(--line)',
+            background: 'color-mix(in srgb, var(--surface-1) 64%, transparent)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
@@ -663,39 +612,61 @@ export default function VoiceActionAgentModal({
           {/* Voice + Editable Text Instruction Panel */}
           {mode === 'quick_order' && (
             <div
+              data-quick-order-panel="true"
               style={{
-                padding: 14,
-                borderRadius: 12,
+                padding: 15,
+                borderRadius: 14,
                 border: listening
-                  ? '1px solid color-mix(in srgb, var(--accent) 55%, var(--line))'
-                  : '1px solid var(--line)',
-                background: 'var(--surface-1)',
+                  ? '1px solid color-mix(in srgb, #ef4444 48%, var(--line))'
+                  : '1px solid color-mix(in srgb, var(--accent) 18%, var(--line))',
+                background: listening
+                  ? 'linear-gradient(180deg, color-mix(in srgb, #ef4444 7%, var(--surface-1)), var(--surface-1))'
+                  : 'linear-gradient(180deg, color-mix(in srgb, var(--accent) 4%, var(--surface-1)), var(--surface-1))',
                 display: 'flex',
                 flexDirection: 'column',
-                gap: 10,
+                gap: 11,
+                transition: 'border-color 160ms ease, background 160ms ease',
               }}
             >
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <div
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    padding: '4px 10px',
+                    borderRadius: 999,
+                    background: 'color-mix(in srgb, var(--ink) 4%, var(--canvas))',
+                    border: '1px solid var(--line-soft, var(--line))',
+                  }}
+                >
                   <span
                     style={{
                       width: 8,
                       height: 8,
                       borderRadius: '50%',
                       background: listening ? '#ef4444' : transcribing ? '#f59e0b' : '#10b981',
-                      boxShadow: listening ? '0 0 0 4px rgba(239,68,68,0.18)' : 'none',
+                      boxShadow: listening
+                        ? '0 0 0 4px rgba(239,68,68,0.22)'
+                        : transcribing
+                          ? '0 0 0 3px rgba(245,158,11,0.18)'
+                          : 'none',
                     }}
                   />
-                  <span style={{ fontSize: 12, fontWeight: 600, color: listening ? 'var(--ink)' : 'var(--ink-2)' }}>
+                  <span role={listening ? undefined : 'status'} style={{ fontSize: 11.5, fontWeight: 620, color: listening ? 'var(--ink)' : 'var(--ink-2)' }}>
                     {listening
                       ? `Escuchando… ${String(Math.floor(recordSeconds / 60)).padStart(2, '0')}:${String(recordSeconds % 60).padStart(2, '0')}`
-                      : transcribing
-                        ? 'Transcribiendo tu voz al cuadro…'
-                        : 'Dicta con el micrófono o escribe tu orden'}
+                      : capturePhase === 'opening'
+                        ? 'Abriendo micrófono…'
+                        : capturePhase === 'stopping'
+                          ? 'Finalizando…'
+                          : transcribing
+                            ? 'Transcribiendo en el equipo…'
+                            : 'Escribe o dicta una orden'}
                   </span>
                 </div>
 
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
                   {micSupported && (
                     listening ? (
                       <>
@@ -703,7 +674,7 @@ export default function VoiceActionAgentModal({
                           type="button"
                           className="btn-secondary"
                           onClick={() => stopListening('transcribe')}
-                          style={{ height: 30, minHeight: 30, padding: '0 10px', fontSize: 11.5, display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                          style={{ height: 31, minHeight: 31, padding: '0 11px', fontSize: 11.5, display: 'inline-flex', alignItems: 'center', gap: 5, whiteSpace: 'nowrap' }}
                         >
                           <Square size={10.5} /> Transcribir para editar
                         </button>
@@ -711,7 +682,7 @@ export default function VoiceActionAgentModal({
                           type="button"
                           className="btn-primary"
                           onClick={() => stopListening('analyze')}
-                          style={{ height: 30, minHeight: 30, padding: '0 11px', fontSize: 11.5, display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                          style={{ height: 31, minHeight: 31, padding: '0 12px', fontSize: 11.5, display: 'inline-flex', alignItems: 'center', gap: 5, whiteSpace: 'nowrap' }}
                         >
                           <Send size={11.5} /> Enviar directo
                         </button>
@@ -720,11 +691,11 @@ export default function VoiceActionAgentModal({
                       <button
                         type="button"
                         className="btn-secondary"
-                        disabled={transcribing || analyzing}
+                        disabled={captureBusy || transcribing || analyzing}
                         onClick={() => void startListening()}
-                        style={{ height: 30, minHeight: 30, padding: '0 11px', fontSize: 11.5, display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                        style={{ height: 31, minHeight: 31, padding: '0 12px', fontSize: 11.5, display: 'inline-flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}
                       >
-                        <Mic size={12.5} /> Dictar por voz
+                        <Mic size={12.5} style={{ color: 'var(--accent)' }} /> Dictar por voz
                       </button>
                     )
                   )}
@@ -734,12 +705,14 @@ export default function VoiceActionAgentModal({
               <textarea
                 ref={textareaRef}
                 value={inputText}
+                readOnly={captureBusy || transcribing || analyzing}
+                aria-label="Instrucción"
                 onChange={e => {
-                  if (listening) stopListening('none');
                   setInputText(e.target.value);
+                  setPlan(null);
                 }}
                 onKeyDown={e => {
-                  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !analyzing && !transcribing && inputText.trim().length >= 3) {
+                  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !captureBusy && !analyzing && !transcribing && inputText.trim().length >= 3) {
                     e.preventDefault();
                     void runAnalysis();
                   }
@@ -762,7 +735,7 @@ export default function VoiceActionAgentModal({
               />
 
               {/* Quick suggestion pills when empty */}
-              {!inputText.trim() && !listening && !plan && (
+              {!inputText.trim() && !captureBusy && !transcribing && !analyzing && !plan && (
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                   {QUICK_EXAMPLES.map(ex => (
                     <button
@@ -787,38 +760,54 @@ export default function VoiceActionAgentModal({
                 </div>
               )}
 
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11, color: '#10b981' }}>
                   <ShieldCheck size={12.5} />
-                  Confirmación previa · nunca elimina datos
+                  Dictado local · Gemini interpreta el texto al enviarlo
                 </span>
 
                 {!listening && (
-                  <button
-                    type="button"
-                    className="btn-primary"
-                    disabled={analyzing || transcribing || inputText.trim().length < 3}
-                    onClick={() => void runAnalysis()}
-                    style={{
-                      height: 32,
-                      minHeight: 32,
-                      padding: '0 15px',
-                      fontSize: 12,
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: 6,
-                    }}
-                  >
-                    {analyzing ? (
-                      <>
-                        <Loader2 size={13} className="animate-spin" /> Procesando…
-                      </>
-                    ) : (
-                      <>
-                        <Send size={12.5} /> Enviar
-                      </>
-                    )}
-                  </button>
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                    <kbd
+                      style={{
+                        padding: '3px 7px',
+                        borderRadius: 6,
+                        border: '1px solid var(--line)',
+                        background: 'var(--canvas)',
+                        fontSize: 10.5,
+                        fontFamily: 'var(--font-mono)',
+                        color: 'var(--ink-3)',
+                      }}
+                    >
+                      Ctrl + Enter
+                    </kbd>
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      disabled={captureBusy || analyzing || transcribing || inputText.trim().length < 3}
+                      onClick={() => void runAnalysis()}
+                      style={{
+                        height: 32,
+                        minHeight: 32,
+                        padding: '0 15px',
+                        fontSize: 12,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {analyzing ? (
+                        <>
+                          <Loader2 size={13} className="animate-spin" /> Procesando…
+                        </>
+                      ) : (
+                        <>
+                          <Send size={12.5} /> Enviar
+                        </>
+                      )}
+                    </button>
+                  </div>
                 )}
               </div>
             </div>
@@ -838,7 +827,17 @@ export default function VoiceActionAgentModal({
                 lineHeight: 1.5,
               }}
             >
-              {error}
+              <div>{error}</div>
+              {retryAudio && !captureBusy && !transcribing && !analyzing && (
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => void runLocalAudio(retryAudio.blob, retryAudio.action, inputText, retryAudio)}
+                  style={{ marginTop: 8, fontSize: 12 }}
+                >
+                  Reintentar dictado
+                </button>
+              )}
             </div>
           )}
 
@@ -866,7 +865,7 @@ export default function VoiceActionAgentModal({
               </div>
               <div style={{ fontSize: 11.5, color: 'var(--ink-3)' }}>
                 {transcribing
-                  ? 'Podrás revisar y editar el texto antes de enviarlo.'
+                  ? 'Procesando el audio en tu equipo.'
                   : 'Analizando cursos, horario, tareas, herramientas y hábitos.'}
               </div>
             </div>
@@ -1072,7 +1071,7 @@ export default function VoiceActionAgentModal({
               ? `${selectedCount} de ${plan.actions.length} acciones listas`
               : mode === 'quick_order' && listening
                 ? 'Detén para editar o pulsa «Enviar directo»'
-                : 'Ctrl + Enter para enviar'}
+                : 'Revisa las acciones antes de aplicarlas'}
           </span>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>

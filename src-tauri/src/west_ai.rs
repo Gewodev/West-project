@@ -3,8 +3,12 @@ use serde_json::{json, Value};
 use std::path::Path;
 use std::time::Duration;
 
-const GEMINI_MODEL: &str = "gemini-3.5-flash-lite";
-const GEMINI_FALLBACK_MODEL: &str = "gemini-2.5-flash-lite";
+const GEMINI_FALLBACK_MODELS: &[&str] = &[
+    "gemini-2.5-flash-lite",
+    "gemini-2.5-flash",
+    "gemini-2.0-flash",
+    "gemini-2.0-flash-lite",
+];
 const ALLOWED_ACTION_TYPES: &[&str] = &[
     "create_task",
     "update_task",
@@ -72,6 +76,57 @@ fn strip_data_url_prefix(raw: &str, fallback_mime: &str) -> (String, String) {
     (mime.to_string(), trimmed.to_string())
 }
 
+fn repair_truncated_json_payload(raw: &str) -> Option<Value> {
+    let start = raw.find('{').or_else(|| raw.find('['))?;
+    let slice = raw[start..].trim_end();
+    // Try removing trailing comma / incomplete tail back to successive complete '}' objects and closing open delimiters
+    let mut candidate_ends: Vec<usize> = slice
+        .match_indices('}')
+        .map(|(idx, _)| idx + 1)
+        .collect();
+    candidate_ends.reverse();
+    candidate_ends.truncate(12);
+
+    for end in candidate_ends {
+        let prefix = slice[..end].trim_end_matches(|c: char| c.is_whitespace() || c == ',');
+        let mut in_str = false;
+        let mut escape = false;
+        let mut stack: Vec<char> = Vec::new();
+        for ch in prefix.chars() {
+            if in_str {
+                if escape {
+                    escape = false;
+                } else if ch == '\\' {
+                    escape = true;
+                } else if ch == '"' {
+                    in_str = false;
+                }
+                continue;
+            }
+            match ch {
+                '"' => in_str = true,
+                '{' => stack.push('}'),
+                '[' => stack.push(']'),
+                '}' | ']' => {
+                    stack.pop();
+                }
+                _ => {}
+            }
+        }
+        if in_str {
+            continue;
+        }
+        let mut closed = String::from(prefix);
+        while let Some(closer) = stack.pop() {
+            closed.push(closer);
+        }
+        if let Ok(v) = serde_json::from_str::<Value>(&closed) {
+            return Some(v);
+        }
+    }
+    None
+}
+
 fn extract_json_payload(raw: &str) -> Result<Value, String> {
     let trimmed = raw.trim();
     if let Ok(v) = serde_json::from_str::<Value>(trimmed) {
@@ -97,6 +152,9 @@ fn extract_json_payload(raw: &str) -> Result<Value, String> {
         if let Ok(v) = serde_json::from_str::<Value>(inner) {
             return Ok(v);
         }
+        if let Some(repaired) = repair_truncated_json_payload(inner) {
+            return Ok(repaired);
+        }
     }
     // Locate first balanced JSON object
     if let (Some(start), Some(end)) = (trimmed.find('{'), trimmed.rfind('}')) {
@@ -113,6 +171,9 @@ fn extract_json_payload(raw: &str) -> Result<Value, String> {
                 return Ok(v);
             }
         }
+    }
+    if let Some(repaired) = repair_truncated_json_payload(trimmed) {
+        return Ok(repaired);
     }
     Err("La respuesta estructurada no contenía un JSON válido.".into())
 }
@@ -224,6 +285,18 @@ async fn post_gemini_request(
     Ok((status, payload))
 }
 
+fn supports_thinking_budget(model: &str) -> bool {
+    model.starts_with("gemini-2.5") || model.starts_with("gemini-3")
+}
+
+fn should_abort_gemini_cascade(status: u16) -> bool {
+    matches!(status, 401 | 403)
+}
+
+fn should_retry_without_schema(status: u16) -> bool {
+    status == 400
+}
+
 async fn call_gemini_json(
     api_key: &str,
     mut body: Value,
@@ -239,51 +312,90 @@ async fn call_gemini_json(
 
     if let Some(cfg) = body.get_mut("generationConfig").and_then(|v| v.as_object_mut()) {
         cfg.entry("temperature").or_insert_with(|| json!(0.1));
-        if let Some(level) = thinking_level {
-            // Gemini 3.5 expects thinkingConfig.thinkingLevel (never thinkingBudget)
-            cfg.insert("thinkingConfig".into(), json!({ "thinkingLevel": level }));
-        }
     }
 
-    let (mut status, mut payload) = post_gemini_request(&client, api_key, GEMINI_MODEL, &body).await?;
+    let mut last_error: Option<String> = None;
 
-    if status.as_u16() == 404 {
-        let mut fallback_body = body.clone();
-        if let Some(cfg) = fallback_body.get_mut("generationConfig").and_then(|v| v.as_object_mut()) {
-            cfg.remove("thinkingConfig");
+    for model in GEMINI_FALLBACK_MODELS {
+        let mut attempt_body = body.clone();
+        if let Some(cfg) = attempt_body.get_mut("generationConfig").and_then(|v| v.as_object_mut()) {
+            if thinking_level.is_some() && supports_thinking_budget(model) {
+                cfg.insert("thinkingConfig".into(), json!({ "thinkingBudget": 0 }));
+            } else {
+                cfg.remove("thinkingConfig");
+            }
         }
-        (status, payload) = post_gemini_request(&client, api_key, GEMINI_FALLBACK_MODEL, &fallback_body).await?;
-    }
 
-    if !status.is_success() {
-        let msg = payload
-            .pointer("/error/message")
+        let resp = match post_gemini_request(&client, api_key, model, &attempt_body).await {
+            Ok(v) => v,
+            Err(net_err) => {
+                last_error = Some(net_err);
+                continue;
+            }
+        };
+        let (mut status, mut payload) = resp;
+
+        // If the model rejects responseSchema or thinkingConfig (HTTP 400), retry the same model once with bare responseMimeType JSON.
+        if should_retry_without_schema(status.as_u16()) {
+            let mut stripped_body = body.clone();
+            if let Some(cfg) = stripped_body.get_mut("generationConfig").and_then(|v| v.as_object_mut()) {
+                cfg.remove("thinkingConfig");
+                cfg.remove("responseSchema");
+                cfg.remove("responseJsonSchema");
+                cfg.insert("responseMimeType".into(), json!("application/json"));
+            }
+            if let Ok(retried) = post_gemini_request(&client, api_key, model, &stripped_body).await {
+                status = retried.0;
+                payload = retried.1;
+            }
+        }
+
+        if should_abort_gemini_cascade(status.as_u16()) {
+            let msg = payload
+                .pointer("/error/message")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Clave API no válida o sin permisos.");
+            return Err(format!("Clave de Google Gemini inválida o sin permisos (HTTP {}): {}", status.as_u16(), msg.replace(api_key, "[clave]")));
+        }
+
+        if !status.is_success() {
+            let msg = payload
+                .pointer("/error/message")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Error al procesar la solicitud.");
+            last_error = Some(format!("Servicio no disponible en {model} (HTTP {}): {}", status.as_u16(), msg.replace(api_key, "[clave]")));
+            continue;
+        }
+
+        let finish_reason = payload
+            .pointer("/candidates/0/finishReason")
+            .or_else(|| payload.pointer("/promptFeedback/blockReason"))
             .and_then(|v| v.as_str())
-            .unwrap_or("Error al procesar la solicitud.");
-        return Err(format!("Servicio no disponible (HTTP {}): {}", status.as_u16(), msg.replace(api_key, "[clave]")));
+            .unwrap_or("sin contenido");
+
+        let Some(text) = collect_candidate_text(&payload) else {
+            last_error = Some(if finish_reason == "MAX_TOKENS" {
+                "La respuesta superó el límite de salida. Prueba con una imagen o fragmento más concreto.".to_string()
+            } else {
+                format!("El análisis con {model} no devolvió contenido utilizable ({finish_reason}).")
+            });
+            continue;
+        };
+
+        match extract_json_payload(&text) {
+            Ok(parsed) => return Ok(parsed),
+            Err(err) => {
+                last_error = Some(if finish_reason == "MAX_TOKENS" {
+                    "La respuesta quedó incompleta (MAX_TOKENS). Intenta con una imagen más nítida o dividida.".to_string()
+                } else {
+                    err
+                });
+                continue;
+            }
+        }
     }
 
-    let finish_reason = payload
-        .pointer("/candidates/0/finishReason")
-        .or_else(|| payload.pointer("/promptFeedback/blockReason"))
-        .and_then(|v| v.as_str())
-        .unwrap_or("sin contenido");
-
-    let text = collect_candidate_text(&payload).ok_or_else(|| {
-        if finish_reason == "MAX_TOKENS" {
-            "La respuesta superó el límite de salida. Prueba con una imagen o fragmento más concreto.".to_string()
-        } else {
-            format!("El análisis no devolvió contenido utilizable ({finish_reason}).")
-        }
-    })?;
-
-    extract_json_payload(&text).map_err(|err| {
-        if finish_reason == "MAX_TOKENS" {
-            "La respuesta quedó incompleta (MAX_TOKENS). Intenta con una imagen más nítida o dividida.".to_string()
-        } else {
-            err
-        }
-    })
+    Err(last_error.unwrap_or_else(|| "No se pudo completar el análisis con ninguno de los modelos de respaldo.".into()))
 }
 
 #[tauri::command]
@@ -369,15 +481,16 @@ pub async fn west_ai_parse_schedule_image(
              }}\n\
            ]\n\
          }}\n\
-         Reglas estrictas:\n\
-         - day: número entero 0=Lunes, 1=Martes, 2=Miércoles, 3=Jueves, 4=Viernes, 5=Sábado, 6=Domingo.\n\
-         - startTime y endTime: SIEMPRE formato 24h HH:MM (dos dígitos). Convierte horarios de 12 horas (ej. \"1:30 PM\" -> \"13:30\", \"12:15 PM\" -> \"12:15\", \"12:00 AM\" -> \"00:00\"). Asegúrate de que endTime > startTime.\n\
-         - Inspecciona primero los encabezados de los días y las etiquetas/franjas horarias de filas. Si una celda abarca varias horas combinadas, cubre toda la duración real.\n\
-         - Si una clase se repite varios días, crea un objeto separado por día manteniendo exactamente el mismo nombre y color del curso.\n\
-         - Omite recreos, almuerzos, encabezados, celdas vacías y texto ilegible. No inventes ni completes clases que no estén visibles.\n\
-         - Separa el nombre limpio de la materia (title / detectedCourses.name) de su docente (teacher), código (code) y aula/modalidad (room).\n\
-         - En detectedCourses lista los cursos distintos realmente visibles en la imagen; si alguno corresponde sin ambigüedad a un curso existente del usuario, reutiliza exactamente su nombre en courseName y title.\n\
-         - Usa colores distintos y agradables de esta paleta por materia: #5468d4, #e07a5f, #2a9d8f, #d97706, #8b5cf6, #ec4899, #0ea5e9, #10b981.\n\
+         Reglas estrictas:\\n\\
+         - day: número entero 0=Lunes, 1=Martes, 2=Miércoles, 3=Jueves, 4=Viernes, 5=Sábado, 6=Domingo.\\n\\
+         - Si las columnas usan abreviaturas (L/M/X/J/V/S, Lu/Ma/Mi/Ju/Vi, Mon/Tue/Wed/Thu/Fri), tradúcelas exactamente a su día 0..6.\\n\\
+         - startTime y endTime: SIEMPRE formato 24h HH:MM (dos dígitos). Convierte horarios de 12 horas (ej. \"1:30 PM\" -> \"13:30\", \"12:15 PM\" -> \"12:15\", \"12:00 AM\" -> \"00:00\"). Asegúrate de que endTime > startTime.\\n\\
+         - Inspecciona primero los encabezados de los días y las etiquetas/franjas horarias de filas. Si una celda abarca varias horas combinadas, cubre toda la duración real.\\n\\
+         - Si una clase se repite varios días, crea un objeto separado por día manteniendo exactamente el mismo nombre y color del curso.\\n\\
+         - Omite recreos, almuerzos vacíos, encabezados y celdas vacías. Nunca inventes ni completes clases donde no hay texto.\\n\\
+         - Separa el nombre limpio de la materia (title / detectedCourses.name) de su docente (teacher), código (code) y aula/modalidad (room).\\n\\
+         - En detectedCourses lista los cursos distintos realmente visibles en la imagen; si alguno equivale a un curso existente del usuario (aunque cambien acentos, números romanos o códigos, p. ej. 'Matemática II' ↔ 'Matemáticas 2'), reutiliza exactamente ese nombre en courseName.\\n\\
+         - Usa colores distintos y agradables de esta paleta por materia: #5468d4, #e07a5f, #2a9d8f, #d97706, #8b5cf6, #ec4899, #0ea5e9, #10b981.\\n\\
          - Cursos existentes del usuario para vincular (courseName): {courses_hint}."
     );
 
@@ -390,40 +503,40 @@ pub async fn west_ai_parse_schedule_image(
             ]
         }],
         "generationConfig": {
-            "maxOutputTokens": 8192,
+            "maxOutputTokens": 6144,
             "responseMimeType": "application/json",
-            "responseJsonSchema": {
-                "type": "object",
+            "responseSchema": {
+                "type": "OBJECT",
                 "required": ["name", "detectedCourses", "blocks"],
                 "properties": {
-                    "name": { "type": "string" },
+                    "name": { "type": "STRING" },
                     "detectedCourses": {
-                        "type": "array",
+                        "type": "ARRAY",
                         "items": {
-                            "type": "object",
+                            "type": "OBJECT",
                             "required": ["name", "color"],
                             "properties": {
-                                "name": { "type": "string" },
-                                "code": { "type": "string" },
-                                "teacher": { "type": "string" },
-                                "color": { "type": "string" }
+                                "name": { "type": "STRING" },
+                                "code": { "type": "STRING" },
+                                "teacher": { "type": "STRING" },
+                                "color": { "type": "STRING" }
                             }
                         }
                     },
                     "blocks": {
-                        "type": "array",
+                        "type": "ARRAY",
                         "items": {
-                            "type": "object",
+                            "type": "OBJECT",
                             "required": ["title", "day", "startTime", "endTime", "courseName", "room", "color"],
                             "properties": {
-                                "title": { "type": "string" },
-                                "day": { "type": "integer", "minimum": 0, "maximum": 6 },
-                                "startTime": { "type": "string", "description": "HH:MM, formato 24 horas" },
-                                "endTime": { "type": "string", "description": "HH:MM, posterior a startTime" },
-                                "courseName": { "type": "string" },
-                                "room": { "type": "string" },
-                                "teacher": { "type": "string" },
-                                "color": { "type": "string" }
+                                "title": { "type": "STRING" },
+                                "day": { "type": "INTEGER" },
+                                "startTime": { "type": "STRING" },
+                                "endTime": { "type": "STRING" },
+                                "courseName": { "type": "STRING" },
+                                "room": { "type": "STRING" },
+                                "teacher": { "type": "STRING" },
+                                "color": { "type": "STRING" }
                             }
                         }
                     }
@@ -713,5 +826,23 @@ mod tests {
         let (mime, b64) = strip_data_url_prefix("data:image/png;base64,AAAA", "image/jpeg");
         assert_eq!(mime, "image/png");
         assert_eq!(b64, "AAAA");
+    }
+
+    #[test]
+    fn repairs_truncated_schedule_json_and_handles_http_fallback_rules() {
+        let truncated = r#"{"name":"Ciclo II","blocks":[{"title":"Física I","day":0,"startTime":"08:00","endTime":"10:00"},{"title":"Química","day":1,"startTime":"10:00","endTime":"11:3"#;
+        let recovered = extract_json_payload(truncated).expect("Should recover valid prefix block");
+        assert_eq!(recovered["name"], "Ciclo II");
+        assert_eq!(recovered["blocks"].as_array().unwrap().len(), 1);
+        assert_eq!(recovered["blocks"][0]["title"], "Física I");
+
+        assert!(!should_abort_gemini_cascade(400));
+        assert!(!should_abort_gemini_cascade(404));
+        assert!(!should_abort_gemini_cascade(429));
+        assert!(!should_abort_gemini_cascade(503));
+        assert!(should_abort_gemini_cascade(401));
+        assert!(should_abort_gemini_cascade(403));
+        assert!(should_retry_without_schema(400));
+        assert!(!should_retry_without_schema(429));
     }
 }

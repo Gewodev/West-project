@@ -108,11 +108,26 @@ export function cleanMetadataTitle(raw: string): string {
     .replace(/\.(?:mp3|flac|m4a|wav|ogg|opus|aac|webm)$/i, '')
     .replace(/^\s*\d{1,2}\s*[.\-–—]\s+/, '')
     .replace(
-      /\s*[([][^)\]]*(?:official|oficial|music video|video\s*(?:oficial|clip|musical|lyric)?|lyrics?|letra|audio|visualizer|hd|4k|hq|mv|remaster(?:ed)?|explicit|radio edit)[^)\]]*[)\]]/gi,
+      /\s*[([][^)\]]*(?:official|oficial|music video|video\s*(?:oficial|clip|musical|lyric)?|lyrics?|letra|audio|visualizer|visualiser|hd|4k|hq|mv|remaster(?:ed)?|explicit|radio edit)[^)\]]*[)\]]/gi,
       ''
     )
+    .replace(/\s+-\s*(?:remaster(?:ed)?(?:\s*\d{4})?|explicit|radio edit|single version)\s*$/i, '')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+export function stripFeaturingForSearch(raw: string): string {
+  return cleanMetadataTitle(raw)
+    .replace(/\s*[([](?:feat\.?|ft\.?|featuring|with|con|prod\.?)\s+[^)\]]*[)\]]/gi, '')
+    .replace(/\s+(?:feat\.?|ft\.?|featuring)\s+.+$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function primaryArtistName(raw?: string | null): string {
+  const clean = cleanArtistName(raw);
+  if (!clean || isJunkUploaderArtist(clean)) return '';
+  return clean.split(/\s*(?:,|;|&|\b(?:feat\.?|ft\.?|with|con)\b|\s+[x×]\s+)\s*/i)[0]?.trim() || clean;
 }
 
 export function extractArtistAndTitleFromYouTube(
@@ -312,13 +327,16 @@ function scoreCatalogMatchDetailed(
 
   const nt = musicText(cleanMetadataTitle(wantTitle));
   const ct = musicText(cleanMetadataTitle(candTitle));
+  const ntBase = musicText(stripFeaturingForSearch(wantTitle));
+  const ctBase = musicText(stripFeaturingForSearch(candTitle));
   const tSim = Math.max(
     tokenOverlap(nt, ct),
+    tokenOverlap(ntBase, ctBase),
     tokenOverlap(musicText(wantTitle), musicText(candTitle)),
-    normalizedLevenshteinSim(nt, ct) * 0.96
+    normalizedLevenshteinSim(ntBase || nt, ctBase || ct) * 0.96
   );
   const hasKnownArtist = Boolean(wantArtist && !isJunkUploaderArtist(wantArtist));
-  const aSim = hasKnownArtist ? artistSimilarity(wantArtist, candArtist) : 0;
+  const aSim = hasKnownArtist ? Math.max(artistSimilarity(wantArtist, candArtist), artistSimilarity(primaryArtistName(wantArtist), primaryArtistName(candArtist)) * 0.94) : 0;
   const lyricsVerified = lyricsMatchRatio >= 0.30;
   const lyricsBonus = lyricsVerified ? 35 : 0;
 
@@ -327,8 +345,9 @@ function scoreCatalogMatchDetailed(
     let durScore = 0;
     if (wantDur > 15 && candDur > 15) {
       const diff = Math.abs(wantDur - candDur);
-      if (diff > 6 && !lyricsVerified) return { score: 0, titleSim: tSim, artistSim: aSim, sameArtist: true, lyricsVerified };
-      durScore = diff <= 3 ? 36 : diff <= 6 ? 22 : 10;
+      const maxDurDiff = aSim >= 0.65 && tSim >= 0.80 ? 18 : 8;
+      if (diff > maxDurDiff && !lyricsVerified) return { score: 0, titleSim: tSim, artistSim: aSim, sameArtist: true, lyricsVerified };
+      durScore = diff <= 3 ? 36 : diff <= 8 ? 24 : diff <= 18 ? 12 : 8;
     }
     const rankBonus = Math.max(0, 10 - rankIndex * 2);
     const total = tSim * 58 + aSim * 30 + durScore + rankBonus + lyricsBonus;
@@ -486,10 +505,17 @@ export async function lookupTrackMetadataOnline(
   signal?: AbortSignal,
   options?: { deep?: boolean; existingLyrics?: string; isLocalPersonal?: boolean; artworkOnly?: boolean }
 ): Promise<OnlineTrackMatch | null> {
-  const cleanT = cleanMetadataTitle(rawTitle);
+  let cleanT = cleanMetadataTitle(rawTitle);
   if (!cleanT || cleanT.length < 2) return null;
   const cleanedArtist = cleanArtistName(rawArtist);
-  const knownArtist = cleanedArtist && !isJunkUploaderArtist(cleanedArtist) ? cleanedArtist : '';
+  let knownArtist = cleanedArtist && !isJunkUploaderArtist(cleanedArtist) ? cleanedArtist : '';
+  if (!knownArtist) {
+    const parsed = splitArtistTitle(cleanT);
+    if (parsed.artist && parsed.title && !isJunkUploaderArtist(parsed.artist)) {
+      knownArtist = cleanArtistName(parsed.artist);
+      cleanT = cleanMetadataTitle(parsed.title) || parsed.title;
+    }
+  }
   const wantDur = Number(duration) || 0;
   const existingLyrics = options?.existingLyrics;
   const hasLyrics = Boolean(existingLyrics && extractLyricWordSet(existingLyrics).size >= 6);
@@ -507,6 +533,29 @@ export async function lookupTrackMetadataOnline(
     signal,
     options?.artworkOnly
   );
+
+  const bestInitialSame = allCandidates.filter(c => c.sameArtist).reduce((m, c) => Math.max(m, c.score), 0);
+  const baseTitle = stripFeaturingForSearch(cleanT);
+  const leadArtist = primaryArtistName(knownArtist);
+  if (
+    bestInitialSame < 76 &&
+    knownArtist &&
+    (baseTitle !== cleanT || (leadArtist && leadArtist !== knownArtist)) &&
+    !signal?.aborted
+  ) {
+    const cleanPass = await queryMetadataProviders(
+      baseTitle || cleanT,
+      leadArtist || knownArtist,
+      cleanT,
+      knownArtist,
+      wantDur,
+      deep,
+      existingLyrics,
+      signal,
+      options?.artworkOnly
+    );
+    allCandidates.push(...cleanPass);
+  }
 
   // In deep normalization mode, if knownArtist gave weak/no match or lyrics exist, also query by title alone
   // so misspelled artists or wrong YouTube uploader channels can be corrected via consensus + duration/lyrics.
@@ -734,25 +783,51 @@ export function getCachedOfficialArtwork(
  * Resolves high-resolution official square album art (Spotify oEmbed -> Deezer cover_xl -> Apple Music 1000x1000).
  * Cached in memory & localStorage so Discover grids and library views upgrade YouTube thumbnails without redundant hits.
  */
+export function upgradeGoogleArtworkUrl(url?: string | null): string | null {
+  if (!url) return null;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:' || parsed.hostname !== 'lh3.googleusercontent.com') return null;
+    if (/=w\d+-h\d+/i.test(url)) {
+      return url.replace(/=w\d+-h\d+[^/\s]*/i, '=w600-h600-l90-rj');
+    }
+    return url;
+  } catch {
+    return null;
+  }
+}
+
 export async function resolveOfficialArtwork(
   rawTitle: string,
   rawArtist?: string,
   duration?: number,
   signal?: AbortSignal,
-  spotifyUrl?: string
+  spotifyUrl?: string,
+  options?: { bypassCache?: boolean; coverHint?: string }
 ): Promise<string | null> {
   ensureArtworkStorageLoaded();
-  const cleanT = cleanMetadataTitle(rawTitle);
+  let cleanT = cleanMetadataTitle(rawTitle);
   const cleanA = cleanArtistName(rawArtist);
-  const validA = cleanA && !isJunkUploaderArtist(cleanA) ? cleanA : '';
+  let validA = cleanA && !isJunkUploaderArtist(cleanA) ? cleanA : '';
+  if (!validA && cleanT) {
+    const split = splitArtistTitle(cleanT);
+    if (split.artist && split.title && !isJunkUploaderArtist(split.artist)) {
+      validA = split.artist;
+      cleanT = split.title;
+    }
+  }
   if (!cleanT || cleanT.length < 2) return null;
   const spotifyId = spotifyUrl?.match(/^https:\/\/open\.spotify\.com\/track\/([a-zA-Z0-9]+)/i)?.[1];
-  const cacheKey = artworkCacheKey(rawTitle, rawArtist, duration, spotifyUrl);
+  const cacheKey = artworkCacheKey(cleanT, validA || rawArtist, duration, spotifyUrl);
   if (!cacheKey) return null;
   if (signal?.aborted) return null;
-  if (artworkMemCache.has(cacheKey)) return artworkMemCache.get(cacheKey) ?? null;
-  if (!validA && (!duration || duration <= 15) && !spotifyId) return null;
-  const pending = artworkInFlight.get(cacheKey);
+  if (!options?.bypassCache && artworkMemCache.has(cacheKey)) {
+    return artworkMemCache.get(cacheKey) ?? null;
+  }
+  if (!validA && (!duration || duration <= 15) && !spotifyId) {
+    return upgradeGoogleArtworkUrl(options?.coverHint);
+  }
+  const pending = options?.bypassCache ? undefined : artworkInFlight.get(cacheKey);
   if (pending) return pending.then(url => signal?.aborted ? null : url);
 
   const task = (async (): Promise<string | null> => {
@@ -775,21 +850,26 @@ export async function resolveOfficialArtwork(
         } catch { /* fallback to Deezer / iTunes */ }
       }
 
-      const hit = await lookupTrackMetadataOnline(cleanT, validA, duration, undefined, { artworkOnly: true });
-      const url = hit?.coverUrl || null;
+      const hit = await lookupTrackMetadataOnline(cleanT, validA, duration, undefined, {
+        artworkOnly: true,
+        deep: Boolean(options?.bypassCache),
+      });
+      const url = hit?.coverUrl || upgradeGoogleArtworkUrl(options?.coverHint) || null;
       if (url) {
         artworkMemCache.set(cacheKey, url);
         persistArtworkCacheEntry(cacheKey, url);
       }
       return url;
     } catch {
-      return null;
+      return upgradeGoogleArtworkUrl(options?.coverHint);
     } finally {
       artworkInFlight.delete(cacheKey);
     }
   })();
 
-  artworkInFlight.set(cacheKey, task);
+  if (!options?.bypassCache) {
+    artworkInFlight.set(cacheKey, task);
+  }
   return task.then(url => signal?.aborted ? null : url);
 }
 

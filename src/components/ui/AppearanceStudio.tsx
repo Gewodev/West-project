@@ -11,6 +11,7 @@ import WorkspaceAppearance from './WorkspaceAppearance';
 import BackgroundMotionControls from './BackgroundMotionControls';
 import WestColorPicker from './WestColorPicker';
 import WestSelect from './WestSelect';
+import PerformanceSettings from './PerformanceSettings';
 
 interface ThemeCardSpec {
   id: Settings['theme'];
@@ -1069,6 +1070,7 @@ export default function AppearanceStudio() {
       </section>
 
       {/* Navegación y barra lateral */}
+      <PerformanceSettings />
       <section className="bento-card" data-settings-title="Barra lateral" style={{ padding: '18px 20px', border: '1px solid var(--border-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 14, flexWrap: 'wrap' }}>
         <div style={{ minWidth: 0 }}>
           <div style={{ fontSize: 13.5, fontWeight: 620, color: 'var(--ink)' }}>Barra lateral compacta</div>

@@ -123,7 +123,8 @@ const LyricLine = memo(function LyricLine({
   const wordClusters = useMemo(() => {
     if (!isActive || highlightMode === 'phrase') return null;
     if (highlightMode === 'word') {
-      const pieces = alignRenderTokens(text, words) || (text.match(/\S+\s*/g) || [text]).map(t => ({ text: t }));
+      const pieces = alignRenderTokens(text, words);
+      if (!pieces) return null;
       // Keep multi-syllable words ("e" + "nough") together so lines never break mid-word.
       const clusters: RenderToken[][] = [];
       let current: RenderToken[] = [];
@@ -563,7 +564,7 @@ function LyricsPanel({
   const seekDuration = a.musicDuration || duration;
   const isPlaying = videoPlayback ? videoPlayback.playing : a.isPlayingMusic;
   const lookupIdentity = useRef('');
-  const fetchedDurationRef = useRef<{ identity: string; duration: number; hasSynced: boolean; retry: number }>({
+  const fetchedDurationRef = useRef<{ identity: string; duration: number; recordingDuration?: number; hasSynced: boolean; retry: number }>({
     identity: '',
     duration: 0,
     hasSynced: false,
@@ -612,9 +613,12 @@ function LyricsPanel({
       retryTrack.current !== track.id &&
       prevFetch.hasSynced &&
       !(prevFetch.duration <= 0 && duration > 15) &&
-      Math.abs(prevFetch.duration - duration) <= 2;
+      (!duration || Math.abs((prevFetch.recordingDuration || prevFetch.duration) - duration) <= 2);
     if (isDurationRefineOnly) {
       return;
+    }
+    if (!changed && duration > 0 && prevFetch.recordingDuration && Math.abs(prevFetch.recordingDuration - duration) > 2) {
+      setLyrics(value => value?.isOverride ? value : null);
     }
     const controller = new AbortController();
     setBusy(changed);
@@ -632,6 +636,7 @@ function LyricsPanel({
           fetchedDurationRef.current = {
             identity,
             duration,
+            recordingDuration: value?.recordingDuration,
             hasSynced: Boolean(value?.lines?.length),
             retry,
           };
@@ -775,7 +780,8 @@ function LyricsPanel({
       let clamped: number;
       if (hasDirectTime && cache.wordTimings) {
         const { start, end } = cache.wordTimings[i];
-        clamped = Math.max(0, Math.min(1, ((adjustedSeconds as number) - start) / Math.max(0.06, end - start)));
+        clamped = end <= start ? Number((adjustedSeconds as number) >= start)
+          : Math.max(0, Math.min(1, ((adjustedSeconds as number) - start) / (end - start)));
       } else {
         const startW = cache.cumWeights[i];
         const endW = i + 1 < total ? cache.cumWeights[i + 1] : cache.totalWeight;
@@ -1206,7 +1212,7 @@ function LyricsPanel({
                   showTranslation={showSplitTranslation}
                   time={line.time}
                   state={state}
-                  highlightMode={highlightMode}
+                  highlightMode={line.words?.length ? highlightMode : 'phrase'}
                   distance={effectiveRef < 0 ? i : Math.abs(i - effectiveRef)}
                   disabled={!seekDuration}
                   onSeek={handleSeekLine}

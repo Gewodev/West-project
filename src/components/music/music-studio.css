@@ -469,6 +469,15 @@
 .music-showcase-actions{display:inline-flex;align-items:center;gap:2px;flex-shrink:0}
 .music-showcase-actions button{padding:4px!important}
 
+@property --aura-primary { syntax: '<color>'; inherits: true; initial-value: #1c2432; }
+@property --aura-secondary { syntax: '<color>'; inherits: true; initial-value: #111822; }
+@property --aura-tertiary { syntax: '<color>'; inherits: true; initial-value: #1a2130; }
+@property --aura-quaternary { syntax: '<color>'; inherits: true; initial-value: #101620; }
+@property --aura-highlight { syntax: '<color>'; inherits: true; initial-value: #2d384c; }
+@property --aura-surface { syntax: '<color>'; inherits: true; initial-value: #06070a; }
+@property --album-surface { syntax: '<color>'; inherits: true; initial-value: #06070a; }
+@property --album-accent { syntax: '<color>'; inherits: true; initial-value: #8aa4d6; }
+
 /* ── Edge-to-Edge Living Symbiote Aura Fullscreen Listening Room ── */
 .music-listening-room.quiet-room[role=dialog]{
   position:fixed!important;
@@ -480,6 +489,7 @@
   z-index:10000!important;
   background:#06070a!important;
   overflow:hidden!important;
+  transition:background-color 620ms cubic-bezier(0.22,1,0.36,1), --album-surface 620ms cubic-bezier(0.22,1,0.36,1), --album-accent 620ms cubic-bezier(0.22,1,0.36,1), --aura-primary 620ms cubic-bezier(0.22,1,0.36,1), --aura-secondary 620ms cubic-bezier(0.22,1,0.36,1), --aura-tertiary 620ms cubic-bezier(0.22,1,0.36,1), --aura-quaternary 620ms cubic-bezier(0.22,1,0.36,1), --aura-highlight 620ms cubic-bezier(0.22,1,0.36,1), --aura-surface 620ms cubic-bezier(0.22,1,0.36,1);
 }
 .symbiote-aura-stage{
   position:fixed!important;
@@ -489,9 +499,10 @@
   z-index:-1!important;
   overflow:hidden!important;
   pointer-events:none!important;
+  contain:strict;
   background:radial-gradient(ellipse at 24% 32%,var(--aura-primary),transparent 66%),
     radial-gradient(ellipse at 78% 74%,var(--aura-secondary),transparent 62%),var(--aura-surface);
-  transition:--aura-primary 3.4s ease-in-out, --aura-secondary 3.4s ease-in-out, --aura-tertiary 3.4s ease-in-out, --aura-quaternary 3.4s ease-in-out, --aura-highlight 3.4s ease-in-out, --aura-surface 3.4s ease-in-out;
+  transition:--aura-primary 620ms cubic-bezier(0.22,1,0.36,1), --aura-secondary 620ms cubic-bezier(0.22,1,0.36,1), --aura-tertiary 620ms cubic-bezier(0.22,1,0.36,1), --aura-quaternary 620ms cubic-bezier(0.22,1,0.36,1), --aura-highlight 620ms cubic-bezier(0.22,1,0.36,1), --aura-surface 620ms cubic-bezier(0.22,1,0.36,1), background-color 560ms ease;
 }
 .symbiote-aura-canvas{
   position:absolute;
@@ -499,12 +510,12 @@
   width:108%;
   height:108%;
   display:block;
-  opacity:0.58;
-  filter:saturate(1.36) contrast(1.06) brightness(0.78);
+  opacity:0.56;
+  filter:saturate(1.26) contrast(1.04) brightness(0.76);
   image-rendering:auto;
   transform:translate3d(0,0,0);
   contain:strict;
-  animation:west-cover-drift 36s ease-in-out infinite alternate paused;
+  animation:west-cover-drift 38s ease-in-out infinite alternate paused;
 }
 .symbiote-aura-stage[data-moving=true] .symbiote-aura-canvas{animation-play-state:running}
 @keyframes west-cover-drift{from{transform:translate3d(0,0,0) scale(1)}to{transform:translate3d(2%,-1%,0) scale(1.07)}}
@@ -540,6 +551,7 @@
   gap:22px!important;
   width:100%!important;
   min-width:0!important;
+  contain:layout style;
 }
 .quiet-room-cover-stage{
   position:relative;
@@ -633,9 +645,9 @@
   border:1px solid rgba(255,255,255,0.16)!important;
   outline:none!important;
   box-shadow:inset 0 1px 0 rgba(255,255,255,0.14), 0 8px 22px rgba(0,0,0,0.3)!important;
-  backdrop-filter:blur(18px) saturate(1.32);
-  -webkit-backdrop-filter:blur(18px) saturate(1.32);
-  background:rgba(12,15,22,0.68);
+  backdrop-filter:blur(10px) saturate(1.18);
+  -webkit-backdrop-filter:blur(10px) saturate(1.18);
+  background:rgba(12,15,22,0.72);
   color:rgba(255,255,255,0.94);
   font:570 12px/1 var(--font-primary);
   cursor:pointer;
@@ -661,9 +673,9 @@
   border:1px solid rgba(255,255,255,0.16)!important;
   outline:none!important;
   box-shadow:inset 0 1px 0 rgba(255,255,255,0.14), 0 8px 22px rgba(0,0,0,0.3)!important;
-  backdrop-filter:blur(18px) saturate(1.32);
-  -webkit-backdrop-filter:blur(18px) saturate(1.32);
-  background:rgba(12,15,22,0.68);
+  backdrop-filter:blur(10px) saturate(1.18);
+  -webkit-backdrop-filter:blur(10px) saturate(1.18);
+  background:rgba(12,15,22,0.72);
   color:rgba(255,255,255,0.9);
   display:grid;
   place-items:center;
@@ -688,9 +700,9 @@
   border:1px solid rgba(255,255,255,0.16)!important;
   outline:none!important;
   box-shadow:inset 0 1px 0 rgba(255,255,255,0.14), 0 8px 24px rgba(0,0,0,0.32)!important;
-  backdrop-filter:blur(18px) saturate(1.3);
-  -webkit-backdrop-filter:blur(18px) saturate(1.3);
-  background:rgba(12,15,22,0.68);
+  backdrop-filter:blur(10px) saturate(1.18);
+  -webkit-backdrop-filter:blur(10px) saturate(1.18);
+  background:rgba(12,15,22,0.72);
   color:rgba(255,255,255,0.94);
   display:grid;
   place-items:center;
@@ -726,9 +738,9 @@
   border-radius:999px;
   border:1px solid rgba(255,255,255,0.16);
   box-shadow:inset 0 1px 0 rgba(255,255,255,0.12), 0 8px 24px rgba(0,0,0,0.3);
-  backdrop-filter:blur(18px) saturate(1.3);
-  -webkit-backdrop-filter:blur(18px) saturate(1.3);
-  background:rgba(10,13,20,0.7);
+  backdrop-filter:blur(10px) saturate(1.18);
+  -webkit-backdrop-filter:blur(10px) saturate(1.18);
+  background:rgba(10,13,20,0.76);
   width:min(224px, 72%);
   margin-inline:auto;
 }
@@ -1151,6 +1163,7 @@
   justify-content:center;
   padding-inline:clamp(14px, 2.6vw, 38px);
   min-width:0;
+  contain:layout style;
   box-sizing:border-box;
 }
 .music-listening-room.quiet-room[role=dialog] .lyrics-plain{
@@ -1494,10 +1507,10 @@
   position: absolute;
   inset: -12%;
   pointer-events: none;
-  filter: blur(66px) saturate(1.48);
+  contain: layout style;
   transform: translate3d(0, 0, 0) scale(var(--aura-pulse, 1));
-  transition: transform 180ms ease-out, opacity 280ms ease;
-  opacity: 0.96;
+  transition: transform 220ms ease-out, opacity 280ms ease;
+  opacity: 0.94;
 }
 .symbiote-aura-stage[data-mode=reactive] .symbiote-mesh-layer {
   opacity: 0.78;
@@ -1505,57 +1518,57 @@
 .symbiote-orb {
   position: absolute;
   border-radius: 999px;
-  opacity: 0.86;
+  opacity: 0.74;
   will-change: transform;
-  animation: west-orb-drift 19s ease-in-out infinite alternate paused;
+  animation: west-orb-drift 20s ease-in-out infinite alternate paused;
 }
 .symbiote-orb.orb-c,
 .symbiote-orb.orb-d {
   mix-blend-mode: screen;
-  opacity: 0.78;
+  opacity: 0.56;
 }
 .symbiote-aura-stage[data-moving=true] .symbiote-orb {
   animation-play-state: running;
 }
 .symbiote-orb.orb-a {
-  width: 60vw;
-  height: 60vw;
-  max-width: 760px;
-  max-height: 760px;
-  top: -16%;
-  left: -8%;
-  background: radial-gradient(circle, var(--aura-primary) 0%, transparent 68%);
+  width: 68vw;
+  height: 68vw;
+  max-width: 840px;
+  max-height: 840px;
+  top: -20%;
+  left: -12%;
+  background: radial-gradient(circle, var(--aura-primary) 0%, color-mix(in srgb, var(--aura-primary) 68%, transparent) 28%, color-mix(in srgb, var(--aura-primary) 26%, transparent) 56%, transparent 78%);
 }
 .symbiote-orb.orb-b {
-  width: 56vw;
-  height: 56vw;
-  max-width: 700px;
-  max-height: 700px;
-  right: -10%;
-  bottom: -14%;
-  background: radial-gradient(circle, var(--aura-secondary) 0%, transparent 70%);
+  width: 64vw;
+  height: 64vw;
+  max-width: 780px;
+  max-height: 780px;
+  right: -14%;
+  bottom: -18%;
+  background: radial-gradient(circle, var(--aura-secondary) 0%, color-mix(in srgb, var(--aura-secondary) 64%, transparent) 28%, color-mix(in srgb, var(--aura-secondary) 24%, transparent) 56%, transparent 78%);
   animation-duration: 24s;
   animation-delay: -6s;
 }
 .symbiote-orb.orb-c {
-  width: 48vw;
-  height: 48vw;
-  max-width: 620px;
-  max-height: 620px;
-  top: -6%;
-  right: 4%;
-  background: radial-gradient(circle, var(--aura-tertiary) 0%, transparent 70%);
+  width: 56vw;
+  height: 56vw;
+  max-width: 700px;
+  max-height: 700px;
+  top: -10%;
+  right: 0%;
+  background: radial-gradient(circle, var(--aura-tertiary) 0%, color-mix(in srgb, var(--aura-tertiary) 58%, transparent) 26%, color-mix(in srgb, var(--aura-tertiary) 20%, transparent) 54%, transparent 76%);
   animation-duration: 21s;
   animation-delay: -11s;
 }
 .symbiote-orb.orb-d {
-  width: 46vw;
-  height: 46vw;
-  max-width: 580px;
-  max-height: 580px;
-  bottom: 4%;
-  right: 16%;
-  background: radial-gradient(circle, var(--aura-highlight, var(--aura-quaternary)) 0%, transparent 72%);
+  width: 54vw;
+  height: 54vw;
+  max-width: 660px;
+  max-height: 660px;
+  bottom: 0%;
+  right: 12%;
+  background: radial-gradient(circle, var(--aura-highlight, var(--aura-quaternary)) 0%, color-mix(in srgb, var(--aura-highlight, var(--aura-quaternary)) 54%, transparent) 26%, color-mix(in srgb, var(--aura-highlight, var(--aura-quaternary)) 18%, transparent) 54%, transparent 76%);
   animation-duration: 27s;
   animation-delay: -4s;
 }
@@ -1639,9 +1652,9 @@
   max-width: 262px;
   padding: 6px;
   border-radius: 14px;
-  background: rgba(14, 17, 26, 0.90);
-  backdrop-filter: blur(22px) saturate(1.3);
-  -webkit-backdrop-filter: blur(22px) saturate(1.3);
+  background: rgba(14, 17, 26, 0.92);
+  backdrop-filter: blur(10px) saturate(1.18);
+  -webkit-backdrop-filter: blur(10px) saturate(1.18);
   border: 1px solid rgba(255, 255, 255, 0.16);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 22px 54px rgba(0, 0, 0, 0.66);
   display: grid;
@@ -1751,7 +1764,6 @@
   height: 100%;
   object-fit: cover;
   object-position: center;
-  transform: scale(1.03);
   pointer-events: none;
   opacity: 0;
   transition: opacity 240ms cubic-bezier(0.22, 1, 0.36, 1);
@@ -1776,6 +1788,10 @@
 }
 .quiet-room-canvas-art.is-backdrop.is-hidden {
   opacity: 0;
+}
+
+.quiet-room-video-frame.is-canvas-native {
+  background: var(--album-surface);
 }
 
 .quiet-room-cover-actions {
@@ -1873,7 +1889,7 @@
     margin: 0 !important;
     padding: 0 !important;
     gap: 0 !important;
-    grid-template-columns: minmax(0, 1.04fr) minmax(0, 0.96fr) !important;
+    grid-template-columns: minmax(0, 1.12fr) minmax(0, 0.88fr) !important;
     align-items: stretch !important;
   }
   .music-listening-room.quiet-room[role=dialog][data-video=true][data-video-style=canvas] .quiet-room-video {
@@ -1881,7 +1897,7 @@
     top: 0 !important;
     bottom: 0 !important;
     left: 0 !important;
-    width: 55vw !important;
+    width: 56vw !important;
     height: 100% !important;
     margin: 0 !important;
     padding: 0 !important;
@@ -1931,7 +1947,7 @@
     left: 50%;
     width: max(100%, 177.78vh);
     height: max(100%, 56.25vw);
-    transform: translate(-50%, -50%) scale(1.20);
+    transform: translate(-50%, -50%) scale(1.36);
   }
   .music-listening-room.quiet-room[role=dialog][data-video=true][data-video-style=canvas] .quiet-room-video-hover-zone {
     position: fixed;
@@ -1992,6 +2008,11 @@
     transform: translateY(-2px);
   }
   .music-listening-room.quiet-room[role=dialog][data-video=true][data-video-style=canvas] .quiet-room-video-nav {
+    display: inline-flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    white-space: nowrap;
+    flex-shrink: 0;
     opacity: 0;
     margin-left: auto;
     align-self: flex-end;
@@ -2001,11 +2022,11 @@
     padding: 6px 8px;
     gap: 6px;
     border-radius: 999px;
-    background: color-mix(in srgb, var(--album-surface, #0c0f18) 64%, rgba(8, 10, 16, 0.72));
+    background: color-mix(in srgb, var(--album-surface, #0c0f18) 68%, rgba(8, 10, 16, 0.78));
     border: 1px solid rgba(255, 255, 255, 0.18);
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 14px 38px rgba(0, 0, 0, 0.48);
-    backdrop-filter: blur(22px) saturate(1.35);
-    -webkit-backdrop-filter: blur(22px) saturate(1.35);
+    backdrop-filter: blur(10px) saturate(1.2);
+    -webkit-backdrop-filter: blur(10px) saturate(1.2);
   }
   .music-listening-room.quiet-room[role=dialog][data-video=true][data-video-style=canvas] .quiet-room-video-hover-zone:is(:hover, :focus-within, [data-paused=true]) .quiet-room-video-nav {
     opacity: 1;
@@ -2018,7 +2039,7 @@
     grid-column: 2;
     height: 100%;
     max-height: 100%;
-    padding: clamp(46px, 6vh, 70px) clamp(20px, 2.2vw, 38px) clamp(44px, 5.5vh, 64px) clamp(28px, 2.8vw, 48px) !important;
+    padding: clamp(46px, 6vh, 70px) clamp(20px, 2.2vw, 36px) clamp(44px, 5.5vh, 64px) clamp(26px, 2.6vw, 44px) !important;
     box-sizing: border-box;
   }
   .music-listening-room.quiet-room[role=dialog][data-video=true][data-video-style=canvas] .lyrics-lines {
@@ -2067,4 +2088,39 @@
     transform: none;
     pointer-events: auto;
   }
+}
+
+/* ── Perfil Fluido (~5 GB RAM): mantiene diseño limpio y elimina composición costosa por frame ── */
+:root[data-perf-tier="fluid"] .symbiote-aura-stage {
+  transition: background-color 450ms ease, --aura-primary 480ms ease, --aura-secondary 480ms ease, --aura-surface 480ms ease !important;
+}
+:root[data-perf-tier="fluid"] .symbiote-aura-canvas {
+  animation: none !important;
+  filter: none !important;
+  opacity: 0.44;
+}
+:root[data-perf-tier="fluid"] .symbiote-orb {
+  animation: none !important;
+  will-change: auto;
+}
+:root[data-perf-tier="fluid"] .symbiote-orb.orb-c,
+:root[data-perf-tier="fluid"] .symbiote-orb.orb-d,
+:root[data-perf-tier="fluid"] .symbiote-reactive-canvas {
+  display: none !important;
+}
+:root[data-perf-tier="fluid"] .music-listening-room.quiet-room[role=dialog] .cover-pill-btn,
+:root[data-perf-tier="fluid"] .music-listening-room.quiet-room[role=dialog] .cover-icon-btn,
+:root[data-perf-tier="fluid"] .music-listening-room.quiet-room[role=dialog] .cover-transport-btn,
+:root[data-perf-tier="fluid"] .music-listening-room.quiet-room[role=dialog] .cover-overlay-volume,
+:root[data-perf-tier="fluid"] .music-listening-room.quiet-room[role=dialog] .room-close-zone .room-close,
+:root[data-perf-tier="fluid"] .music-listening-room.quiet-room[role=dialog] .quiet-room-video-nav,
+:root[data-perf-tier="fluid"] .quiet-room-ctx-menu,
+:root[data-perf-tier="fluid"] .lyrics-empty-card {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background: rgba(12, 15, 22, 0.88) !important;
+}
+:root[data-perf-tier="fluid"] .quiet-room-canvas-art.is-backdrop {
+  filter: none !important;
+  opacity: 0.28;
 }

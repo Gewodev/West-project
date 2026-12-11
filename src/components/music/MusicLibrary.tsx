@@ -1,4 +1,4 @@
-import {randomMusicQueue,recordRecentMusicPlay,sequentialContextOrder} from '../../lib/musicRadio';
+import {libraryRadioOrder,recordRecentMusicPlay,sequentialContextOrder} from '../../lib/musicRadio';
 import SongArtwork from './SongArtwork';
 import {flushSync} from 'react-dom';
 import {dailyMusicOrder} from '../../lib/dailyMusicOrder';
@@ -244,13 +244,15 @@ export default function MusicLibrary({ workspaceId = 'default',favoritesOnly=fal
             return;
         }
         const useShuffle = a.shuffleMode;
-        const target = startTrack || (useShuffle ? eligible[Math.floor(Math.random() * eligible.length)] : eligible[0]);
+        const order = useShuffle ? libraryRadioOrder(eligible, null, a.trackHistory, a.playCounts, a.settings.musicOffline) : [];
+        const target = startTrack || (useShuffle ? eligible.find(track => track.id === order[0]) || eligible[0] : eligible[0]);
         if (!canPlayTrack(target, a.settings.musicOffline)) {
             toast('Esta grabación no está disponible para reproducir.');
             return;
         }
-        const ids = (favoritesOnly ? eligible : baseLibrary.filter(track => canPlayTrack(track, a.settings.musicOffline)))
-            .map(track => track.id);
+        const context = favoritesOnly ? tracks : baseLibrary;
+        const ids = context.map(track => track.id);
+        const validIds = context.filter(track => canPlayTrack(track, a.settings.musicOffline)).map(track => track.id);
         const sameScope = favoritesOnly
             ? a.queueSource?.name === scopeName && a.queueSource.pool.length === ids.length &&
               a.queueSource.pool.every(id => ids.includes(id))
@@ -260,7 +262,9 @@ export default function MusicLibrary({ workspaceId = 'default',favoritesOnly=fal
             return;
         }
         recordRecentMusicPlay(target.id);
-        const nextQueue = useShuffle ? randomMusicQueue(ids, [target.id]) : sequentialContextOrder(ids, target.id, a.repeatMode === 'all');
+        const nextQueue = useShuffle
+            ? libraryRadioOrder(context, target.id, a.trackHistory, a.playCounts, a.settings.musicOffline)
+            : sequentialContextOrder(validIds, target.id, a.repeatMode === 'all');
         flushSync(() => {
             a.setQueueSource(favoritesOnly ? { pool: ids, name: scopeName } : null);
             a.resetMusicCycle([target.id]);

@@ -1,6 +1,7 @@
 import {musicConnection} from '../../lib/musicNetwork';
 import { resolveCrossPlatformLinks } from '../../lib/musicServers';
 import { useSpotifyAccount } from '../../lib/spotifyAccount';
+import { SpotifyBrandMark } from './SpotifyAccountSettings';
 import { SmoothArtworkImage } from './SongArtwork';
 import {invoke} from '@tauri-apps/api/core';
 import {openUrl} from '@tauri-apps/plugin-opener';
@@ -19,13 +20,13 @@ import {useAppSlice} from '../../store/AppContext';
 import {validateUrl,isTauri,type YouTubeMetadata,type YouTubePlaylist} from '../../lib/musicApi';
 import toast from 'react-hot-toast';
 import './music-downloads.css';
-const isVideoLink=(value:string)=>/^(?:https?:\/\/|spotify:track:|(?:www\.|music\.|m\.)?youtube\.com\/|youtu\.be\/|open\.spotify\.com\/|spotify\.link\/|(?:www\.)?deezer\.com\/)/i.test(value);
+const isVideoLink=(value:string)=>/^(?:https?:\/\/|spotify:(?:track|album|playlist):|(?:www\.|music\.|m\.)?youtube\.com\/|youtu\.be\/|open\.spotify\.com\/|spotify\.link\/|(?:www\.)?deezer\.com\/)/i.test(value);
 const target=(item:YouTubeMetadata)=>item.webpage_url||(/^https?:/.test(item.url||'')?item.url:'')||(/^[A-Za-z0-9_-]{11}$/.test(item.id)?'https://www.youtube.com/watch?v='+item.id:'');
 const clock=(seconds:number)=>{const total=Math.max(0,Math.round(seconds||0));return Math.floor(total/60)+':'+String(total%60).padStart(2,'0');};
 const KIND_LABEL:Record<string,string>={playlist:'Lista',album:'Álbum',artist:'Artista'};
 const KIND_ICON:Record<string,React.ReactNode>={playlist:<ListMusic size={18}/>,album:<Album size={18}/>,artist:<User size={18}/>};
-export default function MusicLinkImport(){
-  const a=useAppSlice(['addToDownloadQueue','addTrack','updateTrack','addPlaylist','updatePlaylist','playlists','tracks','downloadQueue','playTrack','settings']),[collection,setCollection]=useState<YouTubePlaylist|null>(null),[listName,setListName]=useState(''),[token,setToken]=useState(''),[progress,setProgress]=useState(''),[previewPage,setPreviewPage]=useState(0),[query,setQuery]=useState(''),[busy,setBusy]=useState(false),[items,setItems]=useState<YouTubeMetadata[]>([]),[selected,setSelected]=useState<string[]>([]),[error,setError]=useState(''),request=useRef<AbortController|null>(null);
+export default function MusicLinkImport({initialLink=''}:{initialLink?:string}){
+  const a=useAppSlice(['addToDownloadQueue','addTrack','updateTrack','addPlaylist','updatePlaylist','playlists','tracks','downloadQueue','playTrack','settings']),[collection,setCollection]=useState<YouTubePlaylist|null>(null),[listName,setListName]=useState(''),[token,setToken]=useState(''),[progress,setProgress]=useState(''),[previewPage,setPreviewPage]=useState(0),[query,setQuery]=useState(initialLink),[busy,setBusy]=useState(false),[items,setItems]=useState<YouTubeMetadata[]>([]),[selected,setSelected]=useState<string[]>([]),[error,setError]=useState(''),request=useRef<AbortController|null>(null);
   const spotifyAccount=useSpotifyAccount();
   const [catalog,setCatalog]=useState<'general'|'spotify'>('general');
   const [destination,setDestination]=useState('');
@@ -197,11 +198,11 @@ export default function MusicLinkImport(){
      <input aria-label="Buscar canción o pegar enlace" placeholder="Busca una canción, artista o pega un enlace (YouTube, Spotify, Deezer)..." value={query} onChange={e=>{reset();setQuery(e.target.value);}} maxLength={2000}/>
      {query&&<button type="button" className="music-import-clear" aria-label="Limpiar búsqueda" onClick={clear}><X size={15}/></button>}
     </div>
-    <button type="submit" className="btn-primary music-import-submit" disabled={busy||!query.trim()}>{busy?'Buscando…':isVideoLink(query.trim())?'Analizar enlace':catalog==='spotify'&&!token.trim()&&!spotifyAccount.connected?'Abrir búsqueda en Spotify':'Buscar'}</button>
+    <button type="submit" className="btn-primary music-import-submit" disabled={busy||!query.trim()}>{catalog==='spotify'&&<SpotifyBrandMark size={15}/>}{busy?'Buscando…':isVideoLink(query.trim())?'Analizar enlace':catalog==='spotify'&&!token.trim()&&!spotifyAccount.connected?'Buscar en Spotify':'Buscar'}</button>
    </form>
    <div className="music-import-catalog">
     <WestSelect compact ariaLabel="Catálogo de búsqueda" value={catalog} options={[{value:'general',label:'Catálogo general'},{value:'spotify',label:'Spotify'}]} onChange={value=>{reset();setCatalog(value==='spotify'?'spotify':'general');if(value!=='spotify')setToken('');}}/>
-    {catalog==='spotify'&&<label className="music-import-token"><span>{spotifyAccount.connected?'Token opcional (sesión OAuth conectada)':'Token de acceso de Spotify'}</span><input className="input-base" type="password" autoComplete="off" maxLength={4096} value={token} onChange={event=>setToken(event.target.value)} placeholder={spotifyAccount.connected?`Conectado como ${spotifyAccount.displayName || 'Spotify'}`:'Solo para esta sesión'}/></label>}
+    {catalog==='spotify'&&<label className="music-import-token"><span style={{display:'inline-flex',alignItems:'center',gap:6}}><SpotifyBrandMark size={13}/>{spotifyAccount.connected?'Token opcional (sesión OAuth conectada)':'Token de acceso de Spotify'}</span><input className="input-base" type="password" autoComplete="off" maxLength={4096} value={token} onChange={event=>setToken(event.target.value)} placeholder={spotifyAccount.connected?`Conectado como ${spotifyAccount.displayName || 'Spotify'}`:'Solo para esta sesión'}/></label>}
    </div>
    {busy&&<div className="music-import-progress" role="status"><span className="music-import-spinner" aria-hidden="true"/>{progress||'Consultando catálogo descargable…'}<button className="btn-ghost" onClick={reset}>Cancelar</button></div>}
    {error&&<p role="alert" className="music-import-error">{error}</p>}
