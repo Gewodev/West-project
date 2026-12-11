@@ -35,6 +35,7 @@ async function main() {
       const { curateSongs } = await import('/src/lib/musicSearch.ts');
       const { normalizeMusicNodes } = await import('/src/lib/youtubeMusic.ts?original=1');
       const { mediaLink } = await import('/src/lib/mediaSource.ts');
+      const { parseSpotifyLink } = await import('/src/lib/spotifyLinksStore.ts');
       const canonical = 'https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC';
       const spotify = { id: 'spotify:4uLU6hMCjMI75M1A2tKUQC', title: 'Never Gonna Give You Up', channel: 'Rick Astley',
         duration: 213.573, thumbnail: 'https://i.scdn.co/image/qa-spotify-cover', webpage_url: canonical, popularity: 91 };
@@ -72,11 +73,15 @@ async function main() {
         };
       };
       return { curated: rows.map(row=>row.id), provider: nodes.songs.map(row=>row.id),
-        uri: mediaLink('spotify:track:4uLU6hMCjMI75M1A2tKUQC').href, canonical };
+        uri: mediaLink('spotify:track:4uLU6hMCjMI75M1A2tKUQC').href, canonical,
+        playlist: mediaLink('spotify:playlist:37i9dQZF1DXcBWIGoYBM5M').href,
+        spoofed: parseSpotifyLink('https://open.spotify.com.example.test/track/4uLU6hMCjMI75M1A2tKUQC') };
     });
     assert.deepEqual(searchAudit.curated, ['official']);
     assert.deepEqual(searchAudit.provider, ['dQw4w9WgXcQ']);
     assert.equal(searchAudit.uri, searchAudit.canonical);
+    assert.equal(searchAudit.playlist, 'https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M');
+    assert.equal(searchAudit.spoofed, null);
     await page.waitForFunction(() => window.snapshot?.().hydrated);
     await page.evaluate(() => window.enableNative());
     const query = page.getByRole('textbox', {name:'Buscar canción o pegar enlace'});
@@ -112,7 +117,7 @@ async function main() {
     await page.getByRole('button',{name:'Catálogo de búsqueda'}).click();
     await page.getByRole('option',{name:'Spotify',exact:true}).click();
     await query.fill('Never Gonna Give You Up');
-    await page.getByRole('button',{name:'Abrir búsqueda en Spotify',exact:true}).click();
+    await page.getByRole('button',{name:'Buscar en Spotify',exact:true}).click();
     await page.waitForFunction(() => window.calls.some(call => call.cmd.includes('opener') && JSON.stringify(call.args).includes('open.spotify.com/search/Never')));
     await page.getByLabel('Token de acceso de Spotify').fill('qa-session-token');
     await page.getByRole('button',{name:'Buscar',exact:true}).click();
