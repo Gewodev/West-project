@@ -18,9 +18,6 @@ async function main() {
     await page.route('**/vi/abcdefghijk/hqdefault.jpg', route => route.fulfill({
       contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="480" height="360"/>',
     }));
-    await page.route('**/covers/qa-ambient.svg', route => route.fulfill({
-      contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160"><rect width="160" height="160" fill="#6688bb"/></svg>',
-    }));
     const officialCover = 'https://cdn-images.dzcdn.net/qa-cover.svg';
     await page.route('https://api.deezer.com/search?**', route => route.fulfill({
       headers: { 'access-control-allow-origin': '*' },
@@ -66,7 +63,12 @@ async function main() {
       const id = 'qa-track';
       await saveTrackLyricsOverride(id, {
         source: 'prueba', fetchedAt: Date.now(), plain: 'Una frase de prueba',
-        lines: [{ time: 0, text: 'Una frase de prueba' }],
+        lines: [{ time: 0, text: 'Una frase de prueba', words: [
+          { time: 0, endTime: 0.3, text: 'Una' },
+          { time: 0.3, endTime: 0.7, text: 'frase' },
+          { time: 0.7, endTime: 0.9, text: 'de' },
+          { time: 0.9, endTime: 1.5, text: 'prueba' },
+        ] }],
       });
       localStorage.setItem('owa_studio_data', JSON.stringify({
         _savedAt: Date.now(),
@@ -87,12 +89,6 @@ async function main() {
           h('output', { id: 'picker-values' }, `${date} ${time}`),
         );
       }
-      const drawImage = CanvasRenderingContext2D.prototype.drawImage;
-      window.auraDraws = 0;
-      CanvasRenderingContext2D.prototype.drawImage = function (...args) {
-        if (this.canvas.classList.contains('symbiote-aura-canvas')) window.auraDraws++;
-        return drawImage.apply(this, args);
-      };
       function Analytics() {
         const sample = new Date().toISOString();
         const studySessions = [
@@ -102,7 +98,7 @@ async function main() {
         return h(AnalyticsDrawer, { isOpen: true, onClose: () => {}, studySessions, tasks: [] });
       }
       function Aura() {
-        return h(SymbioteAuraBackground, { isPlaying: true, visible: true, coverUrl: '/covers/qa-ambient.svg' });
+        return h(SymbioteAuraBackground, { isPlaying: true, visible: true, colors: ['#6688bb', '#473066'] });
       }
       const fixtures = { board: Board, list: Playlists, picker: Picker, chords: CommandsSettings, lyrics: LyricsPanel, usage: ProfileUsage, analytics: Analytics, aura: Aura,
         music: () => h(React.Fragment, null, h(GlobalPlayer, { sidebarCollapsed: false }), h(TrackArtworkDialog)),
@@ -251,11 +247,14 @@ async function main() {
     assert.equal(await scatter.locator('[data-analytics-point]').count(), 1);
 
     await page.evaluate(() => window.renderFixture('aura'));
-    await page.waitForFunction(() => window.auraDraws === 1);
+    const aura = page.locator('.symbiote-aura-stage');
+    await aura.waitFor({state:'attached'});
     await page.setViewportSize({ width: 1366, height: 720 });
     await page.setViewportSize({ width: 780, height: 580 });
     await page.waitForFunction(() => new Promise(resolve => setTimeout(() => resolve(true), 380)));
-    assert.equal(await page.evaluate(() => window.auraDraws), 1);
+    assert.equal(await aura.locator('canvas, img').count(), 0);
+    assert.match(await aura.evaluate(element => getComputedStyle(element).backgroundImage), /radial-gradient/);
+    assert.equal(await aura.evaluate(element => element.style.getPropertyValue('--aura-primary')), '#6688bb');
 
     await page.evaluate(() => window.renderFixture('room'));
     await page.locator('.lyrics-hover-dock-zone').hover();
@@ -340,7 +339,7 @@ async function main() {
         !state.playlists.some(list => list.trackIds.includes('qa-track')) && state.currentTrackId === null;
     });
     assert.deepEqual(errors, []);
-    console.log(`Pizarra: ${idleRenders} renders al mover el puntero en reposo y ${writesDuringDrag} escrituras durante el arrastre. Una pintura de portada al cargar. Ajustes persistidos, selectores, atajos, gráficas, letras y voz verificados.`);
+    console.log(`Pizarra: ${idleRenders} renders en reposo y ${writesDuringDrag} escrituras durante el arrastre. Fondo de paleta sin canvas. Ajustes, selectores, atajos, gráficas, letras y voz verificados.`);
   } finally {
     await browser.close();
   }

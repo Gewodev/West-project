@@ -59,7 +59,7 @@ export default function LyricsPlaybackClock({
     let lastEnergyEmit = 0;
     let lastGapActive = false;
     let lastGapBefore = -2;
-    let lastGapProgress = -1;
+    let lastGapStep = -1;
     let nonVocalMs = 0;
     let latchedGapStart: number | null = null;
     const isEmbedded = Boolean(externalTime || (youtube && generalYtControl.directAudioTrackId !== trackId));
@@ -140,15 +140,16 @@ export default function LyricsPlaybackClock({
         latchedGapStart = null;
       }
 
+      const gapStep = gap.progress >= 0.76 ? 3 : gap.progress >= 0.42 ? 2 : gap.progress >= 0.08 ? 1 : 0;
       if (
         onGapRef.current &&
         (gap.active !== lastGapActive ||
           gap.beforeIndex !== lastGapBefore ||
-          (gap.active && Math.abs(gap.progress - lastGapProgress) >= 0.03))
+          (gap.active && gapStep !== lastGapStep))
       ) {
         lastGapActive = gap.active;
         lastGapBefore = gap.beforeIndex;
-        lastGapProgress = gap.progress;
+        lastGapStep = gapStep;
         onGapRef.current(gap);
       }
 

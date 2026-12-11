@@ -2,7 +2,6 @@ import './home-layout.css';
 import { version as buildVersion } from '../../../package.json';
 import MusicConnectionSettings from '../music/MusicConnectionSettings';
 import YouTubeAccountSettings from '../music/YouTubeAccountSettings';
-import SpotifyAccountSettings from '../music/SpotifyAccountSettings';
 import '../music/youtube-account.css';
 import '../ui/west-account.css';
 import MusicVisualizerSettings from '../music/MusicVisualizerSettings';
@@ -1741,7 +1740,6 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
 
                 {/* Red y proxy de Música */}
                 <MusicConnectionSettings />
-                <SpotifyAccountSettings compact />
 
                 {/* Clave API de Google Gemini para Horario IA y Grabadora */}
                 <GeminiApiKeyCard onNotify={addNotification} />
@@ -2045,7 +2043,6 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
             {activeTab === 'musica' && (
               <section style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
                 <YouTubeAccountSettings />
-                <SpotifyAccountSettings />
                 <MusicConnectionSettings/>
                 {/* Calidad del canal de streaming y Canvas oficial */}
                 <div className="bento-card" data-settings-title="Calidad de canal y Canvas" style={{ padding: '24px', border: '1px solid var(--border-subtle)' }}>

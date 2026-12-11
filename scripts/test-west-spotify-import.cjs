@@ -13,7 +13,9 @@ async function main() {
       if (route.request().url().includes('original=1')) return route.continue();
       return route.fulfill({ contentType: 'application/javascript', body: `
         export * from '/src/lib/youtubeMusic.ts?original=1';
-        export async function searchMusicCatalog() {
+        export async function searchMusicCatalog(query) {
+          if (query.startsWith('Pista pendiente')) throw Error('Catálogo temporalmente inaccesible');
+          if (query.startsWith('Última pista')) return { songs: [{id:'abcdefghijk',title:'Última pista',artist:'Rick Astley',duration:214}],artists:[],albums:[] };
           return { songs: [{id:'dQw4w9WgXcQ',title:'Never Gonna Give You Up',artist:'Rick Astley',duration:214,cover:'/qa-spotify-cover.svg',provider:'youtube'}],artists:[],albums:[] };
         }
       ` });
@@ -31,7 +33,7 @@ async function main() {
       const { default: React } = await import('/node_modules/.vite/deps/react.js');
       const { default: ReactDOM } = await import('/node_modules/.vite/deps/react-dom_client.js');
       const { AppProvider, useAppSnapshot } = await import('/src/store/AppContext.tsx');
-      const { default: Importer } = await import('/src/components/music/MusicLinkImport.tsx');
+      const { default: Musica } = await import('/src/components/views/Musica.tsx');
       const { curateSongs } = await import('/src/lib/musicSearch.ts');
       const { normalizeMusicNodes } = await import('/src/lib/youtubeMusic.ts?original=1');
       const { mediaLink } = await import('/src/lib/mediaSource.ts');
@@ -39,6 +41,11 @@ async function main() {
       const canonical = 'https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC';
       const spotify = { id: 'spotify:4uLU6hMCjMI75M1A2tKUQC', title: 'Never Gonna Give You Up', channel: 'Rick Astley',
         duration: 213.573, thumbnail: 'https://i.scdn.co/image/qa-spotify-cover', webpage_url: canonical, popularity: 91 };
+      const entries = Array.from({length:1002}, (_, index) => {
+        const id = String(index).padStart(22, '0');
+        return {...spotify,id:'spotify:'+id,title:index===0?'Pista pendiente':index===1001?'Última pista':`Pista ${index+1}`,
+          webpage_url:'https://open.spotify.com/track/'+id};
+      });
       const cover = '/qa-spotify-cover.svg';
       const name = 'Never Gonna Give You Up', artist = 'Rick Astley';
       const rows = curateSongs([
@@ -57,8 +64,9 @@ async function main() {
         playlists: [{ id: 'qa-list', name: 'Favoritas de prueba', trackIds: [], createdAt: Date.now() }],
       }));
       window.calls = [];
+      sessionStorage.setItem('apheka_music_studio_default', JSON.stringify('spotify'));
       const h=React.createElement;
-      function Fixture() { window.snapshot=useAppSnapshot(); return h(Importer); }
+      function Fixture() { window.snapshot=useAppSnapshot(); return h(Musica); }
       ReactDOM.createRoot(document.querySelector('#root')).render(h(AppProvider,null,h(Fixture)));
       window.enableNative = () => {
         window.isTauri = true;
@@ -66,7 +74,9 @@ async function main() {
           metadata: { currentWindow: {label:'main'}, currentWebview: {label:'main'} },
           invoke: async (cmd,args) => {
             window.calls.push({cmd,args});
-            if (cmd === 'read_external_playlist') return spotify;
+            if (cmd === 'read_external_playlist') return args.url.includes('/playlist/')
+              ? {entries,id:'qa-spotify-list',kind:'playlist',title:'Colección extensa',playlist_count:1002,diagnostics:{pages:21,provider:'Spotify · lista'}}
+              : spotify;
             if (cmd === 'search_spotify_tracks') return [{...spotify,title:name+' Episodio 1 Netflix',popularity:100},spotify];
             return null;
           },
@@ -84,6 +94,8 @@ async function main() {
     assert.equal(searchAudit.spoofed, null);
     await page.waitForFunction(() => window.snapshot?.().hydrated);
     await page.evaluate(() => window.enableNative());
+    assert.equal(await page.getByRole('navigation',{name:'Apartados de música'}).getByRole('button',{name:'Spotify',exact:true}).count(),0);
+    assert.equal(await page.getByRole('button',{name:'Descargas de música'}).getAttribute('aria-pressed'),'true');
     const query = page.getByRole('textbox', {name:'Buscar canción o pegar enlace'});
     await query.fill(searchAudit.canonical + '?si=fixture');
     await page.getByRole('button', {name:'Analizar enlace',exact:true}).click();
@@ -119,13 +131,37 @@ async function main() {
     await query.fill('Never Gonna Give You Up');
     await page.getByRole('button',{name:'Buscar en Spotify',exact:true}).click();
     await page.waitForFunction(() => window.calls.some(call => call.cmd.includes('opener') && JSON.stringify(call.args).includes('open.spotify.com/search/Never')));
+    await page.getByText('Acceso a listas de Spotify',{exact:true}).click();
     await page.getByLabel('Token de acceso de Spotify').fill('qa-session-token');
     await page.getByRole('button',{name:'Buscar',exact:true}).click();
     await page.getByText('Never Gonna Give You Up',{exact:true}).first().waitFor();
     assert.equal(await page.getByText(/Episodio 1 Netflix/).count(),0);
     assert.equal(await page.evaluate(() => Object.values(localStorage).some(value=>value.includes('qa-session-token'))),false);
+    await page.getByRole('button',{name:'Catálogo de búsqueda'}).click();
+    await page.getByRole('option',{name:'Catálogo general',exact:true}).click();
+    await query.fill(searchAudit.playlist);
+    await page.getByRole('button',{name:'Analizar enlace',exact:true}).click();
+    await page.getByText('1002 de 1002 seleccionadas',{exact:true}).waitFor();
+    await page.getByRole('button',{name:'Deseleccionar todo',exact:true}).click();
+    await page.getByRole('checkbox',{name:/Pista pendiente/}).check();
+    const next = page.getByRole('navigation',{name:'Páginas de la lista a importar'}).getByRole('button',{name:'Siguiente'});
+    for(let i=0;i<20;i++) await next.click();
+    await page.getByRole('checkbox',{name:/Última pista/}).check();
+    await page.getByRole('button',{name:'Descargar (2)',exact:true}).click();
+    await page.getByRole('alert').filter({hasText:'1 canción quedó pendiente'}).waitFor();
+    await page.getByText('1 de 1002 seleccionadas',{exact:true}).waitFor();
+    assert.equal(await page.evaluate(() => window.snapshot().downloadQueue.some(job=>job.url==='https://www.youtube.com/watch?v=abcdefghijk' && job.subfolder==='Colección extensa')),true);
+    await page.evaluate(() => {
+      for(let index=0;index<53;index++) window.snapshot().addToDownloadQueue({title:`Descarga QA ${index}`,url:`https://example.test/${index}`,type:'video',totalItems:1});
+    });
+    const downloads = page.getByRole('navigation',{name:'Páginas de descargas'});
+    await downloads.getByText('1–50 de 55',{exact:true}).waitFor();
+    assert.equal(await page.locator('.download-job-list article').count(),50);
+    await downloads.getByRole('button',{name:'Siguiente'}).click();
+    await downloads.getByText('51–55 de 55',{exact:true}).waitFor();
+    assert.equal(await page.locator('.download-job-list article').count(),5);
     assert.deepEqual(errors,[]);
-    console.log('PASS Spotify track and cover, save, playlist, matching download, session-only search, and music-only ranking.');
+    console.log('PASS downloads-only Spotify, covers, search, 1,002-track selection, and recovery after a failed item.');
   } finally { await browser.close(); }
 }
 main().catch(error => { console.error(error); process.exitCode=1; });

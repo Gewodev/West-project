@@ -250,15 +250,12 @@ export default function MusicListeningRoom({ onBack }: { onBack: () => void }) {
   }, [a.isPlayingMusic, closeVideo]);
   const closeRoom = useCallback(() => { closeVideo(); onBack(); }, [closeVideo, onBack]);
   const cover = track?.coverImage || track?.coverUrl;
-  const palette = useCoverPalette(cover);
-  const videoArtwork = videoMode && effectiveClip?.kind === 'clip' ? effectiveClip.paletteArtworkUrl : undefined;
-  const videoArtworkPalette = useCoverPalette(videoArtwork);
+  const palette = useCoverPalette(cover, true);
   const paletteVideoId =
-    videoMode && effectiveClip?.kind === 'clip'
-      ? effectiveClip.paletteVideoId
-      : iframeVideoMode
-        ? video?.id
-        : undefined;
+    iframeVideoMode ? video?.id : canvasVideoMode && effectiveClip?.kind === 'clip' ? effectiveClip.paletteVideoId : undefined;
+  const clipArtwork = canvasVideoMode && effectiveClip?.kind === 'clip' ? effectiveClip.paletteArtworkUrl : undefined;
+  const videoArtwork = clipArtwork || (paletteVideoId ? `https://i.ytimg.com/vi/${paletteVideoId}/mqdefault.jpg` : undefined);
+  const videoArtworkPalette = useCoverPalette(videoArtwork);
   const [sceneTheme, setSceneTheme] = useState<{ videoId: string; theme: VideoSceneTheme } | null>(null);
   const videoTheme = sceneTheme?.videoId === paletteVideoId ? sceneTheme?.theme : undefined;
 
@@ -277,10 +274,6 @@ export default function MusicListeningRoom({ onBack }: { onBack: () => void }) {
   const activePalette = (videoMode && videoArtworkPalette) || palette;
   const activeAuraSurface = activeVideoTheme?.surfaceColor || activePalette?.surfaceColor;
   const activeAuraColors = activeVideoTheme?.palettes[0] || activePalette?.symbioteColors;
-  const activeAuraCoverUrl =
-    videoMode && paletteVideoId
-      ? videoArtwork || `https://i.ytimg.com/vi/${paletteVideoId}/mqdefault.jpg`
-      : videoArtwork || cover;
 
   const blendedAuraFrames = useMemo(() => {
     if (videoMode && videoTheme?.palettes.length) {
@@ -419,7 +412,6 @@ export default function MusicListeningRoom({ onBack }: { onBack: () => void }) {
       }
     >
       {effect !== 'clear' && <SymbioteAuraBackground
-        coverUrl={activeAuraCoverUrl}
         colors={activeAuraColors}
         paletteFrames={blendedAuraFrames}
         surfaceColor={activeAuraSurface}
@@ -469,7 +461,7 @@ export default function MusicListeningRoom({ onBack }: { onBack: () => void }) {
             <MusicRoomCanvasClip
               key={effectiveClip.url}
               clip={effectiveClip}
-              coverUrl={activeAuraCoverUrl}
+              coverUrl={videoArtwork || cover}
               playing={a.isPlayingMusic}
               letterboxScale={videoTheme?.letterboxScale}
               onStageClick={a.toggleMusicPlayback}

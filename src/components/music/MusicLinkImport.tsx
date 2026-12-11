@@ -1,11 +1,10 @@
 import {musicConnection} from '../../lib/musicNetwork';
 import { resolveCrossPlatformLinks } from '../../lib/musicServers';
 import { useSpotifyAccount } from '../../lib/spotifyAccount';
-import { SpotifyBrandMark } from './SpotifyAccountSettings';
+import SpotifyAccountSettings, { SpotifyBrandMark } from './SpotifyAccountSettings';
 import { SmoothArtworkImage } from './SongArtwork';
 import {invoke} from '@tauri-apps/api/core';
 import {openUrl} from '@tauri-apps/plugin-opener';
-import {flushSync} from 'react-dom';
 import {isExternalPlaylist,matchesPlaylistSong,playlistLibraryMatch} from '../../lib/playlistImport';
 import {mediaLink,spotifyTrackLink,youtubeLink} from '../../lib/mediaSource';
 import {searchMusicCatalog} from '../../lib/youtubeMusic';
@@ -25,10 +24,12 @@ const target=(item:YouTubeMetadata)=>item.webpage_url||(/^https?:/.test(item.url
 const clock=(seconds:number)=>{const total=Math.max(0,Math.round(seconds||0));return Math.floor(total/60)+':'+String(total%60).padStart(2,'0');};
 const KIND_LABEL:Record<string,string>={playlist:'Lista',album:'Álbum',artist:'Artista'};
 const KIND_ICON:Record<string,React.ReactNode>={playlist:<ListMusic size={18}/>,album:<Album size={18}/>,artist:<User size={18}/>};
-export default function MusicLinkImport({initialLink=''}:{initialLink?:string}){
-  const a=useAppSlice(['addToDownloadQueue','addTrack','updateTrack','addPlaylist','updatePlaylist','playlists','tracks','downloadQueue','playTrack','settings']),[collection,setCollection]=useState<YouTubePlaylist|null>(null),[listName,setListName]=useState(''),[token,setToken]=useState(''),[progress,setProgress]=useState(''),[previewPage,setPreviewPage]=useState(0),[query,setQuery]=useState(initialLink),[busy,setBusy]=useState(false),[items,setItems]=useState<YouTubeMetadata[]>([]),[selected,setSelected]=useState<string[]>([]),[error,setError]=useState(''),request=useRef<AbortController|null>(null);
+export default function MusicLinkImport(){
+  const a=useAppSlice(['addToDownloadQueue','addTrack','updateTrack','addPlaylist','updatePlaylist','playlists','tracks','downloadQueue','playTrack','settings']),[collection,setCollection]=useState<YouTubePlaylist|null>(null),[listName,setListName]=useState(''),[token,setToken]=useState(''),[progress,setProgress]=useState(''),[previewPage,setPreviewPage]=useState(0),[query,setQuery]=useState(''),[busy,setBusy]=useState(false),[items,setItems]=useState<YouTubeMetadata[]>([]),[selected,setSelected]=useState<string[]>([]),[error,setError]=useState(''),request=useRef<AbortController|null>(null);
   const spotifyAccount=useSpotifyAccount();
   const [catalog,setCatalog]=useState<'general'|'spotify'>('general');
+  const [spotifyAccessOpen,setSpotifyAccessOpen]=useState(false);
+  const spotifyInput=/^(?:spotify:|(?:https?:\/\/)?(?:open\.spotify\.com|spotify\.link)\/)/i.test(query.trim());
   const [destination,setDestination]=useState('');
   const [autoSelectSearch,setAutoSelectSearch]=useState(()=>typeof localStorage!=='undefined'&&localStorage.getItem('west_downloads_auto_select')==='true');
   const toggleAutoSelect=(enabled:boolean)=>{setAutoSelectSearch(enabled);try{localStorage.setItem('west_downloads_auto_select',String(enabled));}catch{}};
@@ -36,9 +37,10 @@ export default function MusicLinkImport({initialLink=''}:{initialLink?:string}){
   const coverFor=(item:YouTubeMetadata)=>item.thumbnail||(collection?.kind==='album'?collection.thumbnail:'')||'';
   const queuedUrls=useMemo(()=>new Set(a.downloadQueue.filter(j=>j.status==='queued'||j.status==='downloading').map(j=>j.url)),[a.downloadQueue]);
   const downloadedUrls=useMemo(()=>new Set(a.tracks.filter(t=>t.source==='local'||!!t.localAudioPath).map(t=>t.url).filter(Boolean)),[a.tracks]);
+  const selectedUrls=useMemo(()=>new Set(selected),[selected]);
   const reset=()=>{request.current?.abort();setBusy(false);setItems([]);setSelected([]);setCollection(null);setProgress('');setPreviewPage(0);setError('');};
   const clear=()=>{reset();setQuery('');};
-  const submit=async(e:React.FormEvent)=>{e.preventDefault();request.current?.abort();const controller=new AbortController();request.current=controller;setBusy(true);setError('');setItems([]);setSelected([]);setCollection(null);
+  const submit=async(e:React.FormEvent)=>{e.preventDefault();request.current?.abort();const controller=new AbortController();request.current=controller;setBusy(true);setError('');setItems([]);setSelected([]);setCollection(null);setPreviewPage(0);
    try{const value=query.trim();let entries:YouTubeMetadata[]=[];
     const connection=musicConnection.getTransportOptions();
     const transport={proxyMode:connection.mode,proxyUrl:connection.mode==='custom'?connection.proxyUrl:undefined};
@@ -94,6 +96,7 @@ export default function MusicLinkImport({initialLink=''}:{initialLink?:string}){
     duration:item.duration||undefined,
     signal,
    }).catch(()=>null);
+   signal.throwIfAborted();
    if(cross?.youtubeId)return 'https://www.youtube.com/watch?v='+cross.youtubeId;
    const result=await searchMusicCatalog((item.title||'')+' '+(item.channel||''),'song',signal);
    const song=result.songs.find(candidate=>matchesPlaylistSong(item,candidate))
@@ -140,51 +143,53 @@ export default function MusicLinkImport({initialLink=''}:{initialLink?:string}){
    a.addToDownloadQueue({title:item.title,artist:item.channel||'',url,type:'video',totalItems:1,thumbnail:cover,duration:item.duration});
    toast.success('Descarga añadida a la cola');
   };
-  const createCollection=async()=>{
-   if(!collection||!selected.length||busy)return;if(a.playlists.some(p=>p.name.trim().toLocaleLowerCase()===listName.trim().toLocaleLowerCase())){setError('Ya existe una lista con ese nombre. Cambia el nombre para importar.');return;}
-   const controller=new AbortController();request.current=controller;setBusy(true);setError('');const ids:string[]=[],resolved=new Map<string,YouTubeMetadata>();let missing=0,checked=0;
-   const chosen=items.filter(item=>selected.includes(target(item)));const started=Date.now();
-   try{for(const item of chosen){controller.signal.throwIfAborted();setProgress(`${++checked} de ${chosen.length} · comprobando canciones`);
-    const local=playlistLibraryMatch(item,a.tracks);if(local){ids.push(local.id);continue;}
-    let match=item;if(!youtubeLink(target(item))){if(Date.now()-started>90000){missing++;continue;}const result=await searchMusicCatalog(item.title+' '+item.channel,'song',controller.signal);const song=result.songs.find(s=>matchesPlaylistSong(item,s))||pickAlternative(result.songs,{title:item.title||'',artist:item.channel||'',duration:item.duration||undefined});if(!song){missing++;continue;}match={...item,id:song.id,webpage_url:'https://www.youtube.com/watch?v='+song.id,thumbnail:coverFor(item)||song.cover,duration:item.duration||song.duration};}
-    resolved.set(target(match),match);await new Promise(resolve=>setTimeout(resolve,0));
-   }
-   controller.signal.throwIfAborted();flushSync(()=>{for(const item of resolved.values())ids.push(a.addTrack({title:item.title,artist:item.channel||'',duration:item.duration||0,source:'youtube',url:target(item),coverUrl:coverFor(item),isFavorite:false,listenedTime:0,librarySaved:false}));});
-   if(!ids.length){setError('No hay coincidencias verificables para crear esta lista. No se agregó ninguna canción.');return;}
-   a.addPlaylist(listName.trim(),[...new Set(ids)],collection.thumbnail||undefined);setItems([]);setSelected([]);setCollection(null);setQuery('');toast.success(`Lista creada con ${new Set(ids).size} canciones`);if(missing)setError(`${missing} canciones no se agregaron porque no hubo una coincidencia verificable dentro del tiempo de consulta.`);
-   }catch(error){if(!controller.signal.aborted)setError(String(error).replace(/^Error: /,''));}finally{if(!controller.signal.aborted){setBusy(false);setProgress('');}}
-  };
-  const runOverSelection=async(mode:'download'|'save'|'list')=>{
-   const chosen=items.filter(item=>selected.includes(target(item)));if(!chosen.length||busy)return;
+  const runOverSelection=async(mode:'download'|'save'|'list'|'create')=>{
+   const chosen=items.filter(item=>selectedUrls.has(target(item)));if(!chosen.length||busy)return;
    const playlist=mode==='list'?a.playlists.find(list=>list.id===destination):undefined;
    if(mode==='list'&&!playlist)return;
-   const controller=new AbortController();request.current=controller;setBusy(true);setError('');setProgress(mode==='download'?'Preparando descargas…':'Guardando en tu biblioteca…');
+   if(mode==='create'&&a.playlists.some(list=>list.name.trim().toLocaleLowerCase()===listName.trim().toLocaleLowerCase())){
+    setError('Ya existe una lista con ese nombre. Elige otro nombre para importarla.');return;
+   }
+   const controller=new AbortController();request.current=controller;setBusy(true);setError('');setProgress(mode==='download'?'Preparando descargas…':'Comprobando canciones…');
    const albumFolder=collection?(listName.trim()||collection.title||'').replace(/[<>:"/\\|?*]+/g,' ').replace(/\s+/g,' ').trim().slice(0,90):'';
-   let done=0,missing=0;const ids:string[]=[];
+   const queued=new Set(queuedUrls), missing:string[]=[], ids=new Set<string>();
+   let done=0, added=0, skipped=0, lastProgress=-Infinity;
    try{
-    for(const item of chosen){controller.signal.throwIfAborted();setProgress(`${++done} de ${chosen.length} · ${mode==='download'?'descargando':'guardando'}`);
+    for(const item of chosen){
+     controller.signal.throwIfAborted();
+     done++;
+     const now=performance.now();
+     if(now-lastProgress>=125||done===chosen.length){setProgress(`${done} de ${chosen.length} · comprobando canciones`);lastProgress=now;}
      const origin=target(item), spotify=spotifyTrackLink(origin), cover=coverFor(item), duration=item.duration;
      let url=origin;
-     const known=mode!=='download'&&spotify?playlistLibraryMatch(item,a.tracks.filter(track=>track.source!=='spotify'||!!track.localAudioPath)):undefined;
+     const known=mode==='download'?undefined:playlistLibraryMatch(item,a.tracks);
      if(known){
-      if(mode==='save'||(!known.coverImage&&cover&&known.coverUrl!==cover))await a.updateTrack(known.id,{...(mode==='save'?{librarySaved:true}:{}),...(!known.coverImage&&cover?{coverUrl:cover,coverSource:'spotify'}:{})},true);
-      ids.push(known.id);continue;
+      const spotifyCover=spotify&&!known.coverImage&&cover&&known.coverUrl!==cover;
+      if(mode==='save'||spotifyCover)await a.updateTrack(known.id,{...(mode==='save'?{librarySaved:true}:{}),...(spotifyCover?{coverUrl:cover,coverSource:'spotify'}:{})},true);
+      ids.add(known.id);continue;
      }
      if(!youtubeLink(url)&&!url.includes('audius.co')){
-      const resolved=await resolveYoutube(item,controller.signal).catch(cause=>{if(!spotify||mode==='download'||controller.signal.aborted)throw cause;return '';});
+      const resolved=await resolveYoutube(item,controller.signal).catch(()=> '');
       controller.signal.throwIfAborted();
       if(resolved)url=resolved;
-      else if(!spotify||mode==='download'){missing++;continue;}
+      else if(!spotify||mode==='download'){missing.push(origin);continue;}
      }
-     if(mode==='download')a.addToDownloadQueue({title:item.title,artist:item.channel||'',url,type:'video',totalItems:1,thumbnail:cover,duration,subfolder:albumFolder||undefined});
-     else ids.push(a.addTrack({title:item.title,artist:item.channel||'',duration,source:spotifyTrackLink(url)?'spotify':url.includes('audius.co')?'audius':'youtube',url,coverUrl:cover,coverSource:cover&&spotifyTrackLink(target(item))?'spotify':undefined,isFavorite:false,listenedTime:0,librarySaved:mode==='save'}));
+     if(mode==='download'){
+      if(queued.has(url)||downloadedUrls.has(url)){skipped++;continue;}
+      a.addToDownloadQueue({title:item.title,artist:item.channel||'',url,type:'video',totalItems:1,thumbnail:cover,duration,subfolder:albumFolder||undefined});
+      queued.add(url);added++;
+     }else ids.add(a.addTrack({title:item.title,artist:item.channel||'',duration,source:spotifyTrackLink(url)?'spotify':url.includes('audius.co')?'audius':'youtube',url,coverUrl:cover,coverSource:cover&&spotify?'spotify':undefined,isFavorite:false,listenedTime:0,librarySaved:mode==='save'}));
      await new Promise(resolve=>setTimeout(resolve,0));
     }
-    const added=done-missing;
-    if(playlist&&ids.length){a.updatePlaylist(playlist.id,current=>({trackIds:[...new Set([...current.trackIds,...ids])]}));toast.success('Canciones añadidas a '+playlist.name);}
-    else if(added>0)toast.success(mode==='download'?(albumFolder?`${added} canciones enviadas a la carpeta «${albumFolder}»`:`${added} descargas añadidas a la cola`):`${added} canciones guardadas en tu biblioteca`);
-    if(missing&&added===0)setError('No se encontraron copias descargables verificables para la selección.');
-    if(mode==='download'){setItems([]);setSelected([]);setCollection(null);setQuery('');}
+    controller.signal.throwIfAborted();
+    if(playlist&&ids.size){a.updatePlaylist(playlist.id,current=>({trackIds:[...new Set([...current.trackIds,...ids])]}));toast.success('Canciones añadidas a '+playlist.name);}
+    if(mode==='create'&&ids.size){a.addPlaylist(listName.trim(),[...ids],collection?.thumbnail||undefined);toast.success(`Lista creada con ${ids.size} canciones`);}
+    if(mode==='save'&&ids.size)toast.success(`${ids.size} canciones guardadas en tu biblioteca`);
+    if(mode==='download'&&(added||skipped))toast.success(`${added} encoladas${skipped?` · ${skipped} ya descargadas o en cola`:''}`);
+    if(missing.length){
+     setSelected(missing);
+     setError(`${missing.length} ${missing.length===1?'canción quedó pendiente':'canciones quedaron pendientes'} porque no se encontró una grabación verificable. Puedes reintentar la selección.`);
+    }else if(mode==='download'||mode==='create')clear();
    }catch(error){if(!controller.signal.aborted)setError(String(error).replace(/^Error: /,''));}finally{if(!controller.signal.aborted){setBusy(false);setProgress('');}}
   };
   const diagnostics=collection?.diagnostics as {provider?:string;transport?:string;pages?:number;elapsedMs?:number;totalKnown?:boolean;note?:string}|undefined;
@@ -202,7 +207,13 @@ export default function MusicLinkImport({initialLink=''}:{initialLink?:string}){
    </form>
    <div className="music-import-catalog">
     <WestSelect compact ariaLabel="Catálogo de búsqueda" value={catalog} options={[{value:'general',label:'Catálogo general'},{value:'spotify',label:'Spotify'}]} onChange={value=>{reset();setCatalog(value==='spotify'?'spotify':'general');if(value!=='spotify')setToken('');}}/>
-    {catalog==='spotify'&&<label className="music-import-token"><span style={{display:'inline-flex',alignItems:'center',gap:6}}><SpotifyBrandMark size={13}/>{spotifyAccount.connected?'Token opcional (sesión OAuth conectada)':'Token de acceso de Spotify'}</span><input className="input-base" type="password" autoComplete="off" maxLength={4096} value={token} onChange={event=>setToken(event.target.value)} placeholder={spotifyAccount.connected?`Conectado como ${spotifyAccount.displayName || 'Spotify'}`:'Solo para esta sesión'}/></label>}
+    {(catalog==='spotify'||spotifyInput)&&<details className="music-import-spotify-access" onToggle={event=>setSpotifyAccessOpen(event.currentTarget.open)}>
+     <summary>{spotifyAccount.connected?'Acceso de Spotify conectado':'Acceso a listas de Spotify'}</summary>
+     {spotifyAccessOpen&&<>
+      <SpotifyAccountSettings/>
+      <label className="music-import-token">Token de acceso de Spotify<input className="input-base" type="password" autoComplete="off" maxLength={4096} value={token} onChange={event=>setToken(event.target.value)} placeholder="Opcional · solo para esta sesión"/></label>
+     </>}
+    </details>}
    </div>
    {busy&&<div className="music-import-progress" role="status"><span className="music-import-spinner" aria-hidden="true"/>{progress||'Consultando catálogo descargable…'}<button className="btn-ghost" onClick={reset}>Cancelar</button></div>}
    {error&&<p role="alert" className="music-import-error">{error}</p>}
@@ -213,6 +224,7 @@ export default function MusicLinkImport({initialLink=''}:{initialLink?:string}){
       <span className="music-import-collection-kind">{KIND_LABEL[kind]||'Colección'}</span>
       <label style={{display:'flex',flexDirection:'column',gap:6,marginBottom:8}}><span style={{fontSize:11,fontWeight:600,color:'var(--text-tertiary)',textTransform:'uppercase',letterSpacing:'0.06em'}}>Nombre de la lista</span><input aria-label="Nombre de la lista importada" value={listName} maxLength={100} onChange={e=>setListName(e.target.value)} style={{width:'100%',height:40,padding:'0 12px',fontSize:15,fontWeight:600,fontFamily:'var(--font-heading)',color:'var(--text-primary)',background:'var(--bg-elevated)',border:'1px solid var(--border-default)',borderRadius:9,outline:'none',boxSizing:'border-box'}}/></label>
       <p className="music-import-collection-meta">{items.length} canciones{collection.playlist_count>items.length?` · ${collection.playlist_count} totales`:''}{diagnostics?.provider&&` · ${diagnostics.provider}`}</p>
+      {diagnostics?.note&&<p className="music-import-collection-meta">{diagnostics.note}</p>}
      </div>
     </header>}
     <div className="music-import-results-bar">
@@ -228,7 +240,7 @@ export default function MusicLinkImport({initialLink=''}:{initialLink?:string}){
      </div>
     </div>
     <ul className="music-import-songs">
-     {page.map(item=>{const url=target(item),checked=selected.includes(url),isQueued=queuedUrls.has(url),isLocal=downloadedUrls.has(url),art=coverFor(item);return <li key={url} data-selected={checked} className="music-import-song-row">
+     {page.map(item=>{const url=target(item),checked=selectedUrls.has(url),isQueued=queuedUrls.has(url),isLocal=downloadedUrls.has(url),art=coverFor(item);return <li key={url} data-selected={checked} className="music-import-song-row">
       <label className="music-import-song">
        <input type="checkbox" checked={checked} onChange={e=>setSelected(value=>e.target.checked?[...value,url]:value.filter(v=>v!==url))}/>
        <div className="music-import-song-art" aria-hidden="true" style={{display:'grid',placeItems:'center'}}>
@@ -257,7 +269,7 @@ export default function MusicLinkImport({initialLink=''}:{initialLink?:string}){
     <footer className="music-import-footer">
      <span>{selected.length} de {items.length} seleccionadas</span>
      <div className="music-import-actions">
-      {collection&&<button className="btn-secondary" disabled={busy||!selected.length||!listName.trim()} onClick={createCollection}><Plus size={15}/>Crear lista propia</button>}
+      {collection&&<button className="btn-secondary" disabled={busy||!selected.length||!listName.trim()} onClick={()=>void runOverSelection('create')}><Plus size={15}/>Crear lista propia</button>}
       {a.playlists.length>0&&<><WestSelect compact ariaLabel="Lista de destino" placeholder="Elegir lista" value={destination} onChange={setDestination} options={a.playlists.map(list=>({value:list.id,label:list.name}))}/>
        <button type="button" className="btn-secondary" disabled={busy||!selected.length||!a.playlists.some(list=>list.id===destination)} onClick={()=>{void runOverSelection('list');}}><ListMusic size={15}/>Añadir a lista</button></>}
       <button className="btn-secondary music-import-save" disabled={busy||!selected.length} onClick={()=>{void runOverSelection('save');}}><Plus size={15}/>Guardar en biblioteca</button>

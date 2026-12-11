@@ -130,10 +130,13 @@ async fn resolve_spotify_short_link(client: &reqwest::Client, url: &str) -> Resu
  if service != "spotify" { return Err("El enlace corto no lleva a Spotify".into()); }
  Ok(format!("https://open.spotify.com/{kind}/{id}"))
 }
+const PLAYLIST_AUTH_REQUIRED: &str = "El servicio requiere autorización válida para esta lista.";
+const PLAYLIST_NOT_FOUND: &str = "El servicio no pudo entregar la lista (HTTP 404)";
+
 async fn get(client:&reqwest::Client,url:String,token:Option<&str>)->Result<Value,String>{
  let mut request=client.get(url);if let Some(token)=token{request=request.bearer_auth(token);}
  let mut response=request.send().await.map_err(|_|"No se pudo conectar con el servicio de listas")?;
- match response.status().as_u16(){401|403=>return Err("El servicio requiere autorización válida para esta lista. No se ha importado ninguna canción.".into()),429=>return Err("El servicio alcanzó su límite de consultas. Espera antes de reintentar.".into()),200=>{},_=>return Err(format!("El servicio no pudo entregar la lista (HTTP {})",response.status().as_u16()))}
+ match response.status().as_u16(){401|403=>return Err(PLAYLIST_AUTH_REQUIRED.into()),404=>return Err(PLAYLIST_NOT_FOUND.into()),429=>return Err("El servicio alcanzó su límite de consultas. Espera antes de reintentar.".into()),200=>{},_=>return Err(format!("El servicio no pudo entregar la lista (HTTP {})",response.status().as_u16()))}
  let mut bytes=Vec::new();while let Some(chunk)=response.chunk().await.map_err(|_|"La lectura de la lista se interrumpió")?{if bytes.len()+chunk.len()>2*1024*1024{return Err("La página de la lista supera el límite de lectura".into());}bytes.extend_from_slice(&chunk);}
  let value:Value=serde_json::from_slice(&bytes).map_err(|_|"El servicio no entregó datos de lista válidos")?;
  if value.get("error").is_some(){return Err("La lista no es pública o el servicio no permite consultarla".into());}Ok(value)
@@ -147,6 +150,55 @@ fn deezer_entry(row:&Value,fallback_cover:&str)->Option<Value>{
   .filter(|s|!s.is_empty())
   .unwrap_or(fallback_cover);
  Some(json!({"id":format!("deezer:{}",row["id"].as_str().map(str::to_owned).unwrap_or_else(||row["id"].to_string())),"title":title,"channel":artist,"duration":row["duration"].as_f64().unwrap_or(0.0),"thumbnail":cover,"webpage_url":row["link"].as_str().unwrap_or("")}))
+}
+
+fn spotify_next_offset(page: &Value, offset: usize, rows: usize) -> Result<Option<usize>, String> {
+ if page["next"].is_null() { return Ok(None); }
+ let next = page["next"].as_str().and_then(|url| reqwest::Url::parse(url).ok());
+ let next_offset = next.as_ref().and_then(|url| {
+  url.query_pairs().find(|(name, _)| name == "offset").and_then(|(_, value)| value.parse::<usize>().ok())
+ });
+ next_offset.filter(|next| rows != 0 && *next > offset && *next < 10_000)
+  .map(Some).ok_or_else(|| "Spotify indicó otra página, pero no se pudo continuar la lectura de la colección.".into())
+}
+
+async fn spotify_collection(
+ client: &reqwest::Client, id: &str, kind: &str, url: &str, token: &str, transport: &str,
+ started: std::time::Instant,
+) -> Result<Value, String> {
+ let album = kind == "album";
+ let base = format!("https://api.spotify.com/v1/{}s/{id}", kind);
+ let root = get(client, base.clone(), Some(token)).await?;
+ let name = root["name"].as_str().unwrap_or("Colección importada");
+ let cover = root["images"][0]["url"].as_str().unwrap_or("");
+ let mut total = root["items"]["total"].as_u64().or_else(|| root["tracks"]["total"].as_u64());
+ let mut entries = Vec::new();
+ let mut offset = 0;
+ let mut pages = 0;
+ let mut route = if album { "tracks" } else { "items" };
+ loop {
+  let data = match get(client, format!("{base}/{route}?limit=50&offset={offset}"), Some(token)).await {
+   Err(error) if error == PLAYLIST_NOT_FOUND && offset == 0 && route == "items" => {
+    route = "tracks";
+    continue;
+   }
+   result => result?,
+  };
+  let rows = data["items"].as_array().ok_or("Spotify no devolvió las pistas de la colección.")?;
+  total = data["total"].as_u64().or(total);
+  entries.extend(rows.iter().filter_map(|row| {
+   let mut entry = api_spotify_track(row.get("item").or_else(|| row.get("track")).unwrap_or(row))?;
+   if album { entry["album"] = json!(name); entry["thumbnail"] = json!(cover); }
+   Some(entry)
+  }));
+  pages += 1;
+  let Some(next) = spotify_next_offset(&data, offset, rows.len())? else { break; };
+  offset = next;
+ }
+ let count = total.unwrap_or(entries.len() as u64);
+ Ok(json!({"id":id,"service":"spotify","kind":kind,"title":name,
+  "thumbnail":cover,"webpage_url":url,"entries":entries,"playlist_count":count,
+  "diagnostics":{"provider":if album {"Spotify · álbum"} else {"Spotify · lista"},"transport":transport,"pages":pages,"elapsedMs":started.elapsed().as_millis()}}))
 }
 #[tauri::command]
 pub async fn read_external_playlist(window:tauri::WebviewWindow,url:String,access_token:Option<String>,proxy_mode:Option<String>,proxy_url:Option<String>)->Result<Value,String>{
@@ -165,14 +217,24 @@ async fn read_playlist(url:String,access_token:Option<String>,proxy_mode:Option<
  let token=access_token.as_deref().filter(|v|!v.is_empty());
  let _permit=IMPORTS.try_acquire().map_err(|_|"Ya se está consultando una lista; espera a que termine")?;
  if token.is_some_and(|v|v.len()>4096||v.chars().any(char::is_control)){return Err("Autorización no válida".into());}
- tokio::time::timeout(Duration::from_secs(75),async{
+ let timeout = if token.is_some() && url.contains("spotify") { 180 } else { 75 };
+ tokio::time::timeout(Duration::from_secs(timeout),async{
   let started=std::time::Instant::now();
   let client=spotify_client(proxy_mode.as_deref(),proxy_url.as_deref())?;
   let url=resolve_spotify_short_link(&client,&url).await?;
   let (service,kind,id)=identity(&url)?;
   if matches!(service,"youtube"|"youtubeMusic"){return Err("Las listas de YouTube se revisan con el extractor nativo.".into());}
   if service=="spotify"&&kind=="artist"{return Err("Pega una canción, un álbum o una lista de Spotify.".into());}
-  if service=="spotify"&&(token.is_none() || kind=="track" || kind=="album"){
+  if service=="spotify"{
+   let transport = proxy_mode.as_deref().unwrap_or("system");
+   let denied = if let Some(token) = token.filter(|_| matches!(kind, "playlist" | "album")) {
+    match spotify_collection(&client, &id, kind, &url, token, transport, started).await {
+     Ok(list) => return Ok(list),
+     Err(error) if error == PLAYLIST_AUTH_REQUIRED || error == PLAYLIST_NOT_FOUND => Some(error),
+     Err(error) => return Err(error),
+    }
+   } else { None };
+   let public = async {
    // Official public oEmbed API confirms the entity; the public embed publishes
    // its own track list. No cookies, anonymous-token minting or access bypass.
    let query=reqwest::Url::parse_with_params("https://open.spotify.com/oembed",&[("url",url.as_str())]).map_err(|_|"Enlace no válido")?;
@@ -181,9 +243,11 @@ async fn read_playlist(url:String,access_token:Option<String>,proxy_mode:Option<
    let oembed_cover=meta["thumbnail_url"].as_str().unwrap_or("");
    let embed_kind=kind;
    let mut response=client.get(format!("https://open.spotify.com/embed/{}/{}",embed_kind,id)).send().await.map_err(|_|"No se pudo leer la vista pública de Spotify")?;
-   if response.status()!=reqwest::StatusCode::OK{return Err("Spotify no permite leer esta colección públicamente. Usa un enlace público accesible de Deezer o YouTube Music.".into());}
+   if response.status()!=reqwest::StatusCode::OK{return Err("Spotify no permite leer esta colección públicamente. Revisa el enlace o conecta tu cuenta en Descargas.".into());}
    let mut bytes=Vec::new();while let Some(chunk)=response.chunk().await.map_err(|_|"La vista pública de Spotify se interrumpió")?{if bytes.len()+chunk.len()>2*1024*1024{return Err("La vista de Spotify supera el límite de lectura".into());}bytes.extend_from_slice(&chunk);}
-   return spotify_embed(&String::from_utf8_lossy(&bytes),&id,embed_kind,&url,proxy_mode.as_deref().unwrap_or("system"),started.elapsed().as_millis(),oembed_cover);
+   spotify_embed(&String::from_utf8_lossy(&bytes),&id,embed_kind,&url,transport,started.elapsed().as_millis(),oembed_cover)
+   };
+   return public.await.map_err(|error| denied.unwrap_or(error));
   }
   if service=="deezer"&&kind=="artist"{
    let root=get(&client,format!("https://api.deezer.com/artist/{id}"),None).await?;
@@ -209,32 +273,32 @@ async fn read_playlist(url:String,access_token:Option<String>,proxy_mode:Option<
    let entries:Vec<Value>=rows.iter().filter_map(|row|deezer_entry(row,cover)).collect();
    return Ok(json!({"id":id,"service":"deezer","kind":"album","title":root["title"].as_str().unwrap_or("Álbum de Deezer"),"thumbnail":cover,"webpage_url":url,"entries":entries,"playlist_count":root["nb_tracks"].as_u64().unwrap_or(entries.len() as u64),"diagnostics":{"provider":"Deezer · álbum","transport":proxy_mode.as_deref().unwrap_or("system"),"pages":1,"elapsedMs":started.elapsed().as_millis()}}));
   }
-  let base=if service=="deezer"{format!("https://api.deezer.com/playlist/{id}")}else{format!("https://api.spotify.com/v1/playlists/{id}")};
-  let root=get(&client,base,if service=="spotify"{token}else{None}).await?;
-  let root_cover=if service=="deezer"{root["picture_big"].as_str().or_else(||root["picture_medium"].as_str())}else{root["images"][0]["url"].as_str()}.unwrap_or("");
-  let total=if service=="deezer"{root["nb_tracks"].as_u64()}else{root["items"]["total"].as_u64().or_else(||root["tracks"]["total"].as_u64())}.unwrap_or(0);
+  let root=get(&client,format!("https://api.deezer.com/playlist/{id}"),None).await?;
+  let root_cover=root["picture_big"].as_str().or_else(||root["picture_medium"].as_str()).unwrap_or("");
+  let total=root["nb_tracks"].as_u64().unwrap_or(0);
   let mut entries=Vec::new();let mut page=0;
   loop {
-   let url=if service=="deezer"{format!("https://api.deezer.com/playlist/{id}/tracks?limit=100&index={}",page*100)}else{format!("https://api.spotify.com/v1/playlists/{id}/items?limit=50&offset={}",page*50)};
-   let data=get(&client,url,if service=="spotify"{token}else{None}).await?;
-   let rows=data[if service=="deezer"{"data"}else{"items"}].as_array().ok_or("La lista no contiene canciones accesibles")?;
-   for row in rows{
-    let t=if service=="deezer"{row}else{row.get("item").or_else(||row.get("track")).unwrap_or(row)};
-    if t.is_null()||t["type"].as_str().is_some_and(|k|k!="track"){continue;}
-    let title=t[if service=="deezer"{"title"}else{"name"}].as_str().unwrap_or("");if title.is_empty(){continue;}
-    let artist=if service=="deezer"{t["artist"]["name"].as_str().unwrap_or("").to_string()}else{t["artists"].as_array().map(|a|a.iter().filter_map(|v|v["name"].as_str()).collect::<Vec<_>>().join(", ")).unwrap_or_default()};
-    let cover=if service=="deezer"{t["album"]["cover_big"].as_str().or_else(||t["album"]["cover_medium"].as_str())}else{t["album"]["images"][0]["url"].as_str()}.filter(|s|!s.is_empty()).unwrap_or("");
-    entries.push(json!({"id":format!("{}:{}",service,t["id"].as_str().map(str::to_owned).unwrap_or_else(||t["id"].to_string())),"title":title,"channel":artist,"duration":if service=="deezer"{t["duration"].as_f64().unwrap_or(0.0)}else{t["duration_ms"].as_f64().unwrap_or(0.0)/1000.0},"thumbnail":cover,"webpage_url":t["link"].as_str().or_else(||t["external_urls"]["spotify"].as_str()).unwrap_or("")}));
-   }
+   let data=get(&client,format!("https://api.deezer.com/playlist/{id}/tracks?limit=100&index={}",page*100),None).await?;
+   let rows=data["data"].as_array().ok_or("La lista no contiene canciones accesibles")?;
+   entries.extend(rows.iter().filter_map(|row| deezer_entry(row, root_cover)));
    page+=1;if data["next"].is_null()||rows.is_empty()||page>=20{break;}
   }
-  Ok(json!({"id":id,"service":service,"kind":"playlist","title":root[if service=="deezer"{"title"}else{"name"}].as_str().unwrap_or("Lista importada"),"thumbnail":root_cover,"webpage_url":url,"entries":entries,"playlist_count":total,"diagnostics":{"provider":service,"transport":proxy_mode.as_deref().unwrap_or("system"),"pages":page,"elapsedMs":started.elapsed().as_millis()}}))
+  Ok(json!({"id":id,"service":service,"kind":"playlist","title":root["title"].as_str().unwrap_or("Lista importada"),"thumbnail":root_cover,"webpage_url":url,"entries":entries,"playlist_count":total,"diagnostics":{"provider":service,"transport":proxy_mode.as_deref().unwrap_or("system"),"pages":page,"elapsedMs":started.elapsed().as_millis()}}))
  }).await.map_err(|_|"La consulta de lista agotó el tiempo de espera; no se ha guardado una lista parcial".to_string())?
 }
 
 #[cfg(test)]
 mod spotify_track_tests {
  use super::*;
+
+ #[test]
+ fn spotify_pagination_advances_beyond_a_thousand_tracks() {
+   let page = |offset| json!({"next":format!("https://api.spotify.com/v1/playlists/list/items?limit=50&offset={offset}")});
+   assert_eq!(spotify_next_offset(&page(1_050), 1_000, 50).unwrap(), Some(1_050));
+   assert_eq!(spotify_next_offset(&json!({"next":null}), 9_950, 50).unwrap(), None);
+   assert!(spotify_next_offset(&page(1_000), 1_000, 50).is_err());
+   assert!(spotify_next_offset(&page(1_050), 1_000, 0).is_err());
+ }
 
  #[test]
  fn public_track_preserves_credits_duration_and_cover() {

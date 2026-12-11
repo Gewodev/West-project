@@ -15,12 +15,10 @@ import './youtube-account.css';
 const DEFAULT_SPOTIFY_CLIENT_ID = '4169a063370e40cbbc7ebc85ac18ecde';
 
 export function SpotifyBrandMark({ size = 18 }: { size?: number }) {
-  return (
-    <span className="west-spotify-mark" aria-hidden="true" style={{ '--spotify-mark-size': `${Math.max(size, 21)}px` } as React.CSSProperties} />
-  );
+  return <span className="west-spotify-mark" aria-hidden="true" style={{ '--spotify-mark-size': `${size}px` } as React.CSSProperties} />;
 }
 
-export default function SpotifyAccountSettings({ compact = false }: { compact?: boolean }) {
+export default function SpotifyAccountSettings() {
   const sp = useSpotifyAccount();
   const [clientId, setClientId] = useState(sp.clientId || DEFAULT_SPOTIFY_CLIENT_ID);
   const [busy, setBusy] = useState(false);
@@ -93,19 +91,20 @@ export default function SpotifyAccountSettings({ compact = false }: { compact?: 
   };
 
   return (
-    <section className="west-youtube-settings west-spotify-settings" data-compact={compact || undefined} aria-label="Cuenta oficial de Spotify">
+    <section className="west-youtube-settings west-spotify-settings" data-compact aria-label="Cuenta de Spotify para importar listas">
       <div>
         <h3>
-          <SpotifyBrandMark /> Spotify (OAuth oficial PKCE)
+          <SpotifyBrandMark /> Acceso de Spotify
         </h3>
         <p>
           {sp.connected
-            ? `${sp.displayName || 'Spotify conectado'}${sp.product ? ` · ${sp.product}` : ''} · Lectura oficial de listas, Me gusta e ISRC + Puente Windows`
-            : 'Conecta tu app de Spotify Developer mediante PKCE (sin guardar secretos en el cliente) o usa enlaces y la sesión de Spotify Escritorio en Windows.'}
+            ? `Conectado como ${sp.displayName || 'Spotify'}.`
+            : 'Conecta tu cuenta para leer las listas que Spotify autorice.'}
         </p>
       </div>
 
-      {!compact && (
+      <details>
+        <summary>Usar otra aplicación de Spotify Developer</summary>
         <div className="west-spotify-config">
           <div className="west-spotify-row">
             <label className="west-spotify-field">
@@ -148,14 +147,14 @@ export default function SpotifyAccountSettings({ compact = false }: { compact?: 
             </button>
           </div>
         </div>
-      )}
+      </details>
 
       <div className="west-youtube-actions">
         {!sp.connected ? (
           <>
             <button
               type="button"
-              className={`${compact ? 'btn-secondary' : 'btn-primary'} west-spotify-nowrap-btn`}
+              className="btn-secondary west-spotify-nowrap-btn"
               disabled={busy || (!clientId.trim() && !sp.clientId)}
               onClick={() => void handleConnect()}
             >
@@ -177,14 +176,9 @@ export default function SpotifyAccountSettings({ compact = false }: { compact?: 
             )}
           </>
         ) : (
-          <>
-            {compact && <span className="west-yt-connected-pill">Conectado</span>}
-            {!compact && (
-              <button type="button" className="btn-secondary west-spotify-nowrap-btn" disabled={busy} onClick={() => void handleDisconnect()}>
-                Desconectar Spotify
-              </button>
-            )}
-          </>
+          <button type="button" className="btn-secondary west-spotify-nowrap-btn" disabled={busy} onClick={() => void handleDisconnect()}>
+            Desconectar Spotify
+          </button>
         )}
       </div>
 

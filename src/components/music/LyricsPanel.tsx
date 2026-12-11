@@ -822,7 +822,9 @@ function LyricsPanel({
   const recenter = useCallback((smooth = false) => {
     const el = scroller.current;
     if (!el) return;
-    el.style.setProperty('--lyrics-edge-space', Math.ceil(el.clientHeight * 0.42) + 'px');
+    const viewportHeight = el.clientHeight;
+    const edgeSpace = `${Math.ceil(viewportHeight * 0.42)}px`;
+    if (el.style.getPropertyValue('--lyrics-edge-space') !== edgeSpace) el.style.setProperty('--lyrics-edge-space', edgeSpace);
     const line =
       el.querySelector<HTMLElement>('.lyrics-interlude') ||
       el.querySelector<HTMLElement>('[data-active=true]') ||
@@ -831,7 +833,7 @@ function LyricsPanel({
     const box = el.getBoundingClientRect();
     const verse = line.getBoundingClientRect();
     // Place active line at ~36% height so upcoming lines read effortlessly
-    const focalOffset = el.clientHeight * 0.36;
+    const focalOffset = viewportHeight * 0.36;
     const targetTop = Math.max(0, el.scrollTop + verse.top - box.top - focalOffset + verse.height * 0.35);
     if (scrollAnimRef.current) {
       cancelAnimationFrame(scrollAnimRef.current);
@@ -844,7 +846,7 @@ function LyricsPanel({
     }
     const startTop = el.scrollTop;
     const delta = targetTop - startTop;
-    const durMs = Math.min(520, Math.max(280, Math.abs(delta) * 1.1));
+    const durMs = Math.min(400, Math.max(200, Math.abs(delta) * 1.1));
     const started = performance.now();
     const step = (now: number) => {
       if (userScrollingRef.current) {
@@ -1196,7 +1198,6 @@ function LyricsPanel({
                     className="lyrics-interlude"
                     role="status"
                     aria-label={interlude.kind === 'intro' ? 'Introducción instrumental' : 'Pasaje instrumental'}
-                    style={{ '--gap-p': interlude.progress } as React.CSSProperties}
                   >
                     <span className={interlude.progress >= 0.08 ? 'is-on' : ''} />
                     <span className={interlude.progress >= 0.42 ? 'is-on' : ''} />
@@ -1225,7 +1226,6 @@ function LyricsPanel({
               className="lyrics-interlude"
               role="status"
               aria-label="Cierre instrumental"
-              style={{ '--gap-p': interlude.progress } as React.CSSProperties}
             >
               <span className={interlude.progress >= 0.08 ? 'is-on' : ''} />
               <span className={interlude.progress >= 0.42 ? 'is-on' : ''} />

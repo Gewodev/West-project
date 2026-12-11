@@ -500,26 +500,11 @@
   overflow:hidden!important;
   pointer-events:none!important;
   contain:strict;
-  background:radial-gradient(ellipse at 24% 32%,var(--aura-primary),transparent 66%),
-    radial-gradient(ellipse at 78% 74%,var(--aura-secondary),transparent 62%),var(--aura-surface);
+  background:radial-gradient(ellipse at 18% 28%,color-mix(in srgb,var(--aura-primary) 74%,transparent),transparent 74%),
+    radial-gradient(ellipse at 82% 76%,color-mix(in srgb,var(--aura-secondary) 68%,transparent),transparent 76%),
+    radial-gradient(ellipse at 64% 16%,color-mix(in srgb,var(--aura-tertiary) 32%,transparent),transparent 72%),var(--aura-surface);
   transition:--aura-primary 620ms cubic-bezier(0.22,1,0.36,1), --aura-secondary 620ms cubic-bezier(0.22,1,0.36,1), --aura-tertiary 620ms cubic-bezier(0.22,1,0.36,1), --aura-quaternary 620ms cubic-bezier(0.22,1,0.36,1), --aura-highlight 620ms cubic-bezier(0.22,1,0.36,1), --aura-surface 620ms cubic-bezier(0.22,1,0.36,1), background-color 560ms ease;
 }
-.symbiote-aura-canvas{
-  position:absolute;
-  inset:-4%;
-  width:108%;
-  height:108%;
-  display:block;
-  opacity:0.56;
-  filter:saturate(1.26) contrast(1.04) brightness(0.76);
-  image-rendering:auto;
-  transform:translate3d(0,0,0);
-  contain:strict;
-  animation:west-cover-drift 38s ease-in-out infinite alternate paused;
-}
-.symbiote-aura-stage[data-moving=true] .symbiote-aura-canvas{animation-play-state:running}
-@keyframes west-cover-drift{from{transform:translate3d(0,0,0) scale(1)}to{transform:translate3d(2%,-1%,0) scale(1.07)}}
-@media(prefers-reduced-motion:reduce){.symbiote-aura-canvas{animation:none}}
 .symbiote-aura-veil{
   position:absolute;
   inset:0;
@@ -841,7 +826,7 @@
   max-width:100%!important;
   font-size:clamp(24px, 2.35vw, 35px)!important;
   line-height:1.42!important;
-  font-weight:700!important;
+  font-weight:740!important;
   letter-spacing:-0.024em!important;
   color:rgba(255,255,255,0.82)!important;
   padding:12px 16px 12px 8px!important;
@@ -849,7 +834,8 @@
   overflow-wrap:break-word!important;
   word-break:normal!important;
   white-space:normal!important;
-  transition:opacity 360ms cubic-bezier(0.22,1,0.36,1), transform 380ms cubic-bezier(0.22,1,0.36,1), filter 340ms ease!important;
+  filter:none!important;
+  transition:opacity 240ms ease-out!important;
 }
 .music-listening-room.quiet-room[role=dialog] .lyrics-lines button.lyrics-row[data-state=past]{
   opacity:0.32!important;
@@ -859,7 +845,6 @@
 }
 .music-listening-room.quiet-room[role=dialog] .lyrics-lines button.lyrics-row[data-active=false][data-dist="3"],
 .music-listening-room.quiet-room[role=dialog] .lyrics-lines button.lyrics-row[data-active=false][data-dist="4"]{
-  filter:blur(0.55px);
   opacity:0.26!important;
 }
 .music-listening-room.quiet-room[role=dialog] .lyrics-lines button.lyrics-row[data-active=false]:hover{
@@ -870,9 +855,16 @@
   opacity:1!important;
   filter:none!important;
   transform:none!important;
-  font-weight:760!important;
   color:#ffffff!important;
   text-shadow:0 2px 24px color-mix(in srgb,var(--album-accent,#ffffff) 32%,rgba(0,0,0,0.45));
+}
+.music-listening-room.quiet-room[role=dialog] .lyrics-pane[data-highlight-mode=word] .lyric-word[data-word-state=live]{
+  filter:none;
+  transform:translate3d(0,calc(var(--w-lift,0) * -1.5px),0);
+  transition:transform 140ms cubic-bezier(0.22,1,0.36,1);
+}
+@media(prefers-reduced-motion:reduce){
+  .music-listening-room.quiet-room[role=dialog] .lyrics-pane[data-highlight-mode=word] .lyric-word[data-word-state=live]{transform:none;transition:none}
 }
 
 /* ── Top-right corner hover hot-zone for Listening Room X button ── */
@@ -1488,21 +1480,6 @@
 
 
 /* ── Spicetify-Inspired Fluid Mesh Orbs, Audio Pulse & Video Split/Canvas ── */
-.symbiote-aura-stage[data-mode=clear] .symbiote-aura-canvas,
-.symbiote-aura-stage[data-mode=clear] .symbiote-mesh-layer,
-.symbiote-aura-stage[data-mode=clear] .symbiote-reactive-canvas {
-  display: none;
-}
-.symbiote-aura-stage[data-mode=still] .symbiote-aura-canvas {
-  animation: none;
-  opacity: 0.42;
-}
-.symbiote-aura-stage[data-mode=mesh] .symbiote-aura-canvas {
-  opacity: 0.56;
-}
-.symbiote-aura-stage[data-mode=reactive] .symbiote-aura-canvas {
-  opacity: 0.38;
-}
 .symbiote-mesh-layer {
   position: absolute;
   inset: -12%;
@@ -2093,11 +2070,6 @@
 /* ── Perfil Fluido (~5 GB RAM): mantiene diseño limpio y elimina composición costosa por frame ── */
 :root[data-perf-tier="fluid"] .symbiote-aura-stage {
   transition: background-color 450ms ease, --aura-primary 480ms ease, --aura-secondary 480ms ease, --aura-surface 480ms ease !important;
-}
-:root[data-perf-tier="fluid"] .symbiote-aura-canvas {
-  animation: none !important;
-  filter: none !important;
-  opacity: 0.44;
 }
 :root[data-perf-tier="fluid"] .symbiote-orb {
   animation: none !important;

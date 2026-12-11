@@ -1,5 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { convertFileSrc, isTauri } from '@tauri-apps/api/core';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { globalAudio } from '../../store/AppContext';
 import { sampleAudioMetrics } from '../../lib/audioAnalyser';
 import { usePerformanceProfile } from '../../lib/performanceProfile';
@@ -7,7 +6,6 @@ import { usePerformanceProfile } from '../../lib/performanceProfile';
 export type RoomBackdropMode = 'mesh' | 'reactive' | 'ambient' | 'still' | 'clear';
 
 export default function SymbioteAuraBackground({
-  coverUrl,
   colors,
   paletteFrames,
   surfaceColor,
@@ -15,7 +13,6 @@ export default function SymbioteAuraBackground({
   visible,
   mode = 'mesh',
 }: {
-  coverUrl?: string;
   colors?: string[];
   paletteFrames?: string[][];
   surfaceColor?: string;
@@ -26,14 +23,13 @@ export default function SymbioteAuraBackground({
   const { tier } = usePerformanceProfile();
   const isFluid = tier === 'fluid';
   const stageRef = useRef<HTMLDivElement>(null);
-  const coverCanvasRef = useRef<HTMLCanvasElement>(null);
   const reactiveCanvasRef = useRef<HTMLCanvasElement>(null);
   const [frameIdx, setFrameIdx] = useState(0);
   const frameCount = paletteFrames?.length || 0;
 
   useEffect(() => {
     setFrameIdx(0);
-  }, [coverUrl, frameCount]);
+  }, [paletteFrames]);
 
   useEffect(() => {
     if (isFluid || frameCount <= 1 || !isPlaying || !visible || (mode !== 'mesh' && mode !== 'reactive')) return;
@@ -44,45 +40,6 @@ export default function SymbioteAuraBackground({
   }, [isFluid, frameCount, isPlaying, visible, mode]);
 
   const activeColors = frameCount > 0 ? paletteFrames![(isFluid ? 0 : frameIdx) % frameCount] : colors;
-
-  const resolvedCover = useMemo(() => {
-    if (!coverUrl) return '';
-    return isTauri() && /^(?:[A-Za-z]:[\\/]|\\\\)/.test(coverUrl) ? convertFileSrc(coverUrl) : coverUrl;
-  }, [coverUrl]);
-
-  // Low-res cover backdrop bilinearly upscaled by GPU (avoids expensive software canvas blur filters)
-  useEffect(() => {
-    const canvas = coverCanvasRef.current;
-    const context = canvas?.getContext('2d');
-    if (!canvas || !context) return;
-    const { width, height } = canvas;
-    context.clearRect(0, 0, width, height);
-    if (!resolvedCover) return;
-
-    const image = new Image();
-    image.referrerPolicy = 'no-referrer';
-    image.decoding = 'async';
-    image.onload = () => {
-      if (!image.naturalWidth || !image.naturalHeight) return;
-      context.imageSmoothingEnabled = true;
-      context.imageSmoothingQuality = 'low';
-      const overscan = 6;
-      const scale = Math.max((width + overscan * 2) / image.naturalWidth, (height + overscan * 2) / image.naturalHeight);
-      const imageWidth = image.naturalWidth * scale;
-      const imageHeight = image.naturalHeight * scale;
-      const x = (width - imageWidth) / 2;
-      const y = (height - imageHeight) / 2;
-      context.globalAlpha = 0.72;
-      context.drawImage(image, x, y, imageWidth, imageHeight);
-      context.globalAlpha = 0.38;
-      context.drawImage(image, x - 3, y - 2, imageWidth + 6, imageHeight + 4);
-      context.globalAlpha = 1;
-    };
-    image.src = resolvedCover;
-    return () => {
-      image.onload = null;
-    };
-  }, [resolvedCover]);
 
   // Spicetify-inspired throttled reactive audio pulse canvas (~28fps in stylized mode; disabled in fluid mode)
   useEffect(() => {
@@ -199,7 +156,6 @@ export default function SymbioteAuraBackground({
         } as CSSProperties
       }
     >
-      <canvas ref={coverCanvasRef} width={48} height={30} className="symbiote-aura-canvas" />
       {showMesh && (
         <div className="symbiote-mesh-layer">
           <span className="symbiote-orb orb-a" />
