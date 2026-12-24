@@ -54,21 +54,39 @@ jobs:
 
       - name: Fijar la version en los manifiestos
         shell: pwsh
-        run: ./scripts/set-release-version.ps1 -Version '${{ steps.version.outputs.version }}'
+        env:
+          WEST_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          # El texto escrito al lanzar el flujo nunca se ejecuta como comando.
+          if ($env:WEST_VERSION -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$') { throw "Version no valida: $env:WEST_VERSION" }
+          ./scripts/set-release-version.ps1 -Version $env:WEST_VERSION
 
       - name: Preparar herramientas multimedia para empaquetado
         shell: pwsh
         run: |
+          # Estos programas viajan dentro del instalador: se comparan con la huella
+          # que publica cada proyecto antes de incluirlos.
+          function Assert-Sha256([string]$file, [string]$expected) {
+            $actual = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
+            if ($actual -ne $expected.Trim()) { throw "La huella de $file no coincide con la publicada" }
+          }
           $binDir = "src-tauri/bin"
           New-Item -ItemType Directory -Force -Path $binDir | Out-Null
           $ytdlp = Join-Path $binDir "yt-dlp-x86_64-pc-windows-msvc.exe"
           $ffmpeg = Join-Path $binDir "ffmpeg-x86_64-pc-windows-msvc.exe"
           if (-not (Test-Path $ytdlp)) {
             Invoke-WebRequest -Uri "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe" -OutFile $ytdlp
+            $sums = Join-Path $env:RUNNER_TEMP "yt-dlp-sums.txt"
+            Invoke-WebRequest -Uri "https://github.com/yt-dlp/yt-dlp/releases/latest/download/SHA2-256SUMS" -OutFile $sums
+            $line = Get-Content $sums | Where-Object { $_ -match '\s+yt-dlp\.exe$' } | Select-Object -First 1
+            Assert-Sha256 $ytdlp ($line -split '\s+')[0]
           }
           if (-not (Test-Path $ffmpeg)) {
             $zipPath = Join-Path $env:RUNNER_TEMP "ffmpeg-release-essentials.zip"
             Invoke-WebRequest -Uri "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip" -OutFile $zipPath
+            $zipSum = Join-Path $env:RUNNER_TEMP "ffmpeg-sum.txt"
+            Invoke-WebRequest -Uri "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip.sha256" -OutFile $zipSum
+            Assert-Sha256 $zipPath ((Get-Content $zipSum -Raw).Trim() -split '\s+')[0]
             $extractDir = Join-Path $env:RUNNER_TEMP "ffmpeg-extract"
             Expand-Archive -Path $zipPath -DestinationPath $extractDir -Force
             $found = Get-ChildItem -Path $extractDir -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1

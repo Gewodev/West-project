@@ -170,6 +170,13 @@ async fn download_yt_dlp(app_handle: tauri::AppHandle) -> Result<String, String>
     }
 
     file.sync_all().map_err(|e|e.to_string())?;drop(file);
+    // GitHub publishes the fingerprint of every asset: compare it before running the file.
+    if let Some(expected) = asset["digest"].as_str().and_then(|digest| digest.strip_prefix("sha256:")) {
+        use sha2::Digest as _;
+        let bytes = std::fs::read(&temporary).map_err(|e| e.to_string())?;
+        let actual: String = sha2::Sha256::digest(&bytes).iter().map(|byte| format!("{byte:02x}")).collect();
+        if !actual.eq_ignore_ascii_case(expected) { return Err("yt-dlp no coincide con la huella publicada. No se instaló.".into()); }
+    }
     // Verify the complete file before replacing the managed executable.
     let output = quiet(Command::new(&temporary).args(["--version"])).output().map_err(|e| format!("Error ejecutando yt-dlp: {e}"))?;
     if !output.status.success() {
