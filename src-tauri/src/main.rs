@@ -619,6 +619,24 @@ async fn start_download(
 
 struct DownloadWorkspace(std::path::PathBuf);
 impl Drop for DownloadWorkspace{fn drop(&mut self){if self.0.parent()==Some(std::env::temp_dir().as_path())&&self.0.file_name().and_then(|n|n.to_str()).map(|n|n.starts_with("west-download-")).unwrap_or(false){let _=std::fs::remove_dir_all(&self.0);}}}
+
+// Hasta 6.55.2 estas carpetas temporales no se borraban al terminar cada descarga.
+// Se retiran las de otros días; una descarga en curso siempre es reciente.
+fn clean_old_download_workspaces(temp: &std::path::Path, now: std::time::SystemTime) {
+    let Ok(entries) = std::fs::read_dir(temp) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let ours = name.to_str()
+            .and_then(|name| name.strip_prefix("west-download-").or_else(|| name.strip_prefix("apheka-download-")))
+            .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok());
+        let old = entry.metadata().and_then(|meta| meta.modified()).ok()
+            .and_then(|modified| now.duration_since(modified).ok())
+            .is_some_and(|age| age > std::time::Duration::from_secs(2 * 24 * 3600));
+        if ours && old && entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
 struct DownloadReceipt(std::path::PathBuf);
 impl Drop for DownloadReceipt{fn drop(&mut self){let _=std::fs::remove_file(&self.0);}}
 fn same_download_file(a:&std::path::Path,b:&std::path::Path)->bool{
@@ -672,6 +690,20 @@ fn parse_progress(line: &str) -> Option<f64> {
 
 #[cfg(test)]mod download_publish_tests{
     use super::*;
+    #[test]fn removes_only_old_download_folders(){
+        let temp=std::env::temp_dir().join(format!("west-clean-{}",uuid::Uuid::new_v4()));
+        let id=uuid::Uuid::new_v4();
+        let ours=[format!("west-download-{id}"),format!("apheka-download-{id}")];
+        let others=["west-download-notas".to_string(),format!("otra-app-{id}")];
+        for name in ours.iter().chain(&others){std::fs::create_dir_all(temp.join(name).join("parts")).unwrap();}
+        let now=std::time::SystemTime::now();
+        clean_old_download_workspaces(&temp,now);
+        assert!(ours.iter().all(|name|temp.join(name).exists()),"una descarga reciente no se toca");
+        clean_old_download_workspaces(&temp,now+std::time::Duration::from_secs(3*24*3600));
+        assert!(ours.iter().all(|name|!temp.join(name).exists()));
+        assert!(others.iter().all(|name|temp.join(name).exists()));
+        let _=std::fs::remove_dir_all(temp);
+    }
     #[test]fn keeps_existing_files_and_reuses_identical_output(){
         let base=std::env::temp_dir().join(format!("apheka-publish-qa-{}",uuid::Uuid::new_v4()));
         let work=base.join("work");let output=base.join("output");std::fs::create_dir_all(&work).unwrap();std::fs::create_dir_all(&output).unwrap();
@@ -1428,6 +1460,7 @@ fn main() {
             youtube_identity::configure(app.handle());
             let _=retire_legacy_media_windows(app.handle().clone());
             let _=media_controls::media_controls_clear(app.handle().clone());
+            std::thread::spawn(|| clean_old_download_workspaces(&std::env::temp_dir(), std::time::SystemTime::now()));
             if let Some(main_win) = app.get_webview_window("main") {
                 #[cfg(windows)]
                 if let Err(error) = preserve_window_frame(&main_win, false) {
