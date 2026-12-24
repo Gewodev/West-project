@@ -1,9 +1,11 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { format } from 'date-fns';
 import { useAppSlice, useAppSnapshot } from '../../store/AppContext';
 import { useWestAccount, westAccountData } from '../../lib/westAccount';
+import { answerUsage, USAGE_CONSENT_EVENT, usageAnswered } from '../../lib/usageConsent';
+import './west-account.css';
 
-const consentEvent = 'west:usage-consent';
 const downloadEvent = 'west:download-recorded';
 const flushNowEvent = 'west:usage-flush-now';
 
@@ -12,6 +14,7 @@ export default function WestUsageBridge() {
   const { hydrated } = useAppSlice(['hydrated']);
   const read = useAppSnapshot();
   const onRecordedRef = useRef<(() => void) | null>(null);
+  const [asking, setAsking] = useState(false);
 
   // Record completed downloads to localStorage as soon as an account is connected, even before full hydration.
   useEffect(() => {
@@ -39,6 +42,7 @@ export default function WestUsageBridge() {
   useEffect(() => {
     if (!hydrated || !account.connected || !account.email) {
       onRecordedRef.current = null;
+      setAsking(false);
       return;
     }
     let active = true;
@@ -99,35 +103,20 @@ export default function WestUsageBridge() {
     };
 
     let consentLoading = false;
-    const emailKey = account.email.toLowerCase();
-    const optOutKey = `west_usage_optout_${emailKey}`;
-    const defaultInitKey = `west_usage_default_init_v1_${emailKey}`;
+    const email = account.email;
     const readConsent = () => {
       if (consentLoading) return;
+      // Sin respuesta no se envía nada, aunque una versión anterior lo activara sola.
+      if (!usageAnswered(email)) {
+        consent = false;
+        setAsking(true);
+        return;
+      }
+      setAsking(false);
       consentLoading = true;
-      void westAccountData<boolean>('west_usage_consent').then(async enabled => {
+      void westAccountData<boolean>('west_usage_consent').then(enabled => {
         if (!active) return;
-        let nextConsent = Boolean(enabled);
-        if (!nextConsent) {
-          let optedOut = false;
-          let initialized = false;
-          try {
-            optedOut = localStorage.getItem(optOutKey) === '1';
-            initialized = localStorage.getItem(defaultInitKey) === '1';
-          } catch { /* ignore */ }
-          if (!optedOut && !initialized) {
-            try {
-              const saved = await westAccountData<boolean>('west_usage_consent', { p_enabled: true });
-              if (!active) return;
-              nextConsent = Boolean(saved);
-              try { localStorage.setItem(defaultInitKey, '1'); } catch { /* ignore */ }
-              window.dispatchEvent(new Event(consentEvent));
-            } catch { /* ignore until next check */ }
-          }
-        } else {
-          try { localStorage.setItem(defaultInitKey, '1'); } catch { /* ignore */ }
-        }
-        consent = nextConsent;
+        consent = Boolean(enabled);
         if (consent) void publish(true);
       }).catch(() => {}).finally(() => {
         consentLoading = false;
@@ -172,7 +161,7 @@ export default function WestUsageBridge() {
 
     readConsent();
     const timer = window.setInterval(() => void publish(false), 60_000);
-    window.addEventListener(consentEvent, readConsent);
+    window.addEventListener(USAGE_CONSENT_EVENT, readConsent);
     window.addEventListener(flushNowEvent, onFlushNow);
     window.addEventListener('online', onOnline);
     window.addEventListener('pagehide', onPageHide);
@@ -183,12 +172,37 @@ export default function WestUsageBridge() {
       window.clearInterval(timer);
       if (flushTimer !== null) window.clearTimeout(flushTimer);
       if (flushDelayTimer !== null) window.clearTimeout(flushDelayTimer);
-      window.removeEventListener(consentEvent, readConsent);
+      window.removeEventListener(USAGE_CONSENT_EVENT, readConsent);
       window.removeEventListener(flushNowEvent, onFlushNow);
       window.removeEventListener('online', onOnline);
       window.removeEventListener('pagehide', onPageHide);
       document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [account.connected, account.email, hydrated, read]);
-  return null;
+
+  return asking && account.email ? <UsageQuestion email={account.email} /> : null;
+}
+
+function UsageQuestion({ email }: { email: string }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const answer = async (enabled: boolean) => {
+    setBusy(true);
+    setError('');
+    try { await answerUsage(email, enabled); }
+    catch { setError('No se pudo guardar tu respuesta. Mientras tanto no se envía nada.'); setBusy(false); }
+  };
+  return createPortal(
+    <aside className="west-usage-question" role="region" aria-label="Permiso para estadísticas de uso">
+      <h3>¿Compartir estadísticas de uso?</h3>
+      <p>Se enviarían los totales diarios de estudio, música y descargas. Nunca tus apuntes ni tus archivos.</p>
+      {error && <p role="alert">{error}</p>}
+      <div className="west-account-actions">
+        <button className="btn-secondary" type="button" disabled={busy} onClick={() => void answer(false)}>No compartir</button>
+        <button className="btn-secondary" type="button" disabled={busy} onClick={() => void answer(true)}>Compartir</button>
+      </div>
+      <small>Puedes cambiarlo en Ajustes, Perfil y Cuenta.</small>
+    </aside>,
+    document.body,
+  );
 }

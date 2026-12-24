@@ -3,6 +3,7 @@ import { isTauri } from '@tauri-apps/api/core';
 import { CheckCircle2, Cloud, Headphones, LockKeyhole, Mail } from 'lucide-react';
 import { useAppSnapshot } from '../../store/AppContext';
 import { useWestAccount, useWestOwnerAccess, westAccountData } from '../../lib/westAccount';
+import { answerUsage, USAGE_CONSENT_EVENT, usageAnswered } from '../../lib/usageConsent';
 import type { OwaBackupFile } from '../../lib/owaBackup';
 import WestSelect from './WestSelect';
 
@@ -83,6 +84,8 @@ export default function WestAccountData() {
     if (!account.connected) return;
     let active = true;
     const syncConsent = () => {
+      // Mientras no haya respuesta no se envía nada: el interruptor lo muestra apagado.
+      if (account.email && !usageAnswered(account.email)) { setConsent(false); return; }
       void westAccountData<boolean>('west_usage_consent').then(value => { if (active) setConsent(value); }).catch(() => {
         if (active) show('privacy', 'No se pudo consultar tu preferencia. Puedes reintentar.', { error: true });
       });
@@ -91,10 +94,10 @@ export default function WestAccountData() {
     void westAccountData<Backup | null>('west_backup').then(value => { if (active) setBackup(value); }).catch(() => {
       if (active) show('backup', 'No se pudo consultar la copia. Puedes reintentar.', { error: true });
     });
-    window.addEventListener('west:usage-consent', syncConsent);
+    window.addEventListener(USAGE_CONSENT_EVENT, syncConsent);
     return () => {
       active = false;
-      window.removeEventListener('west:usage-consent', syncConsent);
+      window.removeEventListener(USAGE_CONSENT_EVENT, syncConsent);
     };
   }, [account.connected, account.email]);
 
@@ -128,17 +131,8 @@ export default function WestAccountData() {
   });
 
   const changePrivacy = () => run('privacy', 'Guardando tu preferencia…', async () => {
-    const enabled = await westAccountData<boolean>('west_usage_consent', { p_enabled: !consent });
-    if (account.email) {
-      const emailKey = account.email.toLowerCase();
-      try {
-        localStorage.setItem(`west_usage_default_init_v1_${emailKey}`, '1');
-        if (enabled) localStorage.removeItem(`west_usage_optout_${emailKey}`);
-        else localStorage.setItem(`west_usage_optout_${emailKey}`, '1');
-      } catch { /* ignore */ }
-    }
+    const enabled = await answerUsage(account.email, !consent);
     setConsent(enabled);
-    window.dispatchEvent(new Event('west:usage-consent'));
     show('privacy', enabled ? 'Compartir estadísticas está activado.' : 'Permiso retirado. Las métricas compartidas se eliminaron.', { success: enabled });
   });
 

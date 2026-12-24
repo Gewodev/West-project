@@ -55,6 +55,15 @@
 .west-support-sent-list li svg { color:#10b981; flex:none; }
 .west-support-sent-list li time { margin-inline-start:auto; font:500 10.5px/1 var(--font-mono); color:var(--ink-3); }
 .west-account-restore { display:grid; gap:8px; padding:10px; border:1px solid var(--line-soft); border-radius:8px; }
+/* Pregunta única: mismo peso para las dos respuestas. */
+.west-usage-question { position:fixed; top:48px; right:18px; z-index:1600; width:min(340px,calc(100vw - 36px)); display:grid; gap:10px; padding:16px 17px; border:1px solid var(--border-default); border-radius:14px; background:var(--bg-elevated); color:var(--text-primary); box-shadow:0 18px 44px rgba(0,0,0,.34); -webkit-app-region:no-drag; }
+.west-usage-question :is(h3,p) { margin:0; }
+.west-usage-question h3 { font:550 15px/1.35 var(--font-primary); }
+.west-usage-question :is(p,small) { font:12px/1.6 var(--font-primary); color:var(--text-secondary); }
+.west-usage-question .west-account-actions { display:flex; gap:8px; }
+.west-usage-question .west-account-actions button { flex:1; justify-content:center; }
+/* El aviso de actualización usa la misma esquina: la pregunta espera a que se cierre. */
+body[data-west-update-notice="1"] .west-usage-question { display:none; }
 .west-privacy-row { display:flex; align-items:center; justify-content:space-between; gap:12px; }
 .west-privacy-row strong { display:block; font-size:12px; font-weight:600; margin-bottom:3px; }
 .west-privacy-switch { width:42px; min-width:42px; height:25px; padding:3px; border:1px solid var(--line); border-radius:99px; background:var(--surface-2); cursor:pointer; }
