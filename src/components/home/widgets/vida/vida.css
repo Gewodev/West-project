@@ -1,0 +1,193 @@
+/* Widgets of the "vida" family: weather, music, habits, notes, courses and quick actions. */
+.wv-btn { min-width: 0; border-radius: var(--w-r-sm) !important; color: inherit; text-align: left; cursor: pointer; }
+.wv-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.wv-grid { display: grid; flex: 1; align-content: start; min-width: 0; min-height: 0; margin: 0; padding: 0; list-style: none; }
+.wv-grid > li { display: flex; align-items: center; min-width: 0; min-height: 0; }
+@media (hover: hover) { .wv-hover:hover { background: var(--w-fill-1); } }
+.wv-more { color: var(--ink-2); font-size: 12px; }
+@supports (corner-shape: squircle) {
+  .wh-card[data-flush]:not([data-cut]) > .wh-body { corner-shape: squircle; }
+}
+
+/* ── Weather ─────────────────────────────────────────────────────────── */
+.wv-sky { font-variant-numeric: tabular-nums; }
+.wv-sky .wh-body { flex-direction: row; gap: 28px; }
+.wv-sky p, .wv-sky dl, .wv-sky ol { margin: 0; padding: 0; list-style: none; }
+.wv-sky-main { display: grid; flex: 1; min-width: 0; min-height: 0; }
+.wv-sky-now { display: grid; grid-template: auto 1fr auto / minmax(0, 1fr); min-width: 0; min-height: 0; }
+.wv-sky-now > header { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.wv-sky-now > header > span { overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.wv-sky-now time { flex: none; color: var(--ink-2); font-size: 12px; }
+.wv-sky-temp { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.wv-sky-temp strong { font: 550 clamp(22px, min(37cqh, 26cqw), 60px)/1 var(--font-primary); letter-spacing: -.05em; white-space: nowrap; }
+.wv-sky-temp small { margin-left: .04em; font-size: .44em; font-weight: 500; line-height: 0; letter-spacing: 0; opacity: .8; vertical-align: .62em; }
+.wv-sky-temp svg { flex: none; width: clamp(18px, 16cqh, 26px); height: auto; }
+.wv-sky-state { display: flex; justify-content: space-between; gap: 10px; min-width: 0; font-size: 12.5px; white-space: nowrap; }
+.wv-sky-state > :first-child { overflow: hidden; text-overflow: ellipsis; }
+.wv-sky-state[data-waiting] { color: var(--ink-2); line-height: 1.4; white-space: normal; }
+.wv-sky-range { flex: none; color: var(--ink-2); }
+.wv-sky-range b { color: var(--ink); font-weight: 550; }
+.wv-sky-facts, .wv-sky-hours, .wv-sky-days { display: none; }
+.wv-sky-facts { align-content: space-between; gap: 1px; min-width: 116px; font-size: 12px; }
+.wv-sky-facts > div { display: flex; justify-content: space-between; gap: 14px; line-height: 17px; }
+.wv-sky-facts dt { color: var(--ink-2); }
+.wv-sky-facts dd { margin: 0; font-weight: 520; }
+.wv-sky-hours > li { flex-direction: column; justify-content: center; gap: 5px; line-height: 1.2; }
+.wv-sky-hours small { color: var(--ink-2); font-size: 11.5px; white-space: nowrap; }
+.wv-sky-hours span, .wv-sky-days strong { font-weight: 560; }
+.wv-sky-days { flex: 0 0 clamp(200px, 30cqw, 330px); }
+.wv-sky-days > li { display: grid; grid-template-columns: 32px 18px 30px minmax(24px, 1fr) 26px; align-items: center; gap: 10px; }
+.wv-sky-days small { color: var(--ink-2); font-size: 12px; text-align: right; }
+.wv-sky-days i { position: relative; height: 4px; border-radius: 4px; background: var(--w-fill-2); }
+.wv-sky-days b { position: absolute; inset-block: 0; border-radius: 4px; background: var(--ink); opacity: .85; }
+
+/* One row */
+@container widget (max-height: 84px) {
+  .wh-card.wv-sky { --pad: 0 16px; }
+  .wv-sky-now { grid-template: 1fr / auto minmax(0, 1fr) auto; align-items: center; gap: 12px; }
+  .wv-sky-temp { order: -1; gap: 7px; }
+  .wv-sky-state { gap: 14px; }
+}
+@container widget (max-height: 84px) and (max-width: 250px) { .wv-sky-state { display: none; } }
+@container widget (max-height: 84px) and (max-width: 360px) { .wv-sky-range { display: none; } }
+@container widget (min-width: 260px) { .wv-sky-state { justify-content: flex-start; } }
+
+/* Everything side by side */
+@container widget (min-height: 85px) and (max-height: 150px) and (min-width: 260px) {
+  .wv-sky-main { grid-template-columns: 116px minmax(0, 1fr); column-gap: 18px; }
+  .wv-sky-main[data-hours] .wv-sky-range { display: none; }
+  .wv-sky-hours { display: grid; }
+  .wv-sky-main:not([data-hours]) .wv-sky-facts { display: grid; }
+}
+@container widget (min-height: 85px) and (max-height: 150px) and (min-width: 360px) {
+  .wv-sky-main { grid-template-columns: 146px minmax(0, 1fr); }
+  .wv-sky-main[data-hours] .wv-sky-range { display: inline; }
+}
+@container widget (min-height: 85px) and (max-height: 150px) and (min-width: 560px) {
+  .wv-sky-main { grid-template-columns: 146px 124px minmax(0, 1fr); column-gap: 26px; }
+  .wv-sky-facts { display: grid; }
+}
+@container widget (min-height: 85px) and (max-height: 150px) and (min-width: 900px) {
+  .wv-sky-days { display: flex; gap: 4px; flex-basis: 250px; }
+  .wv-sky-days > li { display: flex; flex: 1; flex-direction: column; justify-content: center; gap: 5px; line-height: 1.2; }
+  .wv-sky-days > li > span { color: var(--ink-2); font-size: 11.5px; }
+  .wv-sky-days :is(i, small) { display: none; }
+}
+
+/* Three rows: hours under the current weather, and side by side again when there is width */
+@container widget (min-height: 151px) and (min-width: 260px) {
+  .wv-sky-main { grid-template: minmax(0, 1fr) auto / minmax(0, 1fr) auto; column-gap: 20px; row-gap: 14px; }
+  .wv-sky-main[data-hours] .wv-sky-temp strong { font-size: 40px; }
+  .wv-sky-facts { display: grid; }
+  .wv-sky-hours { display: grid; grid-column: 1 / -1; height: 58px; }
+}
+@container widget (min-height: 151px) and (min-width: 260px) and (max-width: 330px) { .wv-sky-range { display: none; } }
+@container widget (min-height: 151px) and (min-width: 600px) {
+  .wv-sky-days { display: grid; align-content: space-between; }
+}
+@container widget (min-height: 151px) and (min-width: 900px) {
+  .wv-sky-main { grid-template: minmax(0, 1fr) / 160px 132px minmax(0, 1fr); column-gap: 36px; }
+  .wv-sky-main[data-hours] .wv-sky-temp strong { font-size: 60px; }
+  .wv-sky-hours { grid-column: auto; height: auto; }
+  .wv-sky-hours { align-content: center; }
+  .wv-sky-hours > li { gap: 12px; }
+}
+
+/* ── Music ───────────────────────────────────────────────────────────── */
+.wv-cover { --side: 16px; position: relative; display: grid; flex: 1; min-width: 0; min-height: 0; }
+.wv-cover-art { position: relative; min-width: 0; min-height: 0; overflow: hidden; background: var(--w-fill-2); color: var(--ink-3); }
+.wv-cover-art > .song-artwork { position: absolute !important; inset: 0; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+.wv-cover-title { display: grid; gap: 1px; margin: 14px var(--side); }
+.wv-cover-title > *, .wv-tile > :is(strong, span:last-child) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wv-cover-title strong { color: var(--ink); font-size: 14px; font-weight: 600; letter-spacing: -.012em; }
+.wv-cover-title span { color: var(--ink-2); font-size: 12.5px; }
+.wv-track-progress { display: block; height: 3px; margin: 0 var(--side); overflow: hidden; border-radius: 3px; background: var(--w-fill-3); }
+.wv-track-progress i { display: block; height: 100%; border-radius: inherit; background: var(--ink); transform-origin: left; transition: transform 1s linear; }
+
+.wv-cover .wv-cover-controls { display: flex; align-items: center; justify-content: center; gap: 6px; }
+.wv-cover .wv-cover-controls button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 50% !important;
+  background: var(--w-fill-2);
+  color: var(--ink);
+  cursor: pointer;
+  transition: background-color var(--w-fast) ease, scale 260ms var(--w-spring);
+}
+.wv-cover .wv-cover-controls .wv-cover-play { width: 40px; height: 40px; background: var(--ink); color: var(--bg-base); }
+.wv-cover .wv-cover-controls button:active { scale: .93; }
+.wv-cover .wv-cover-controls button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.wv-play-icon { translate: 1px 0; }
+
+/* Artwork over the whole card, with a scrim under the text */
+.wv-cover[data-place='full'] { --ink: #fff; --ink-2: rgb(255 255 255 / .86); --w-fill-3: rgb(255 255 255 / .32); }
+.wv-cover[data-place='full'] > * { grid-area: 1 / 1; }
+.wv-cover[data-place='full'] .wv-cover-art::after { content: ''; position: absolute; inset: auto 0 0; height: 96px; background: linear-gradient(transparent, rgb(0 0 0 / .46) 45%, rgb(0 0 0 / .76)); }
+.wv-cover[data-place='full'] :is(.wv-cover-title, .wv-track-progress) { z-index: 2; align-self: end; }
+.wv-cover[data-place='full'] .wv-track-progress { margin-bottom: 11px; }
+.wv-cover[data-place='full']:has(.wv-track-progress) .wv-cover-title { margin-bottom: 22px; }
+
+/* Artwork above the text */
+.wv-cover[data-place='above'] { grid-template: auto minmax(0, 1fr) auto auto / minmax(0, 1fr); }
+.wv-cover[data-place='above'] .wv-cover-art { grid-area: 1 / 1; aspect-ratio: 1; }
+.wv-cover[data-place='above'] .wv-cover-title { grid-row: 2; align-self: start; margin-block: 11px 10px; }
+.wv-cover[data-place='above'] .wv-track-progress { grid-row: 3; margin-bottom: 12px; }
+
+/* Artwork beside the text */
+.wv-cover[data-place='beside'] { grid-template: minmax(0, 1fr) auto auto / auto minmax(0, 1fr); }
+.wv-cover[data-place='beside'] .wv-cover-art { grid-area: 1 / 1 / -1 / 2; height: 100cqh; aspect-ratio: 1; }
+.wv-cover[data-place='beside'] .wv-cover-title { grid-area: 1 / 2; align-self: start; }
+.wv-cover[data-place='beside'] .wv-track-progress { grid-area: 2 / 2; margin-bottom: 14px; }
+.wv-cover[data-place='beside'][data-controls='art'] { --side: 12px; }
+.wv-cover[data-place='beside'][data-controls='art'] .wv-cover-title strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-height: 1.25; white-space: normal; }
+
+/* Controls over the artwork: hidden until the pointer or the keyboard gets there */
+.wv-cover[data-controls='art'] .wv-cover-controls { z-index: 1; grid-area: 1 / 1; background: rgb(0 0 0 / .36); transition: opacity 180ms ease; }
+.wv-cover[data-controls='art'][data-place='beside'] .wv-cover-controls { grid-row: 1 / -1; }
+.wv-cover[data-place='full'] .wv-cover-controls { padding-bottom: 46px; }
+.wv-cover[data-controls='art'] .wv-cover-controls button { background: rgb(0 0 0 / .52); color: #fff; }
+.wv-cover[data-controls='art'] .wv-cover-controls .wv-cover-play { background: #fff; color: #111; }
+@media (hover: hover) {
+  .wv-cover[data-controls='art']:not([data-always]) .wv-cover-controls { opacity: 0; }
+  .wv-cover[data-controls='art']:is(:hover, :focus-within) .wv-cover-controls { opacity: 1; }
+  .wv-cover .wv-cover-controls button:hover { background: var(--w-fill-3); }
+  .wv-cover .wv-cover-controls .wv-cover-play:hover { background: color-mix(in srgb, var(--ink) 86%, var(--bg-base)); }
+  .wv-cover[data-controls='art'] .wv-cover-controls button:hover { background: rgb(0 0 0 / .74); }
+  .wv-cover[data-controls='art'] .wv-cover-controls .wv-cover-play:hover { background: #fff; scale: 1.06; }
+}
+
+/* Controls below the text */
+.wv-cover[data-controls='text'] .wv-cover-controls { justify-content: flex-start; margin: 0 var(--side) 16px; }
+.wv-cover[data-place='above'][data-controls='text'] .wv-cover-controls { grid-row: 4; }
+.wv-cover[data-place='beside'][data-controls='text'] .wv-cover-controls { grid-area: 3 / 2; }
+.wv-cover[data-recents] { grid-template-columns: auto minmax(170px, 1fr) minmax(0, 1.6fr); }
+.wv-cover-recents { grid-area: 1 / 3 / -1 / 4; align-content: center; margin: 14px 14px 14px 6px; }
+.wv-thumb { flex: none; width: 38px; height: 38px; overflow: hidden; border-radius: 9px; background: var(--w-fill-2); }
+@container widget (max-height: 135px) {
+  .wv-cover[data-controls='text'] .wv-cover-controls { margin-bottom: 13px; }
+  .wv-cover[data-place='beside'][data-controls='text'] .wv-track-progress { margin-bottom: 9px; }
+  .wv-cover .wv-cover-controls button { width: 28px; height: 28px; }
+  .wv-cover .wv-cover-controls .wv-cover-play { width: 34px; height: 34px; }
+}
+@container widget (min-height: 240px) and (min-width: 480px) {
+  .wv-cover { --side: 20px; }
+  .wv-cover-title { margin-block: 18px; }
+  .wv-cover-title strong { font-size: 19px; letter-spacing: -.02em; }
+  .wv-cover-title span { font-size: 14px; }
+  .wv-cover[data-controls='text'] .wv-cover-controls { margin-bottom: 20px; }
+}
+
+.wv-tiles { display: grid; flex: 1; align-content: center; row-gap: 14px; min-width: 0; min-height: 0; margin: 0; padding: 0; list-style: none; }
+.wv-tiles > li { min-width: 0; }
+.wv-tile { display: grid; align-content: start; width: 100%; }
+.wv-tile-art { position: relative; overflow: hidden; margin-bottom: 7px; border-radius: var(--w-r-sm); background: var(--w-fill-2); color: var(--ink-3); }
+.wv-tile-art > i { position: absolute; right: 7px; bottom: 7px; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: #fff; color: #111; transition: opacity 160ms ease, scale 260ms var(--w-spring); }
+.wv-tile strong { color: var(--ink); font-size: 13px; font-weight: 560; line-height: 1.3; }
+.wv-tile > span:last-child { color: var(--ink-2); font-size: 12px; line-height: 1.3; }
+@media (hover: hover) {
+  .wv-tile:not([data-playing], :hover, :focus-visible) .wv-tile-art > i { opacity: 0; scale: .8; }
+}
