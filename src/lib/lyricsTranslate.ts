@@ -6,12 +6,35 @@ export type LyricsTranslateTarget = 'auto' | 'es' | 'en';
 export interface LyricsTranslationResult {
   sourceLang: string;
   targetLang: 'es' | 'en';
+  /** One entry per lyric line. Empty when the line reads the same in both languages. */
   lines: string[];
   translatedAt: number;
 }
 
+/* ── The switch: once on, it stays on across songs and restarts ── */
+
+const ON_KEY = 'west_lyrics_translate_on_v1';
+const listeners = new Set<() => void>();
+
+export const translationSwitch = {
+  subscribe(listener: () => void) {
+    listeners.add(listener);
+    return () => { listeners.delete(listener); };
+  },
+  isOn() {
+    try { return localStorage.getItem(ON_KEY) === '1'; } catch { return false; }
+  },
+  set(on: boolean) {
+    try { localStorage.setItem(ON_KEY, on ? '1' : '0'); } catch { /* private mode */ }
+    listeners.forEach(listener => listener());
+  },
+};
+
+/* ── Cache ── */
+
 const store = createStore('apheka-music-services', 'cache');
-const CACHE_KEY = 'lyrics_translations_v1';
+const CACHE_KEY = 'lyrics_translations_v2';
+const CACHE_SONGS = 300;
 
 let memCache: Record<string, LyricsTranslationResult> = {};
 let cacheLoaded: Promise<void> | null = null;
@@ -26,10 +49,9 @@ const ensureCache = () =>
 
 function hashLines(lines: string[]): string {
   let h = 2166136261;
-  for (let i = 0; i < lines.length; i++) {
-    const s = lines[i] || '';
-    for (let j = 0; j < s.length; j++) {
-      h ^= s.charCodeAt(j);
+  for (const line of lines) {
+    for (let j = 0; j < line.length; j++) {
+      h ^= line.charCodeAt(j);
       h = Math.imul(h, 16777619);
     }
     h ^= 10;
@@ -38,180 +60,192 @@ function hashLines(lines: string[]): string {
   return (h >>> 0).toString(36) + '_' + lines.length;
 }
 
-/** Light heuristic to decide target language when set to 'auto': Spanish → EN, anything else → ES. */
+/** First guess for 'auto'. The service's own detection corrects it afterwards. */
 export function guessTargetLang(lines: string[]): 'es' | 'en' {
   const sample = lines.slice(0, 24).join(' ').toLowerCase();
-  if (!sample.trim()) return 'es';
   const esHints =
     (sample.match(/[áéíóúñ¿¡]/g) || []).length * 2 +
     (sample.match(/\b(que|de|la|el|en|por|para|con|una|los|las|pero|como|cuando|corazón|quiero|eres|estoy|siempre|nunca|contigo|amor|noche|vida)\b/g) || []).length;
   const enHints =
     (sample.match(/\b(the|and|you|that|with|have|this|from|your|just|know|love|don't|can't|won't|i'm|it's|when|never|always|heart|night)\b/g) || []).length;
-  if (esHints >= 6 && esHints > enHints * 1.4) return 'en';
-  return 'es';
+  return esHints >= 6 && esHints > enHints * 1.4 ? 'en' : 'es';
 }
 
-async function translateBatchMyMemory(
-  texts: string[],
-  targetLang: 'es' | 'en',
-  signal: AbortSignal
-): Promise<{ translated: string[]; sourceLang: string }> {
-  const sourceLang = targetLang === 'es' ? 'en' : 'es';
-  const joined = texts.join('\n');
-  const url =
-    'https://api.mymemory.translated.net/get?q=' +
-    encodeURIComponent(joined.slice(0, 480)) +
-    '&langpair=' +
-    encodeURIComponent(`${sourceLang}|${targetLang}`);
-  const response = await catalogFetch(url, {
-    signal: AbortSignal.any([signal, AbortSignal.timeout(12000)]),
-  });
-  if (!response.ok) throw new Error('MyMemory unavailable');
-  const payload = await response.json();
-  const translatedText = typeof payload?.responseData?.translatedText === 'string'
-    ? payload.responseData.translatedText
-    : '';
-  if (!translatedText.trim()) throw new Error('MyMemory empty');
-  const split = translatedText.split(/\r?\n/).map((s: string) => s.trim());
-  const out = texts.map((orig, i) => split[i] || orig);
-  return { translated: out, sourceLang };
+/* ── Services ── */
+
+type Translated = { text: string; source: string };
+
+const REQUEST_CHARS = 3000;
+
+/** One result per text, in order. Line breaks inside a text are kept, so a stanza keeps its context. */
+async function google(texts: string[], target: 'es' | 'en', signal: AbortSignal): Promise<Translated[]> {
+  const out: Translated[] = [];
+  for (let start = 0; start < texts.length;) {
+    const body = new URLSearchParams();
+    let size = 0;
+    let end = start;
+    while (end < texts.length && end - start < 60 && (end === start || size + texts[end].length <= REQUEST_CHARS)) {
+      size += texts[end].length;
+      body.append('q', texts[end++]);
+    }
+    const response = await catalogFetch(
+      `https://translate.googleapis.com/translate_a/t?client=gtx&sl=auto&tl=${target}`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+        body: body.toString(),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(12000)]),
+      }
+    );
+    if (!response.ok) throw new Error('Google Translate unavailable');
+    let payload: unknown = await response.json();
+    // A single text may come back unwrapped.
+    if (Array.isArray(payload) && typeof payload[0] === 'string') payload = [payload];
+    if (!Array.isArray(payload) || payload.length !== end - start) throw new Error('Google Translate answer');
+    for (const item of payload) {
+      const [text, source] = Array.isArray(item) ? item : [item, ''];
+      if (typeof text !== 'string') throw new Error('Google Translate answer');
+      out.push({ text, source: typeof source === 'string' ? source : '' });
+    }
+    start = end;
+  }
+  return out;
 }
 
-async function translateBatch(
-  texts: string[],
-  targetLang: 'es' | 'en',
-  signal: AbortSignal
-): Promise<{ translated: string[]; sourceLang: string }> {
-  // Tag every non-empty line with a numeric marker so Google Translate cannot merge/drop lines.
-  const tagged = texts.map((line, i) => `⟪${i}⟫ ${line}`).join('\n');
-  const url =
-    'https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=' +
-    encodeURIComponent(targetLang) +
-    '&dt=t&q=' +
-    encodeURIComponent(tagged);
+/** Backup service. Short requests only, so it goes block by block. */
+async function myMemory(texts: string[], target: 'es' | 'en', signal: AbortSignal): Promise<Translated[]> {
+  const source = target === 'es' ? 'en' : 'es';
+  const out: Translated[] = [];
+  for (const text of texts) {
+    const response = await catalogFetch(
+      `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text.slice(0, 480))}&langpair=${source}%7C${target}`,
+      { signal: AbortSignal.any([signal, AbortSignal.timeout(12000)]) }
+    );
+    const payload = response.ok ? await response.json() : null;
+    const translated = payload?.responseData?.translatedText;
+    // The free quota answers with a warning in place of the text.
+    if (typeof translated !== 'string' || !translated.trim() || payload.responseStatus !== 200) {
+      throw new Error('MyMemory unavailable');
+    }
+    out.push({ text: translated, source });
+  }
+  return out;
+}
 
+async function translate(texts: string[], target: 'es' | 'en', signal: AbortSignal) {
   try {
-    const response = await catalogFetch(url, {
-      signal: AbortSignal.any([signal, AbortSignal.timeout(12000)]),
-    });
-    if (!response.ok) {
-      throw new Error('Google Translate unavailable');
-    }
-    const payload = await response.json();
-    const segments = Array.isArray(payload?.[0]) ? payload[0] : [];
-    const sourceLang = typeof payload?.[2] === 'string' ? payload[2] : 'auto';
-    const joined = segments
-      .map((seg: unknown) => (Array.isArray(seg) && typeof seg[0] === 'string' ? seg[0] : ''))
-      .join('');
-
-    const out = new Array<string>(texts.length).fill('');
-    const markerRegex = /⟪\s*(\d+)\s*⟫\s*([\s\S]*?)(?=⟪\s*\d+\s*⟫|$)/g;
-    let matchedCount = 0;
-    let match: RegExpExecArray | null;
-    while ((match = markerRegex.exec(joined)) !== null) {
-      const idx = Number(match[1]);
-      if (idx >= 0 && idx < texts.length) {
-        out[idx] = match[2].replace(/\r?\n+$/g, '').trim();
-        matchedCount++;
-      }
-    }
-
-    if (matchedCount < Math.ceil(texts.length * 0.6)) {
-      const split = joined
-        .split(/\r?\n/)
-        .map((s: string) => s.replace(/^⟪\s*\d+\s*⟫\s*/, '').trim());
-      for (let i = 0; i < texts.length; i++) {
-        out[i] = split[i] ?? texts[i];
-      }
-    } else {
-      for (let i = 0; i < texts.length; i++) {
-        if (!out[i] && texts[i]) out[i] = texts[i];
-      }
-    }
-
-    return { translated: out, sourceLang };
-  } catch (err) {
+    return { items: await google(texts, target, signal), reliable: true };
+  } catch {
     if (signal.aborted) throw new DOMException('Cancelado', 'AbortError');
     try {
-      return await translateBatchMyMemory(texts, targetLang, signal);
+      return { items: await myMemory(texts, target, signal), reliable: false };
     } catch {
+      if (signal.aborted) throw new DOMException('Cancelado', 'AbortError');
       throw new Error('No se pudo traducir la letra en este momento.');
     }
   }
 }
 
+/** Loose words, for the study list. */
+export async function translateWords(words: string[], target: 'es' | 'en', signal: AbortSignal): Promise<string[]> {
+  return (await translate(words, target, signal)).items.map(item => item.text.trim().toLocaleLowerCase());
+}
+
+/* ── Lyrics ── */
+
+const BLOCK_LINES = 6;
+const BLOCK_CHARS = 420;
+const NOT_SUNG = /^[\[(].*[\])]$|^(?:instrumental|música|music)$|^[♪♫\s.…-]*$/i;
+
+const bare = (value: string) => value.toLocaleLowerCase().normalize('NFD').replace(/[^\p{L}\p{N}]/gu, '');
+
+/** A translated line, ready to sit beside the original. */
+function dress(original: string, translated: string): string {
+  const text = translated.trim();
+  if (!text || bare(text) === bare(original)) return '';
+  return /^[^\p{L}]*\p{Lu}/u.test(original)
+    ? text.replace(/\p{Ll}/u, letter => letter.toLocaleUpperCase())
+    : text;
+}
+
+/** Neighbouring lines travel together so a sentence split across them keeps its meaning. */
+function stanzas(lines: string[]): number[][] {
+  const blocks: number[][] = [];
+  let block: number[] = [];
+  let size = 0;
+  const close = () => {
+    if (block.length) blocks.push(block);
+    block = [];
+    size = 0;
+  };
+  lines.forEach((line, index) => {
+    const text = line.trim();
+    if (!text || NOT_SUNG.test(text)) return close();
+    if (block.length >= BLOCK_LINES || size + text.length > BLOCK_CHARS) close();
+    block.push(index);
+    size += text.length + 1;
+  });
+  close();
+  return blocks;
+}
+
 /**
- * Translates lyric lines 1-to-1 preserving exact index alignment for synchronized display.
- * Persists results in IndexedDB so revisiting a song translates instantaneously.
+ * Translates lyric lines one to one, so they stay in step with the timing.
+ * Kept on disk: a song translated once shows instantly, also without a connection.
  */
 export async function translateLyricsLines(
   trackKey: string,
   lines: string[],
   targetPref: LyricsTranslateTarget,
-  signal: AbortSignal
+  signal: AbortSignal,
+  online = true
 ): Promise<LyricsTranslationResult> {
   if (signal.aborted) throw new DOMException('Cancelado', 'AbortError');
-  const resolvedTarget: 'es' | 'en' =
-    targetPref === 'auto' ? guessTargetLang(lines) : targetPref;
-  const cacheId = `${trackKey}::${resolvedTarget}::${hashLines(lines)}`;
-
+  const cacheId = `${trackKey}::${targetPref}::${hashLines(lines)}`;
   await ensureCache();
   const cached = memCache[cacheId];
-  if (cached && cached.lines.length === lines.length) {
-    return cached;
+  if (cached && cached.lines.length === lines.length) return cached;
+  if (!online) throw new Error('Sin conexión: esta letra aún no se había traducido.');
+
+  const blocks = stanzas(lines);
+  const textOf = (block: number[]) => block.map(i => lines[i].trim()).join('\n');
+  // A chorus is asked once, so it reads the same every time.
+  const unique = [...new Set(blocks.map(textOf))];
+
+  let target: 'es' | 'en' = targetPref === 'auto' ? guessTargetLang(lines) : targetPref;
+  let answer = await translate(unique, target, signal);
+  const weight: Record<string, number> = {};
+  answer.items.forEach((item, i) => {
+    weight[item.source] = (weight[item.source] || 0) + unique[i].length;
+  });
+  const sourceLang = Object.entries(weight).sort((a, b) => b[1] - a[1])[0]?.[0] || 'auto';
+  if (targetPref === 'auto' && sourceLang === target) {
+    target = target === 'es' ? 'en' : 'es';
+    answer = await translate(unique, target, signal);
   }
 
-  const nonEmptyIndices: number[] = [];
-  const nonEmptyTexts: string[] = [];
-  for (let i = 0; i < lines.length; i++) {
-    const clean = (lines[i] || '').trim();
-    if (clean && !/^[\[(]?(instrumental|música|music|♪+)[\])]?$/i.test(clean)) {
-      nonEmptyIndices.push(i);
-      nonEmptyTexts.push(clean);
-    }
+  const byBlock = new Map(unique.map((text, i) => [text, answer.items[i].text.split(/\r?\n/)]));
+  const result = lines.map(() => '');
+  const loose: number[] = [];
+  for (const block of blocks) {
+    const parts = byBlock.get(textOf(block))!;
+    if (parts.length === block.length) block.forEach((line, i) => { result[line] = dress(lines[line].trim(), parts[i]); });
+    else loose.push(...block);
+  }
+  // Rarely two lines come back merged; those are asked one by one.
+  if (loose.length) {
+    const retry = await translate(loose.map(i => lines[i].trim()), target, signal);
+    loose.forEach((line, i) => { result[line] = dress(lines[line].trim(), retry.items[i].text); });
   }
 
-  const resultLines = lines.slice();
-  let detectedSource = 'auto';
-
-  // Chunk into batches of <= 1200 chars to respect URL limits cleanly
-  const MAX_CHUNK_CHARS = 1150;
-  let cursor = 0;
-  while (cursor < nonEmptyTexts.length) {
-    if (signal.aborted) throw new DOMException('Cancelado', 'AbortError');
-    const batchTexts: string[] = [];
-    const batchTargetIndices: number[] = [];
-    let charCount = 0;
-    while (cursor < nonEmptyTexts.length) {
-      const next = nonEmptyTexts[cursor];
-      if (batchTexts.length > 0 && charCount + next.length + 10 > MAX_CHUNK_CHARS) break;
-      batchTexts.push(next);
-      batchTargetIndices.push(nonEmptyIndices[cursor]);
-      charCount += next.length + 10;
-      cursor++;
-    }
-    const { translated, sourceLang } = await translateBatch(batchTexts, resolvedTarget, signal);
-    if (detectedSource === 'auto' && sourceLang) detectedSource = sourceLang;
-    for (let i = 0; i < batchTargetIndices.length; i++) {
-      resultLines[batchTargetIndices[i]] = translated[i] || batchTexts[i];
-    }
+  const value: LyricsTranslationResult = { sourceLang, targetLang: target, lines: result, translatedAt: Date.now() };
+  if (answer.reliable) {
+    memCache = Object.fromEntries(
+      Object.entries({ ...memCache, [cacheId]: value })
+        .sort((a, b) => b[1].translatedAt - a[1].translatedAt)
+        .slice(0, CACHE_SONGS)
+    );
+    await set(CACHE_KEY, memCache, store).catch(() => {});
   }
-
-  const result: LyricsTranslationResult = {
-    sourceLang: detectedSource,
-    targetLang: resolvedTarget,
-    lines: resultLines,
-    translatedAt: Date.now(),
-  };
-
-  memCache[cacheId] = result;
-  const trimmed = Object.fromEntries(
-    Object.entries(memCache)
-      .sort((a, b) => (b[1].translatedAt || 0) - (a[1].translatedAt || 0))
-      .slice(0, 120)
-  );
-  memCache = trimmed;
-  await set(CACHE_KEY, trimmed, store).catch(() => {});
-
-  return result;
+  return value;
 }

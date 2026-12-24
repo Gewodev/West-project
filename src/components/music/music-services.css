@@ -251,3 +251,20 @@
 .catalog-pages > span { font:11.5px var(--font-mono); color:var(--text-tertiary); min-width:54px; text-align:center; }
 .catalog-song-artwork { overflow: hidden; }
 .catalog-song-artwork[data-yt-preview="true"] img { transform: scale(1.34); }
+
+/* Highlighted words and the study list */
+.lyrics-pane [data-w][data-mark] { box-shadow: inset 0 -.34em 0 rgb(255 214 74 / .5); border-radius: .14em; }
+.lyrics-pane [data-w] { cursor: inherit; }
+.lyrics-study { position: absolute; z-index: 40; left: 50%; bottom: 14px; translate: -50% 0; display: grid; gap: 10px; box-sizing: border-box; width: min(360px, calc(100% - 24px)); padding: 14px; border-radius: 18px; background: rgb(22 22 26 / .9); color: #fff; backdrop-filter: blur(24px); box-shadow: 0 18px 50px rgb(0 0 0 / .4); animation: lyrics-study-in .32s cubic-bezier(.2, .9, .3, 1.15); }
+.lyrics-pane.is-fullscreen .lyrics-study { bottom: 76px; }
+.lyrics-study header { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.lyrics-study header strong { display: block; font: 600 14px/1.35 var(--font-primary); }
+.lyrics-study header small { display: block; font: 430 12px/1.35 var(--font-primary); color: rgb(255 255 255 / .6); }
+.lyrics-study header button { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: rgb(255 255 255 / .12); color: #fff; cursor: pointer; }
+.lyrics-study ul { display: flex; flex-wrap: wrap; gap: 6px; max-height: 132px; overflow-y: auto; margin: 0; padding: 0; list-style: none; scrollbar-width: thin; }
+.lyrics-study li button { display: inline-flex; align-items: baseline; gap: 6px; padding: 5px 9px; border-radius: 9px; background: rgb(255 255 255 / .1); color: #fff; font: 500 13px/1.3 var(--font-primary); cursor: pointer; }
+.lyrics-study li span { font-weight: 430; color: rgb(255 255 255 / .62); }
+.lyrics-study footer { display: flex; gap: 8px; }
+.lyrics-study footer button { flex: 1; justify-content: center; }
+.lyrics-study footer .btn-secondary { background: rgb(255 255 255 / .12); color: #fff; }
+@keyframes lyrics-study-in { from { opacity: 0; transform: translateY(14px) scale(.97); } }

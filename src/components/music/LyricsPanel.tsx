@@ -1,7 +1,7 @@
 /// <reference lib="es2022.intl" />
 import LyricsPlaybackClock from './LyricsPlaybackClock';
 import { useCoverPalette } from '../../hooks/useCoverPalette';
-import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { useDialogFocus } from '../../hooks/useDialogFocus';
 import {
@@ -17,6 +17,7 @@ import {
   FileText,
   Sparkles,
   Flag,
+  Highlighter,
 } from 'lucide-react';
 import { useAppSlice } from '../../store/AppContext';
 import { openQuickReport } from '../../lib/quickReport';
@@ -40,9 +41,14 @@ import { buildDirectWordTimings } from '../../lib/lyricsTiming';
 import { placeLyrics } from '../../lib/lyricsPlacement';
 import { youtubeVideoId } from '../../lib/youtubeRecording';
 import {
+  guessTargetLang,
   translateLyricsLines,
+  translateWords,
+  translationSwitch,
   type LyricsTranslateTarget,
 } from '../../lib/lyricsTranslate';
+import { lyricMarks, markKey } from '../../lib/lyricMarks';
+import LyricStudyCard from './LyricStudyCard';
 import './music-services.css';
 
 const TRANSLATE_LANG_KEY = 'west_lyrics_translate_lang_v1';
@@ -93,6 +99,18 @@ function alignRenderTokens(text: string, words?: LyricWord[]): RenderToken[] | n
   return out.length === words.length ? out : words.map(w => ({ text: w.text, isBg: w.isBackground }));
 }
 
+const isMarked = (text: string, marked: Set<string>) =>
+  marked.size > 0 && text.split(/\s+/).some(part => marked.has(markKey(part)));
+
+/** Plain text with every word addressable, so a right click knows which one it landed on. */
+function words_(text: string, marked: Set<string>) {
+  return text.split(/(\s+)/).map((part, index) =>
+    !part || /^\s+$/.test(part) ? part : (
+      <span key={index} data-w={part} data-mark={isMarked(part, marked) || undefined}>{part}</span>
+    )
+  );
+}
+
 const LyricLine = memo(function LyricLine({
   index,
   text,
@@ -100,6 +118,7 @@ const LyricLine = memo(function LyricLine({
   singer,
   translated,
   showTranslation,
+  marks,
   time,
   state,
   highlightMode,
@@ -113,6 +132,8 @@ const LyricLine = memo(function LyricLine({
   singer?: string;
   translated?: string;
   showTranslation: boolean;
+  /** Highlighted words of this song, one per line of the string. */
+  marks: string;
   time: number;
   state: 'past' | 'active' | 'upcoming';
   highlightMode: 'character' | 'word' | 'phrase';
@@ -145,6 +166,7 @@ const LyricLine = memo(function LyricLine({
       Array.from(graphemes.segment(unit), token => ({ text: token.segment }))
     );
   }, [isActive, text, words, highlightMode]);
+  const marked = useMemo(() => new Set(marks ? marks.split('\n') : []), [marks]);
   const clampedDist = Math.min(4, Math.max(0, distance));
   return (
     <button
@@ -154,6 +176,7 @@ const LyricLine = memo(function LyricLine({
       data-state={state}
       data-dist={clampedDist}
       data-singer={singer || undefined}
+      data-line-text={text}
       disabled={disabled}
       onClick={handle}
       className={`lyrics-row ${isActive ? 'lyrics-line-active' : 'lyrics-line'} ${showTranslation ? 'is-split' : ''}`}
@@ -161,24 +184,28 @@ const LyricLine = memo(function LyricLine({
       <span className="lyrics-col-original">
         {wordClusters
           ? wordClusters.map((cluster, gi) => {
+              const whole = cluster.map(tok => tok.text).join('').trim();
+              const mark = { 'data-w': whole, 'data-mark': isMarked(whole, marked) || undefined };
+              const joined = cluster.length > 1 || highlightMode === 'character';
               const items = cluster.map((tok, ti) => (
                 <span
                   key={ti}
                   className={`${highlightMode === 'word' ? 'lyric-char lyric-word' : 'lyric-char'}${tok.isBg ? ' is-bg' : ''}`}
                   data-word-state={highlightMode === 'word' ? 'idle' : undefined}
+                  {...(joined ? {} : mark)}
                 >
                   {tok.text}
                 </span>
               ));
-              return cluster.length > 1 || highlightMode === 'character' ? (
-                <span key={gi} className="lyric-word-join">
+              return joined ? (
+                <span key={gi} className="lyric-word-join" {...mark}>
                   {items}
                 </span>
               ) : (
                 <React.Fragment key={gi}>{items}</React.Fragment>
               );
             })
-          : text}
+          : words_(text, marked)}
       </span>
       {showTranslation && (
         <span className="lyrics-col-translation" aria-label="Traducción">
@@ -502,8 +529,10 @@ function LyricsPanel({
   const [interlude, setInterlude] = useState<LyricGapState>({ active: false, beforeIndex: -1, progress: 0 });
   const paneRef = useRef<HTMLElement>(null);
 
-  // Side-by-side translation is session/track-transient (never persisted across reopen or track change)
-  const [translateOn, setTranslateOn] = useState<boolean>(false);
+  // Once on, translation stays on for every song until it is switched off.
+  const translateOn = useSyncExternalStore(translationSwitch.subscribe, translationSwitch.isOn);
+  const marks = useSyncExternalStore(lyricMarks.subscribe, () => lyricMarks.of(track?.id));
+  const markedKeys = useMemo(() => marks.map(mark => mark.key).join('\n'), [marks]);
   const [translateTarget, setTranslateTarget] = useState<LyricsTranslateTarget>(() => {
     try {
       const saved = localStorage.getItem(TRANSLATE_LANG_KEY);
@@ -598,7 +627,6 @@ function LyricsPanel({
       setLyrics(null);
       setActive(-1);
       setInterlude({ active: false, beforeIndex: -1, progress: 0 });
-      setTranslateOn(false);
       setTranslatedLines(null);
       setTranslateError('');
     }
@@ -680,13 +708,11 @@ function LyricsPanel({
       setTranslateError('');
       return;
     }
-    if (!online) {
-      setTranslateError('Traducción sin conexión disponible solo para letras ya traducidas.');
-    }
     const controller = new AbortController();
     setTranslating(true);
     setTranslateError('');
-    void translateLyricsLines(track.id, sourceTextLines, translateTarget, controller.signal)
+    setTranslatedLines(null);
+    void translateLyricsLines(track.id, sourceTextLines, translateTarget, controller.signal, online)
       .then(res => {
         if (!controller.signal.aborted) {
           setTranslatedLines(res.lines);
@@ -694,9 +720,9 @@ function LyricsPanel({
           setTranslateError('');
         }
       })
-      .catch(() => {
+      .catch(reason => {
         if (!controller.signal.aborted) {
-          setTranslateError('No se pudo traducir ahora.');
+          setTranslateError(reason instanceof Error ? reason.message : 'No se pudo traducir ahora.');
         }
       })
       .finally(() => {
@@ -1027,6 +1053,28 @@ function LyricsPanel({
     setTranslateTarget(prev => (prev === 'auto' ? 'es' : prev === 'es' ? 'en' : 'auto'));
   }, []);
 
+  // Right click highlights a word; its meaning is looked up so the list is ready to study.
+  const markWord = (event: React.MouseEvent) => {
+    const target = (event.target as HTMLElement).closest<HTMLElement>('[data-w]');
+    if (!target || !track) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const line = target.closest<HTMLElement>('[data-line-text]')?.dataset.lineText || '';
+    const word = lyricMarks.toggle(track.id, { title: track.title, artist: track.artist }, target.dataset.w || '', line);
+    if (!word || !online) return;
+    const trackId = track.id;
+    const into = translateTarget === 'auto' ? guessTargetLang(sourceTextLines) : translateTarget;
+    void translateWords([word], into, AbortSignal.timeout(15000))
+      .then(([meaning]) => lyricMarks.setMeanings(trackId, { [word]: meaning }))
+      .catch(() => {});
+  };
+
+  // The study list is offered once the last line has been reached.
+  const lastReached = Boolean(lyrics?.lines.length && active >= lyrics.lines.length - 1);
+  useEffect(() => {
+    if (lastReached && track && lyricMarks.of(track.id).length) lyricMarks.offer(track.id);
+  }, [lastReached, track?.id]);
+
   const syncedMismatch = Boolean(
     lyrics &&
     !lyrics.isOverride &&
@@ -1099,6 +1147,29 @@ function LyricsPanel({
               <SlidersHorizontal size={14} />
             </button>
           ) : null}
+          {!fullscreen && track && lyrics && !lyrics.instrumental && (
+            <button
+              type="button"
+              className={`btn-ghost ${translateOn ? 'is-active' : ''}`}
+              title={translateOn ? 'Quitar traducción' : 'Traducir la letra'}
+              aria-label="Traducir la letra"
+              aria-pressed={translateOn}
+              onClick={() => translationSwitch.set(!translateOn)}
+            >
+              <Languages size={14} />
+            </button>
+          )}
+          {!fullscreen && marks.length > 0 && track && (
+            <button
+              type="button"
+              className="btn-ghost"
+              title={`Palabras resaltadas (${marks.length})`}
+              aria-label="Palabras resaltadas"
+              onClick={() => lyricMarks.offer(track.id)}
+            >
+              <Highlighter size={14} />
+            </button>
+          )}
           {!fullscreen && track && (
             <button
               type="button"
@@ -1179,6 +1250,7 @@ function LyricsPanel({
         <div
           ref={scroller}
           className={`lyrics-lines ${showSplitTranslation ? 'is-split' : ''}`}
+          onContextMenu={markWord}
           onWheel={resumeFollowing}
           onTouchMove={resumeFollowing}
           onKeyDown={event => {
@@ -1228,6 +1300,7 @@ function LyricsPanel({
                   singer={line.singer}
                   translated={translated}
                   showTranslation={showSplitTranslation}
+                  marks={markedKeys}
                   time={line.time}
                   state={state}
                   highlightMode={line.words?.length ? highlightMode : 'phrase'}
@@ -1251,7 +1324,7 @@ function LyricsPanel({
           )}
         </div>
       ) : plainFallbackText ? (
-        <div className={`lyrics-plain ${showSplitTranslation ? 'is-split' : ''}`}>
+        <div className={`lyrics-plain ${showSplitTranslation ? 'is-split' : ''}`} onContextMenu={markWord}>
           {plainFallbackText.split(/\r?\n/).map((line, index) => {
             const sectionMatch = line.match(/^\s*\[([^\]]{2,36})\]\s*$/);
             return (
@@ -1259,7 +1332,7 @@ function LyricsPanel({
                 {sectionMatch ? (
                   <p className="lyrics-plain-section">{sectionMatch[1].trim()}</p>
                 ) : (
-                  <p>{line || '\u00a0'}</p>
+                  <p data-line-text={line}>{line ? words_(line, new Set(marks.map(mark => mark.key))) : '\u00a0'}</p>
                 )}
                 {showSplitTranslation && (
                   <p className={`lyrics-col-translation ${sectionMatch ? 'lyrics-plain-section' : ''}`}>
@@ -1399,13 +1472,20 @@ function LyricsPanel({
               <span>Reportar</span>
             </button>
 
+            {marks.length > 0 && (
+              <button type="button" className="lyrics-dock-btn" onClick={() => lyricMarks.offer(track.id)} title="Copiar las palabras resaltadas">
+                <Highlighter size={14} />
+                <span>Palabras ({marks.length})</span>
+              </button>
+            )}
+
             {lyrics && !lyrics.instrumental && (
               <div className="lyrics-dock-translate-group">
                 <button
                   type="button"
                   className={`lyrics-dock-btn ${translateOn ? 'is-active' : ''}`}
                   aria-pressed={translateOn}
-                  onClick={() => setTranslateOn(v => !v)}
+                  onClick={() => translationSwitch.set(!translateOn)}
                   title="Mostrar traducción sincronizada a la derecha"
                 >
                   <Languages size={14} />
@@ -1428,6 +1508,8 @@ function LyricsPanel({
           </div>
         </div>, dockTarget
       )}
+
+      <LyricStudyCard />
 
       {fixModalOpen && track && (
         <LyricsFixModal
