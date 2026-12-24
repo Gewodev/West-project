@@ -13,6 +13,7 @@ import {YouTubeMusicMark} from '../music/YouTubeAccountSettings';
 import {useWestAccount} from '../../lib/westAccount';
 import '../music/music-studio.css';
 import '../music/youtube-account.css';
+import '../music/music.css';
 type Area='descubrir'|'biblioteca'|'playlists'|'downloads'|'escuchando'|'artistas'|'favoritas'|'youtube';
 const areas:Area[]=['descubrir','biblioteca','playlists','downloads','escuchando','artistas','favoritas','youtube'];
 const YouTubeCollectionPanel=lazy(()=>import('../music/YouTubeCollectionPanel'));
