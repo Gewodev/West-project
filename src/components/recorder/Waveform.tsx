@@ -107,7 +107,7 @@ export function PlayerWaveform({ peaks, bookmarks, player, onBookmark }: {
         <span ref={hint} className="rec-wave-hint" aria-hidden="true" />
       </div>
       {bookmarks.map(bookmark => (
-        <button key={bookmark.id} type="button" className="unstyled-btn rec-wave-mark" style={{ left: `${Math.min(100, (bookmark.sec / duration) * 100)}%` }}
+        <button key={bookmark.id} type="button" className="unstyled-btn rec-plain rec-wave-mark" style={{ left: `${Math.min(100, (bookmark.sec / duration) * 100)}%` }}
           title={`${bookmark.label} · ${formatClock(bookmark.sec)}`} aria-label={`Ir a ${bookmark.label}, ${formatClock(bookmark.sec)}`}
           onClick={() => onBookmark(bookmark)} />
       ))}

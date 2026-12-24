@@ -19,6 +19,10 @@ const RATE: usize = 16_000;
 const FRAME: usize = 512;
 /// Pieces stay under the 30 s window the recognizer was trained with.
 const MAX_PIECE_FRAMES: usize = 29 * RATE / FRAME;
+/// While recording, the text of a voice that does not pause must not take half a minute to appear.
+const MAX_LIVE_PIECE_FRAMES: usize = 14 * RATE / FRAME;
+/// In place of the first millisecond, when the audio arrives while it is recorded.
+pub const LIVE: &str = "live";
 /// Lead and tail kept around the voice so no syllable is clipped.
 const PAD_FRAMES: usize = 9;
 /// A far-away lecturer scores low: losing a sentence is worse than an extra cut.
@@ -402,8 +406,8 @@ pub fn sentences(words: Vec<Word>) -> Vec<Segment> {
 
 /// Decides where the audio is cut. It only sees voice probabilities and frame
 /// energy, so it can be tested without a model.
-#[derive(Default)]
 pub struct Cutter {
+    max_piece: usize,
     probs: Vec<f32>,
     energy: Vec<f32>,
     /// First and last voiced frame of the piece being built.
@@ -421,6 +425,10 @@ pub enum Cut {
 }
 
 impl Cutter {
+    pub fn new(max_piece: usize) -> Self {
+        Self { max_piece, probs: Vec::new(), energy: Vec::new(), voiced: None, active: false }
+    }
+
     pub fn push(&mut self, prob: f32, energy: f32) -> Cut {
         let index = self.probs.len();
         self.probs.push(prob);
@@ -437,7 +445,7 @@ impl Cutter {
         if silence >= LONG_PAUSE_FRAMES || (silence >= PAUSE_FRAMES && last - from >= MIN_PIECE_FRAMES) {
             return Cut::Piece { from, to: (last + PAD_FRAMES + 1).min(self.probs.len()) };
         }
-        if self.probs.len() - from >= MAX_PIECE_FRAMES {
+        if self.probs.len() - from >= self.max_piece {
             return Cut::Piece { from, to: self.best_cut(from) };
         }
         Cut::Wait
@@ -445,7 +453,7 @@ impl Cutter {
 
     /// The quietest third of a second in the second half of a piece without pauses.
     fn best_cut(&self, from: usize) -> usize {
-        let start = from + MAX_PIECE_FRAMES / 2;
+        let start = from + self.max_piece / 2;
         (start..self.probs.len() - PAD_FRAMES)
             .min_by(|a, b| self.quietness(*a).total_cmp(&self.quietness(*b)))
             .map_or(self.probs.len(), |at| at + PAD_FRAMES / 2)
@@ -486,7 +494,7 @@ fn emit(value: Value) {
 }
 
 fn work(args: &[std::ffi::OsString]) -> Result<(), String> {
-    let [runtime, model, vad, language, threads, start_ms] = args else {
+    let [runtime, model, vad, language, threads, start] = args else {
         return Err("Argumentos del motor de voz no válidos.".into());
     };
     let number = |value: &std::ffi::OsString| value.to_str().and_then(|v| v.parse::<usize>().ok()).unwrap_or(0);
@@ -499,11 +507,12 @@ fn work(args: &[std::ffi::OsString]) -> Result<(), String> {
     )?;
     emit(json!({ "type": "ready" }));
 
-    let mut cutter = Cutter::default();
+    let live = start.to_str() == Some(LIVE);
+    let mut cutter = Cutter::new(if live { MAX_LIVE_PIECE_FRAMES } else { MAX_PIECE_FRAMES });
     let mut input = std::io::stdin().lock();
     let mut samples: Vec<f32> = Vec::with_capacity(RATE * 40);
     // An interrupted class continues where its last piece ended.
-    let mut first_sample = number(start_ms) * RATE / 1000;
+    let mut first_sample = number(start) * RATE / 1000;
     std::io::copy(&mut input.by_ref().take(first_sample as u64 * 2), &mut std::io::sink())
         .map_err(|_| "Se interrumpió la lectura del audio.".to_string())?;
     let mut reported = first_sample;
@@ -611,12 +620,12 @@ mod tests {
 
     #[test]
     fn silence_is_never_transcribed() {
-        assert!(cut_all(&mut Cutter::default(), std::iter::repeat_n(0.02, 20_000)).is_empty());
+        assert!(cut_all(&mut Cutter::new(MAX_PIECE_FRAMES), std::iter::repeat_n(0.02, 20_000)).is_empty());
     }
 
     #[test]
     fn speech_without_pauses_is_cut_below_the_model_window_and_nothing_is_lost() {
-        let pieces = cut_all(&mut Cutter::default(), std::iter::repeat_n(0.9, 5_000));
+        let pieces = cut_all(&mut Cutter::new(MAX_PIECE_FRAMES), std::iter::repeat_n(0.9, 5_000));
         assert_eq!(pieces.first().unwrap().0, 0);
         assert_eq!(pieces.last().unwrap().1, 5_000);
         for pair in pieces.windows(2) {
@@ -631,7 +640,7 @@ mod tests {
             .chain(std::iter::repeat_n(0.9, 60))
             .chain(std::iter::repeat_n(0.0, 200))
             .chain(std::iter::repeat_n(0.9, 60));
-        let pieces = cut_all(&mut Cutter::default(), probs);
+        let pieces = cut_all(&mut Cutter::new(MAX_PIECE_FRAMES), probs);
         assert_eq!(pieces.len(), 2);
         assert!(pieces[0].0 <= 100 && pieces[0].1 >= 160 && pieces[0].1 < 200);
         assert!(pieces[1].0 <= 360 && pieces[1].1 == 420);

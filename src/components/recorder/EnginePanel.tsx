@@ -29,7 +29,7 @@ export function EnginePanel({ state, prefs, setPrefs, onOpenSettings }: {
           const preparing = state.preparing?.model === id ? state.preparing : null;
           return (
             <div key={id} className="rec-model" data-selected={state.model === id || undefined}>
-              <button type="button" role="radio" aria-checked={state.model === id} className="unstyled-btn" onClick={() => classTranscription.setModel(id)}>
+              <button type="button" role="radio" aria-checked={state.model === id} className="unstyled-btn rec-plain" onClick={() => classTranscription.setModel(id)}>
                 <strong>{name}{state.model === id && <Check size={13} />}</strong>
                 <span>{detail}</span>
                 <small>

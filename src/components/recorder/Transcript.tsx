@@ -23,7 +23,7 @@ function BlockEditor({ text, onSave, onCancel }: { text: string; onSave: (text: 
   const [draft, setDraft] = useState(text);
   return (
     <div className="rec-edit">
-      <textarea className="input-base" autoFocus value={draft} aria-label="Corregir el texto" onChange={event => setDraft(event.target.value)}
+      <textarea className="unstyled-input" autoFocus value={draft} aria-label="Corregir el texto" onChange={event => setDraft(event.target.value)}
         onKeyDown={event => {
           if (event.key === 'Escape') onCancel();
           else if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) onSave(draft);
@@ -41,7 +41,7 @@ function BlockEditor({ text, onSave, onCancel }: { text: string; onSave: (text: 
 const Block = memo(function Block({ block, sentences, active, editing, editable, onEdit, onSave }: BlockProps) {
   return (
     <div className="rec-block" data-first={block.first}>
-      <button type="button" className="unstyled-btn rec-time" data-sec={block.startSec}>{formatClock(block.startSec)}</button>
+      <button type="button" className="unstyled-btn rec-plain rec-time" data-sec={block.startSec}>{formatClock(block.startSec)}</button>
       {editing ? (
         <BlockEditor text={sentences.map(sentence => sentence.text).join(' ')} onCancel={() => onEdit(null)} onSave={text => onSave(block, text)} />
       ) : (
@@ -125,7 +125,7 @@ export function Transcript({ segments, mode, player, growing, query = '', match 
   useEffect(() => {
     if (!player) return;
     let word: Element | null = null;
-    return player.subscribe(sec => {
+    const follow = (sec: number) => {
       const index = sec > 0 ? indexAtTime(segments, sec + 0.05) : -1;
       setActive(index);
       const sentence = scroller.current?.querySelector('[data-active]');
@@ -135,7 +135,9 @@ export function Transcript({ segments, mode, player, growing, query = '', match 
       word?.removeAttribute('data-now');
       next?.setAttribute('data-now', '');
       word = next;
-    });
+    };
+    follow(player.time());
+    return player.subscribe(follow);
   }, [player, segments]);
 
   useEffect(() => {

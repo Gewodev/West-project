@@ -58,7 +58,7 @@ function Bookmarks({ clip, player }: { clip: VoiceClipMeta; player: ClipPlayer }
     <ul className="rec-marks" aria-label="Marcas">
       {bookmarks.map(bookmark => (
         <li key={bookmark.id}>
-          <button type="button" className="unstyled-btn rec-time" onClick={() => player.seek(bookmark.sec, true)}>{formatClock(bookmark.sec)}</button>
+          <button type="button" className="unstyled-btn rec-plain rec-time" onClick={() => player.seek(bookmark.sec, true)}>{formatClock(bookmark.sec)}</button>
           <input defaultValue={bookmark.label} aria-label={`Nombre de la marca en ${formatClock(bookmark.sec)}`} size={Math.max(6, bookmark.label.length)}
             onBlur={event => {
               const label = event.target.value.trim();
@@ -275,7 +275,7 @@ export function ClipView({ clip, player, transcription, view, onView, onAddNote,
             {searching ? (
               <label className="rec-search" data-inline="">
                 <Search size={14} />
-                <input autoFocus type="search" value={query} placeholder="Buscar en el texto" aria-label="Buscar en el texto"
+                <input autoFocus type="search" className="unstyled-input" value={query} placeholder="Buscar en el texto" aria-label="Buscar en el texto"
                   onChange={event => { setQuery(event.target.value); setMatch(0); }}
                   onKeyDown={event => {
                     if (event.key === 'Enter') setMatch(value => value + (event.shiftKey ? -1 : 1));

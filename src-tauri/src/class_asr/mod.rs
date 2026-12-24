@@ -237,7 +237,7 @@ fn in_background(command: &mut Command) -> &mut Command {
     command
 }
 
-fn worker_command(root: &Path, model: &store::Model, threads: usize, start_ms: u64) -> Result<Command, String> {
+fn worker_command(root: &Path, model: &store::Model, threads: usize, start: &str) -> Result<Command, String> {
     if !store::is_ready(root, model) {
         return Err("El motor de voz todavía no está preparado.".into());
     }
@@ -251,7 +251,7 @@ fn worker_command(root: &Path, model: &store::Model, threads: usize, start_ms: u
         .arg(store::runtime_dir(root))
         .arg(root.join(model.asset.file))
         .arg(store::detector_path(root))
-        .args(["es", &threads.to_string(), &start_ms.to_string()]);
+        .args(["es", &threads.to_string(), start]);
     Ok(command)
 }
 
@@ -359,7 +359,7 @@ pub async fn class_asr_transcribe(
     main_only(&window)?;
     let id = checked_id(&request_id)?;
     let upload = upload_path(&id);
-    let command = worker_command(&root(&app)?, model(&model_id)?, half_the_cores(6), (start_sec.max(0.0) * 1000.0) as u64)?;
+    let command = worker_command(&root(&app)?, model(&model_id)?, half_the_cores(6), &format!("{:.0}", start_sec.max(0.0) * 1000.0))?;
     let mut decoder = Command::new(crate::resolve_binary(&app, "ffmpeg")?);
     decoder
         .args(["-nostdin", "-v", "error", "-i"])
@@ -380,7 +380,7 @@ pub async fn class_asr_live_start(
     on_event: Channel<Value>,
 ) -> Result<(), String> {
     main_only(&window)?;
-    let command = worker_command(&root(&app)?, model(&model_id)?, half_the_cores(4), 0)?;
+    let command = worker_command(&root(&app)?, model(&model_id)?, half_the_cores(4), worker::LIVE)?;
     launch(checked_id(&request_id)?, command, None, None, move |event| {
         let _ = on_event.send(event);
     })

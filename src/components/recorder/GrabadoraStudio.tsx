@@ -20,8 +20,8 @@ import { importAudio, useClipSearch, useVoiceClips } from './useVoiceClips';
 import './recorder.css';
 
 const MODES: { value: CaptureMode; label: string; hint: string }[] = [
-  { value: 'aula', label: 'Aula', hint: 'Capta al profesor aunque esté lejos.' },
-  { value: 'nota', label: 'Mi voz', hint: 'Quita el ruido de fondo. Para ideas y notas de voz.' },
+  { value: 'aula', label: 'Aula', hint: 'Para clases presenciales. Sube la voz del profesor aunque esté lejos.' },
+  { value: 'nota', label: 'Mi voz', hint: 'Para notas de voz y exposiciones. Quita el ruido de fondo y el eco.' },
   { value: 'online', label: 'En línea', hint: 'Graba el sonido del equipo y tu micrófono. Al elegir la pantalla, activa «Compartir audio».' },
 ];
 
@@ -178,14 +178,14 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
 
         <section className="west-recorder-capture" aria-label="Grabar">
           {busy ? (
-            <button type="button" className="unstyled-btn rec-now" aria-pressed={live} onClick={() => setShowLive(true)}>
+            <button type="button" className="unstyled-btn rec-plain rec-now" aria-pressed={live} onClick={() => setShowLive(true)}>
               <i aria-hidden="true" data-paused={session.paused || undefined} />
               <span>{statusOf(session)}</span>
               <time>{formatClock(session.elapsedSec)}</time>
             </button>
           ) : (
             <>
-              <button type="button" className="unstyled-btn rec-start" disabled={session.savePending} onClick={start} title={shortcut ? 'Empezar a grabar (Ctrl+Mayús+F)' : 'Empezar a grabar'}>
+              <button type="button" className="unstyled-btn rec-plain rec-start" disabled={session.savePending} onClick={start} title={shortcut ? 'Empezar a grabar (Ctrl+Mayús+F)' : 'Empezar a grabar'}>
                 <span aria-hidden="true"><Mic size={20} /></span>Empezar a grabar
               </button>
               <Segmented label="Qué vas a grabar" block size="sm" value={prefs.mode} onChange={mode => setPrefs({ mode })} options={MODES} />
@@ -206,7 +206,7 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
         {(clips?.length ?? 0) > 0 && (
           <label className="rec-search">
             <Search size={14} />
-            <input type="search" value={query} placeholder="Buscar en tus clases" aria-label="Buscar en tus clases" onChange={event => setQuery(event.target.value)} />
+            <input type="search" className="unstyled-input" value={query} placeholder="Buscar en tus clases" aria-label="Buscar en tus clases" onChange={event => setQuery(event.target.value)} />
           </label>
         )}
         {failed && (
@@ -221,7 +221,7 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
                 const working = transcription.active?.clipId === clip.id ? transcription.active : null;
                 return (
                   <div key={clip.id} className="rec-row" data-active={(!live && selected?.id === clip.id) || undefined}>
-                    <button type="button" className="unstyled-btn" aria-current={(!live && selected?.id === clip.id) || undefined}
+                    <button type="button" className="unstyled-btn rec-plain" aria-current={(!live && selected?.id === clip.id) || undefined}
                       onClick={() => { setSelectedId(clip.id); setShowLive(false); }}>
                       <strong>{clip.title}</strong>
                       <span>{new Date(clip.createdAt).toLocaleTimeString('es', { hour: 'numeric', minute: '2-digit', hour12: settings.timeFormat === '12h' })} · {formatClock(clip.durationSec)}

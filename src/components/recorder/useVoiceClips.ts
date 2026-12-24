@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { recoverRecordings } from '../../lib/recorderSessionStore';
 import { loadVoiceClips, loadVoiceTranscript, saveVoiceClip, subscribeVoiceClips, type VoiceClipMeta } from '../../lib/voiceClipStore';
 
@@ -15,7 +15,8 @@ export function useVoiceClips() {
     void recoverRecordings();
     return stop;
   }, [load]);
-  return { clips, failed, retry: load };
+  const newestFirst = useMemo(() => clips && [...clips].sort((a, b) => b.createdAt.localeCompare(a.createdAt)), [clips]);
+  return { clips: newestFirst, failed, retry: load };
 }
 
 const plain = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
