@@ -53,6 +53,8 @@ import { readNewestMirroredState, writeMirroredState } from '../lib/persistentMi
 import { loadSavedArtists, loadSavedArtistsSync, persistSavedArtists } from '../lib/savedArtists';
 import { loadPlanner, savePlanner } from '../lib/plannerStore';
 import { dedupeAppTasks, dedupePlannerEvents, normalizeSyncText, taskFingerprint } from '../lib/google/syncDedupe';
+import { applyCalendarSync, applyTasksSync } from '../lib/google/applySync';
+import { dismissGoogleItems } from '../lib/google/syncLedger';
 import {
   audioFileStem,
   cleanArtistName,
@@ -2933,6 +2935,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const clearAllTasks = useCallback(() => {
+    dismissGoogleItems(tasksRef.current.map(t => t.googleTaskId));
     setTasks([]);
     setCourses(prev => prev.map(c => ({ ...c, totalTasks: 0, completedTasks: 0 })));
   }, []);
@@ -2951,6 +2954,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }
 
   const deleteCompletedTasks = useCallback(() => {
+    dismissGoogleItems(tasksRef.current.filter(t => t.status === 'completado').map(t => t.googleTaskId));
     setTasks(prev => prev.filter(t => t.status !== 'completado'));
     addNotification('Tareas completadas eliminadas', 'success');
   }, []);
@@ -2961,6 +2965,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setTasks(prev => {
       const toDelete = prev.filter(t => t.status === 'completado' && t.completedAt && new Date(t.completedAt) < twoMonthsAgo);
       if (toDelete.length > 0) {
+        dismissGoogleItems(toDelete.map(t => t.googleTaskId));
         setTimeout(() => addNotification(`${toDelete.length} tareas antiguas eliminadas automáticamente`, 'info'), 100);
       }
       return prev.filter(t => !(t.status === 'completado' && t.completedAt && new Date(t.completedAt) < twoMonthsAgo));
@@ -2999,6 +3004,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const deleteTask = useCallback((id: string) => {
     const task=tasksRef.current.find(t=>t.id===id);
     if(!task)return;
+    dismissGoogleItems([task.googleTaskId]);
     setTasks(prev=>prev.filter(t=>t.id!==id));
     setCourses(pc=>pc.map(c=>c.name===task.course?{...c,totalTasks:Math.max(0,c.totalTasks-1),completedTasks:task.status==='completado'?Math.max(0,c.completedTasks-1):c.completedTasks}:c));
   }, []);
@@ -5535,8 +5541,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         import('../lib/google/calendar'),
         loadPlanner(),
       ]);
-      const { events: cleanLocal, removed: initialRemoved } = dedupePlannerEvents(planner.events);
-      const bridgeInput = cleanLocal.map(p => ({
+      const { events: sent } = dedupePlannerEvents(planner.events);
+      const res = await syncCalendarTwoWay(sent.map(p => ({
         id: 'plan:' + p.id,
         title: p.title,
         description: p.description || '',
@@ -5546,67 +5552,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
         allDay: !!p.allDay,
         color: p.color || 'var(--accent)',
         googleEventId: p.googleEventId,
-      }));
-      const res = await syncCalendarTwoWay(bridgeInput);
+      })));
 
-      const mapById = new Map<string, string>();
-      for (const m of res.newMappings) {
-        const localId = m.appEventId.startsWith('plan:') ? m.appEventId.slice(5) : m.appEventId;
-        mapById.set(localId, m.googleEventId);
-      }
-      const updatesByAppId = new Map<string, (typeof res.updates)[number]>();
-      const updatesByGoogleId = new Map<string, (typeof res.updates)[number]>();
-      for (const u of res.updates) {
-        const localId = u.id.startsWith('plan:') ? u.id.slice(5) : u.id;
-        updatesByAppId.set(localId, u);
-        if (u.googleEventId) updatesByGoogleId.set(u.googleEventId, u);
-      }
-
-      let nextEvents = cleanLocal.map(ev => {
-        const mappedGid = mapById.get(ev.id);
-        const upd = updatesByAppId.get(ev.id) || (ev.googleEventId ? updatesByGoogleId.get(ev.googleEventId) : undefined);
-        if (!mappedGid && !upd) return ev;
-        return {
-          ...ev,
-          ...(upd ? {
-            title: upd.changes.title,
-            description: upd.changes.description,
-            date: upd.changes.date,
-            startTime: upd.changes.startTime,
-            endTime: upd.changes.endTime,
-            allDay: upd.changes.allDay,
-          } : {}),
-          ...(mappedGid ? { googleEventId: mappedGid } : upd?.googleEventId ? { googleEventId: upd.googleEventId } : {}),
-        };
-      });
-
-      const knownGoogleIds = new Set(nextEvents.map(e => e.googleEventId).filter(Boolean) as string[]);
-      let appended = false;
-      for (const ev of res.imported) {
-        if (ev.googleEventId && knownGoogleIds.has(ev.googleEventId)) continue;
-        if (ev.googleEventId) knownGoogleIds.add(ev.googleEventId);
-        nextEvents.push({
-          id: ev.googleEventId ? 'gcal_' + ev.googleEventId : (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : Date.now().toString()),
-          title: ev.title,
-          date: ev.date,
-          allDay: !!ev.allDay,
-          startTime: ev.startTime,
-          endTime: ev.endTime,
-          color: ev.color,
-          description: ev.description,
-          googleEventId: ev.googleEventId,
-          repeat: 'none',
-          attachments: [],
-        });
-        appended = true;
-      }
-
-      const finalPass = dedupePlannerEvents(nextEvents);
-      nextEvents = finalPass.events;
-      const storeChanged = initialRemoved > 0 || finalPass.removed > 0 || mapById.size > 0 || res.updates.length > 0 || appended;
-
-      if (storeChanged) {
-        await savePlanner(nextEvents, planner.classes);
+      // Se aplica sobre el planificador de AHORA: pudo cambiar durante la red.
+      const latest = await loadPlanner();
+      const nextEvents = applyCalendarSync(latest.events, sent, res);
+      if (JSON.stringify(nextEvents) !== JSON.stringify(latest.events)) {
+        await savePlanner(nextEvents, latest.classes);
         setPlanEvents(nextEvents.map(e => ({
           id: e.id, title: e.title, description: e.description || '', date: e.date,
           startTime: e.startTime || '', endTime: e.endTime || '', allDay: !!e.allDay,
@@ -5615,6 +5567,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setPlanSyncImports([]);
         setPlanSyncTick(t => t + 1);
       }
+      res.commit();
 
       if (!res.errors) setLastCalendarSync(new Date().toISOString());
       return { created: res.created, updated: res.updated, pushed: res.pushed, deleted: res.deleted, errors: res.errors };
@@ -5655,6 +5608,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // Elimina un evento del Planificador en Google Calendar
   const deletePlanEventFromGoogle = useCallback(async (googleEventId: string): Promise<void> => {
     if (!googleConnected || !googleEventId) return;
+    dismissGoogleItems([googleEventId]);
     try {
       const { deleteEvent } = await import('../lib/google/calendar');
       await deleteEvent(googleEventId);
@@ -5679,71 +5633,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const syncTasksTwoWayCb = useCallback(() => runGoogleSync('tasks', async () => {
     try {
       const { syncTasksTwoWay } = await import('../lib/google/tasks');
-      const { tasks: cleanSnapshot, removed: initialRemoved } = dedupeAppTasks(tasksRef.current);
+      const { tasks: sent } = dedupeAppTasks(tasksRef.current);
       const res = await syncTasksTwoWay(
-        cleanSnapshot.map(t => ({
+        sent.map(t => ({
           id: t.id, title: t.title, notes: t.notes || '', dueDate: t.dueDate,
           status: t.status === 'completado' ? 'completed' as const : t.status === 'progreso' ? 'in_progress' as const : 'pending' as const,
           googleTaskId: t.googleTaskId,
         }))
       );
-      const mappings = new Map(res.newMappings.map(m => [m.appTaskId, m.googleTaskId]));
-      const updatesById = new Map(res.updates.map(u => [u.id, u.changes]));
-
-      if (initialRemoved > 0 || mappings.size > 0 || res.updates.length > 0 || res.imported.length > 0) {
-        setTasks(prev => {
-          let next = dedupeAppTasks(prev).tasks.map(t => {
-            const gid = mappings.get(t.id);
-            const ch = updatesById.get(t.id);
-            if (!gid && !ch) return t;
-            const nextStatus = ch
-              ? (ch.status === 'completed' ? 'completado' : ch.status === 'in_progress' ? 'progreso' : 'inicio')
-              : t.status;
-            return {
-              ...t,
-              ...(gid ? { googleTaskId: gid } : {}),
-              ...(ch ? {
-                title: ch.title,
-                notes: ch.notes,
-                dueDate: ch.dueDate,
-                status: nextStatus,
-                ...(nextStatus === 'completado' && t.status !== 'completado' ? { completedAt: new Date().toISOString() } : {}),
-                ...(nextStatus !== 'completado' && t.status === 'completado' ? { completedAt: undefined } : {}),
-              } : {}),
-            };
-          });
-          const knownGoogleIds = new Set(next.map(t => t.googleTaskId).filter(Boolean) as string[]);
-          const knownFps = new Set(next.map(t => taskFingerprint(t)));
-          for (const t of res.imported) {
-            if (t.googleTaskId && knownGoogleIds.has(t.googleTaskId)) continue;
-            const fp = taskFingerprint(t);
-            if (knownFps.has(fp)) continue;
-            if (t.googleTaskId) knownGoogleIds.add(t.googleTaskId);
-            knownFps.add(fp);
-            const isCompleted = t.status === 'completed';
-            next.push({
-              id: (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : Date.now().toString() + Math.random().toString(36).slice(2, 6)),
-              title: t.title,
-              course: '',
-              courseColor: '',
-              priority: 'medium',
-              urgent: false,
-              important: false,
-              dueDate: t.dueDate,
-              notes: t.notes || '',
-              apuntes: '',
-              files: [],
-              subtasks: [],
-              studyTime: 0,
-              createdAt: new Date().toISOString(),
-              status: isCompleted ? 'completado' : 'inicio',
-              ...(isCompleted ? { completedAt: new Date().toISOString() } : {}),
-              googleTaskId: t.googleTaskId,
-            });
-          }
-          return dedupeAppTasks(next).tasks;
-        });
+      if (sent.length !== tasksRef.current.length || res.newMappings.length || res.updates.length || res.imported.length) {
+        setTasks(prev => applyTasksSync(prev, sent, res));
       }
+      res.commit();
 
       if (!res.errors) {
         try { localStorage.setItem('west_last_tasks_sync', new Date().toISOString()); } catch {}

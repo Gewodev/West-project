@@ -1,5 +1,5 @@
 import { apiFetch } from './index';
-import { googleSyncLedger } from './syncLedger';
+import { dismissedGoogleItems, googleSyncLedger } from './syncLedger';
 import { eventFingerprint } from './syncDedupe';
 
 interface GoogleEvent {
@@ -52,6 +52,8 @@ export interface CalendarSyncResult {
   newMappings: { appEventId: string; googleEventId: string }[];
   imported: { title: string; description: string; date: string; startTime: string; endTime: string; color: string; googleEventId: string; allDay: boolean }[];
   updates: { id: string; changes: { title: string; description: string; date: string; startTime: string; endTime: string; color: string; allDay: boolean }; googleEventId?: string }[];
+  /** Guarda lo ya sincronizado. Se llama cuando la app aplicó los cambios. */
+  commit(): void;
 }
 
 export async function listEvents(
@@ -182,7 +184,7 @@ function eventDirty(a: AppEventLike, g: GoogleEvent): boolean {
  *    La ausencia por sí sola nunca borra datos.
  */
 export async function syncCalendarTwoWay(appEvents: AppEventLike[]): Promise<CalendarSyncResult> {
-  const result: CalendarSyncResult = { created: 0, updated: 0, pushed: 0, deleted: 0, errors: 0, newMappings: [], imported: [], updates: [] };
+  const result: CalendarSyncResult = { created: 0, updated: 0, pushed: 0, deleted: 0, errors: 0, newMappings: [], imported: [], updates: [], commit() {} };
   const now = new Date();
   const timeMin = new Date(now.getFullYear(), now.getMonth() - 3, 1).toISOString();
   const timeMax = new Date(now.getFullYear(), now.getMonth() + 9, 0, 23, 59, 59).toISOString();
@@ -227,10 +229,12 @@ export async function syncCalendarTwoWay(appEvents: AppEventLike[]): Promise<Cal
   };
 
   const seenFingerprints = new Set<string>(appEvents.map(ev => eventFingerprint(ev)));
+  const claimed = new Set(appEvents.map(ev => ev.googleEventId).filter(Boolean));
+  const dismissed = dismissedGoogleItems();
 
   for (const local of appEvents) {
     const localFp = eventFingerprint(local);
-    const fpRemote = googleByFp.get(localFp)?.find(g => !matched.has(g.id));
+    const fpRemote = googleByFp.get(localFp)?.find(g => !matched.has(g.id) && !claimed.has(g.id) && !dismissed.has(g.id));
     const remote =
       (local.googleEventId && googleById.get(local.googleEventId)) ||
       googleByOwa.get(local.id) ||
@@ -253,12 +257,16 @@ export async function syncCalendarTwoWay(appEvents: AppEventLike[]): Promise<Cal
       markSameFingerprintMatched(next);
       if (!eventDirty(local, remote)) {
         ledger.remember(remote.id, fields(local), fields(next));
+      } else if (ledger.settled(remote.id, fields(local), fields(next))) {
+        // Nadie lo cambió desde la última vez.
       } else if (ledger.push(remote.id, fields(local), fields(next))) {
         const saved = await updateEvent(remote.id, { ...toGoogleInput(local), extendedProperties: remote.extendedProperties });
         ledger.remember(remote.id, fields(local), fields(fromGoogle(saved)));
         result.pushed++;
       } else {
-        result.updates.push({ id: local.id, changes: { ...next, color: local.color }, googleEventId: remote.id });
+        // Primera vez que se comparan: una descripción vacía en Google no borra la de West.
+        const description = ledger.known(remote.id) ? next.description : next.description || local.description;
+        result.updates.push({ id: local.id, changes: { ...next, description, color: local.color }, googleEventId: remote.id });
         ledger.remember(remote.id, fields(next), fields(next));
         result.updated++;
       }
@@ -267,7 +275,7 @@ export async function syncCalendarTwoWay(appEvents: AppEventLike[]): Promise<Cal
   }
 
   for (const remote of googleEvents) {
-    if (matched.has(remote.id) || remote.status === 'cancelled' || !remote.start) continue;
+    if (matched.has(remote.id) || claimed.has(remote.id) || dismissed.has(remote.id) || remote.status === 'cancelled' || !remote.start) continue;
     const item = fromGoogle(remote);
     const fp = eventFingerprint(item);
     if (seenFingerprints.has(fp)) {
@@ -280,7 +288,7 @@ export async function syncCalendarTwoWay(appEvents: AppEventLike[]): Promise<Cal
     ledger.remember(remote.id, fields(item), fields(item));
     result.created++;
   }
-  ledger.save();
+  result.commit = ledger.save;
 
   return result;
 }

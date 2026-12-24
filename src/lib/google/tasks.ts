@@ -1,5 +1,5 @@
 import { apiFetch } from './index';
-import { googleSyncLedger } from './syncLedger';
+import { dismissedGoogleItems, googleSyncLedger } from './syncLedger';
 import { taskFingerprint } from './syncDedupe';
 
 interface TaskList {
@@ -45,6 +45,8 @@ export interface TasksSyncResult {
   newMappings: { appTaskId: string; googleTaskId: string }[];
   imported: { title: string; notes: string; dueDate?: string; status: 'pending' | 'completed'; googleTaskId: string }[];
   updates: { id: string; changes: { title: string; notes: string; dueDate?: string; status: 'pending' | 'in_progress' | 'completed' } }[];
+  /** Guarda lo ya sincronizado. Se llama cuando la app aplicó los cambios. */
+  commit(): void;
 }
 
 export async function listTaskLists(): Promise<TaskList[]> {
@@ -126,12 +128,18 @@ export async function deleteTask(taskListId: string, taskId: string): Promise<vo
 }
 
 // ── Conversión de fechas (local ↔ Google Tasks RFC3339) ────────────────────
-function toGoogleDue(dueDate?: string): string | undefined {
+// Google Tasks solo guarda el día. La hora de entrega es de West y no viaja.
+function dueDay(dueDate?: string): string | undefined {
   if (!dueDate) return undefined;
-  try {
-    const d = dueDate.includes('T') ? new Date(dueDate) : new Date(`${dueDate}T00:00:00Z`);
-    return Number.isNaN(d.getTime()) ? undefined : d.toISOString();
-  } catch { return undefined; }
+  if (!/T.*(Z|[+-]\d\d:?\d\d)$/.test(dueDate)) return dueDate.slice(0, 10);
+  const d = new Date(dueDate);
+  if (Number.isNaN(d.getTime())) return undefined;
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function toGoogleDue(dueDate?: string): string | undefined {
+  const day = dueDay(dueDate);
+  return day && /^\d{4}-\d\d-\d\d$/.test(day) ? `${day}T00:00:00.000Z` : undefined;
 }
 
 function fromGoogleDue(due?: string): string | undefined {
@@ -152,7 +160,7 @@ function taskDirty(a: AppTaskLike, g: TaskItem): boolean {
   return (
     g.title !== a.title ||
     (g.notes || '') !== (a.notes || '') ||
-    fromGoogleDue(g.due) !== (a.dueDate || undefined) ||
+    fromGoogleDue(g.due) !== dueDay(a.dueDate) ||
     fromGoogleStatus(g.status) !== expectedStatus
   );
 }
@@ -164,10 +172,11 @@ function taskDirty(a: AppTaskLike, g: TaskItem): boolean {
  *  - App → Google: crea/actualiza tareas de la app (por googleTaskId).
  *  - Google → App: importa tareas añadidas directamente en la lista OWA y
  *    actualiza en la app las que ya existen.
- *  - Eliminación: tareas borradas en la app se eliminan en Google y viceversa.
+ *  - Una tarea borrada en West sigue en Google, pero no se vuelve a importar.
+ *    Una que falta en Google se conserva en West.
  */
 export async function syncTasksTwoWay(appTasks: AppTaskLike[]): Promise<TasksSyncResult> {
-  const result: TasksSyncResult = { created: 0, updated: 0, pushed: 0, deleted: 0, errors: 0, newMappings: [], imported: [], updates: [] };
+  const result: TasksSyncResult = { created: 0, updated: 0, pushed: 0, deleted: 0, errors: 0, newMappings: [], imported: [], updates: [], commit() {} };
   let listId: string;
   try {
     listId = await createDefaultList();
@@ -189,7 +198,7 @@ export async function syncTasksTwoWay(appTasks: AppTaskLike[]): Promise<TasksSyn
   const ledger = googleSyncLedger('tasks');
   const matched = new Set<string>();
   const fields = (task: Pick<AppTaskLike,'title'|'notes'|'dueDate'|'status'>) =>
-    [task.title, task.notes || '', task.dueDate || '', toGoogleStatus(task.status)];
+    [task.title, task.notes || '', dueDay(task.dueDate) || '', toGoogleStatus(task.status)];
   const fromGoogle = (task: TaskItem) => ({
     title: task.title, notes: task.notes || '', dueDate: fromGoogleDue(task.due),
     status: fromGoogleStatus(task.status), googleTaskId: task.id,
@@ -209,12 +218,15 @@ export async function syncTasksTwoWay(appTasks: AppTaskLike[]): Promise<TasksSyn
   };
 
   const seenFingerprints = new Set<string>(appTasks.map(task => taskFingerprint(task)));
+  // Una tarea de Google ya vinculada no puede quedarse también con otra del mismo título.
+  const claimed = new Set(appTasks.map(task => task.googleTaskId).filter(Boolean));
+  const dismissed = dismissedGoogleItems();
 
   for (const local of appTasks) {
     const localFp = taskFingerprint(local);
     const remote =
       (local.googleTaskId && googleById.get(local.googleTaskId)) ||
-      googleByFp.get(localFp)?.find(task => !matched.has(task.id));
+      googleByFp.get(localFp)?.find(task => !matched.has(task.id) && !claimed.has(task.id) && !dismissed.has(task.id));
     try {
       if (!remote) {
         if (local.googleTaskId) continue;
@@ -235,6 +247,8 @@ export async function syncTasksTwoWay(appTasks: AppTaskLike[]): Promise<TasksSyn
       markSameFingerprintMatched(next);
       if (!taskDirty(local, remote)) {
         ledger.remember(remote.id, fields(local), fields(next));
+      } else if (ledger.settled(remote.id, fields(local), fields(next))) {
+        continue;
       } else if (ledger.push(remote.id, fields(local), fields(next))) {
         const saved = await updateTaskItem(listId, remote.id, {
           title: local.title, notes: local.notes || '', due: toGoogleDue(local.dueDate) ?? null, status: toGoogleStatus(local.status),
@@ -242,7 +256,10 @@ export async function syncTasksTwoWay(appTasks: AppTaskLike[]): Promise<TasksSyn
         ledger.remember(remote.id, fields(local), fields(fromGoogle(saved)));
         result.pushed++;
       } else {
-        result.updates.push({ id: local.id, changes: next });
+        // Primera vez que se comparan: un campo vacío en Google no borra el de West.
+        const changes = ledger.known(remote.id) ? next : { ...next, notes: next.notes || local.notes || '', dueDate: next.dueDate || local.dueDate };
+        if (changes.dueDate === dueDay(local.dueDate)) changes.dueDate = local.dueDate;
+        result.updates.push({ id: local.id, changes });
         ledger.remember(remote.id, fields(next), fields(next));
         result.updated++;
       }
@@ -250,7 +267,7 @@ export async function syncTasksTwoWay(appTasks: AppTaskLike[]): Promise<TasksSyn
   }
 
   for (const remote of googleTasks) {
-    if (matched.has(remote.id) || !remote.title?.trim()) continue;
+    if (matched.has(remote.id) || claimed.has(remote.id) || dismissed.has(remote.id) || !remote.title?.trim()) continue;
     const task = fromGoogle(remote);
     const fp = taskFingerprint(task);
     if (seenFingerprints.has(fp)) {
@@ -263,7 +280,7 @@ export async function syncTasksTwoWay(appTasks: AppTaskLike[]): Promise<TasksSyn
     ledger.remember(remote.id, fields(task), fields(task));
     result.created++;
   }
-  ledger.save();
+  result.commit = ledger.save;
 
   return result;
 }

@@ -44,14 +44,38 @@ type EventLike = {
   attachments?: unknown[];
   courseId?: string;
   taskId?: string;
+  repeat?: string;
+  exceptions?: unknown[];
+  occurrenceOverrides?: object;
 };
 
+const known = (value: unknown) => Array.isArray(value) && value.length > 0;
+const sameText = (a?: string, b?: string) => !a?.trim() || !b?.trim() || a.trim() === b.trim();
+
+/** Une dos listas sin repetir: lo que tenía cualquiera de las copias se conserva. */
+function union(a: unknown[] | undefined, b: unknown[] | undefined, identity: (item: any) => unknown): unknown[] | undefined {
+  if (!known(a)) return b ?? a;
+  if (!known(b)) return a;
+  const seen = new Set(a!.map(identity));
+  return [...a!, ...b!.filter(item => !seen.has(identity(item)))];
+}
+
+/** Une dos textos: si dicen cosas distintas se guardan los dos. */
+function bothTexts(a?: string, b?: string): string | undefined {
+  if (!b?.trim()) return a ?? b;
+  if (!a?.trim()) return b;
+  return a.includes(b.trim()) ? a : b.includes(a.trim()) ? b : `${a}\n\n${b}`;
+}
+
+function hasOwnEventData(ev: EventLike): boolean {
+  return known(ev.attachments) || !!ev.courseId || !!ev.taskId || (!!ev.repeat && ev.repeat !== 'none') ||
+    known(ev.exceptions) || Object.keys(ev.occurrenceOverrides || {}).length > 0;
+}
+
 function scoreEvent<T extends EventLike>(ev: T): number {
-  let score = 0;
+  let score = hasOwnEventData(ev) ? 10 : 0;
   if (!String(ev.id || '').startsWith('gcal_')) score += 4;
   if (ev.color && ev.color !== 'var(--accent)') score += 3;
-  if (ev.courseId || ev.taskId) score += 3;
-  if (Array.isArray(ev.attachments) && ev.attachments.length > 0) score += 2;
   if (ev.description && ev.description.trim()) score += 1;
   return score;
 }
@@ -60,13 +84,10 @@ function mergeEventPair<T extends EventLike>(a: T, b: T): T {
   const winner = scoreEvent(b) > scoreEvent(a) ? b : a;
   const loser = winner === a ? b : a;
   const googleEventId = winner.googleEventId || loser.googleEventId;
-  const description = winner.description?.trim() ? winner.description : loser.description;
+  const description = bothTexts(winner.description, loser.description);
   const courseId = winner.courseId || loser.courseId;
   const taskId = winner.taskId || loser.taskId;
-  const attachments =
-    Array.isArray(winner.attachments) && winner.attachments.length > 0
-      ? winner.attachments
-      : loser.attachments;
+  const attachments = union(winner.attachments, loser.attachments, item => item?.url ?? item?.id ?? JSON.stringify(item));
   return {
     ...winner,
     ...(googleEventId ? { googleEventId } : {}),
@@ -75,6 +96,12 @@ function mergeEventPair<T extends EventLike>(a: T, b: T): T {
     ...(taskId ? { taskId } : {}),
     ...(attachments ? { attachments } : {}),
   };
+}
+
+/** Un clon es una copia importada de Google sin nada propio. Dos eventos de la persona no lo son. */
+function isEventClone(a: EventLike, b: EventLike): boolean {
+  const imported = (ev: EventLike) => String(ev.id || '').startsWith('gcal_') && !hasOwnEventData(ev);
+  return (imported(a) || imported(b)) && sameText(a.description, b.description);
 }
 
 export function dedupePlannerEvents<T extends EventLike>(
@@ -102,30 +129,20 @@ export function dedupePlannerEvents<T extends EventLike>(
     }
   }
 
-  // Pass 2: collapse entries sharing the same (normalized title, date, time/allDay)
-  // whenever at least one of the entries came from Google sync or uses default import styling.
-  const isSyncCandidate = (ev: T) =>
-    String(ev.id || '').startsWith('gcal_') ||
-    !!ev.googleEventId ||
-    !ev.color ||
-    ev.color === 'var(--accent)';
-
+  // Pass 2: collapse clones that Google sync imported for an event already here.
+  // Two events the person created stay apart even if title, date and time match.
   const pass2: T[] = [];
-  const byFp = new Map<string, number>();
+  const byFp = new Map<string, number[]>();
 
   for (const ev of pass1) {
     const fp = eventFingerprint(ev);
-    const existingIdx = byFp.get(fp);
-    if (existingIdx === undefined) {
-      byFp.set(fp, pass2.length);
+    const bucket = byFp.get(fp) || [];
+    const twin = bucket.find(index => isEventClone(pass2[index], ev));
+    if (twin === undefined) {
+      byFp.set(fp, [...bucket, pass2.length]);
       pass2.push(ev);
-      continue;
-    }
-    const existing = pass2[existingIdx];
-    if (isSyncCandidate(existing) || isSyncCandidate(ev)) {
-      pass2[existingIdx] = mergeEventPair(existing, ev);
     } else {
-      pass2.push(ev);
+      pass2[twin] = mergeEventPair(pass2[twin], ev);
     }
   }
 
@@ -137,20 +154,24 @@ type TaskLike = {
   title: string;
   dueDate?: string;
   notes?: string;
+  apuntes?: string;
   course?: string;
+  status?: string;
+  sourceNoteId?: string;
   googleTaskId?: string;
   subtasks?: unknown[];
   files?: unknown[];
   studyTime?: number;
 };
 
+function hasOwnTaskData(t: TaskLike): boolean {
+  return (!!t.course && t.course !== 'Sin curso') || known(t.subtasks) || known(t.files) ||
+    !!t.apuntes?.trim() || (t.studyTime || 0) > 0 || !!t.sourceNoteId;
+}
+
 function scoreTask<T extends TaskLike>(t: T): number {
-  let score = 0;
-  if (t.course && t.course !== 'Sin curso') score += 3;
-  if (Array.isArray(t.subtasks) && t.subtasks.length > 0) score += 2;
-  if (Array.isArray(t.files) && t.files.length > 0) score += 2;
-  if (t.notes && t.notes.trim()) score += 1;
-  if ((t.studyTime || 0) > 0) score += 2;
+  let score = hasOwnTaskData(t) ? 10 : 0;
+  if (t.notes && t.notes.trim()) score += 2;
   if (t.googleTaskId) score += 1;
   return score;
 }
@@ -159,16 +180,30 @@ function mergeTaskPair<T extends TaskLike>(a: T, b: T): T {
   const winner = scoreTask(b) > scoreTask(a) ? b : a;
   const loser = winner === a ? b : a;
   const googleTaskId = winner.googleTaskId || loser.googleTaskId;
-  const notes = winner.notes?.trim() ? winner.notes : loser.notes;
+  const notes = bothTexts(winner.notes, loser.notes);
+  const apuntes = bothTexts(winner.apuntes, loser.apuntes);
   const course = winner.course || loser.course;
   const dueDate = winner.dueDate || loser.dueDate;
+  const subtasks = union(winner.subtasks, loser.subtasks, item => normalizeSyncText(item?.title ?? item?.id));
+  const files = union(winner.files, loser.files, item => item?.path ?? item?.url ?? item?.id ?? JSON.stringify(item));
   return {
     ...winner,
     ...(googleTaskId ? { googleTaskId } : {}),
     ...(notes !== undefined ? { notes } : {}),
+    ...(apuntes !== undefined ? { apuntes } : {}),
     ...(course !== undefined ? { course } : {}),
     ...(dueDate ? { dueDate } : {}),
+    ...(subtasks ? { subtasks } : {}),
+    ...(files ? { files } : {}),
+    ...(winner.studyTime || loser.studyTime ? { studyTime: Math.max(winner.studyTime || 0, loser.studyTime || 0) } : {}),
   };
+}
+
+/** Un clon es una copia de Google sin nada propio y en el mismo estado que la otra. */
+function isTaskClone(a: TaskLike, b: TaskLike): boolean {
+  const imported = (t: TaskLike) => !!t.googleTaskId && !hasOwnTaskData(t);
+  return (imported(a) || imported(b)) && sameText(a.notes, b.notes) &&
+    (a.status === 'completado') === (b.status === 'completado');
 }
 
 export function dedupeAppTasks<T extends TaskLike>(
@@ -193,24 +228,20 @@ export function dedupeAppTasks<T extends TaskLike>(
     }
   }
 
-  // Pass 2: collapse entries sharing the same (normalized title, dueDate)
-  // whenever at least one of them is synced with Google Tasks.
+  // Pass 2: collapse clones left by Google sync. "Leer" for History and "Leer" for
+  // Biology are two tasks: whatever the person added to each one keeps them apart.
   const pass2: T[] = [];
-  const byFp = new Map<string, number>();
+  const byFp = new Map<string, number[]>();
 
   for (const t of pass1) {
     const fp = taskFingerprint(t);
-    const existingIdx = byFp.get(fp);
-    if (existingIdx === undefined) {
-      byFp.set(fp, pass2.length);
+    const bucket = byFp.get(fp) || [];
+    const twin = bucket.find(index => isTaskClone(pass2[index], t));
+    if (twin === undefined) {
+      byFp.set(fp, [...bucket, pass2.length]);
       pass2.push(t);
-      continue;
-    }
-    const existing = pass2[existingIdx];
-    if (existing.googleTaskId || t.googleTaskId) {
-      pass2[existingIdx] = mergeTaskPair(existing, t);
     } else {
-      pass2.push(t);
+      pass2[twin] = mergeTaskPair(pass2[twin], t);
     }
   }
 
