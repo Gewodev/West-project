@@ -45,7 +45,7 @@ function Countdown({ event, compact, onOpen }: { event: AgendaEvent; compact: bo
   const target = new Date(`${event.date}T${event.allDay || !event.startTime ? '23:59:59' : event.startTime}`).getTime();
   const minutes = Math.max(0, Math.ceil((target - now.getTime()) / 60_000));
   const days = Math.floor(minutes / 1440), hours = Math.floor((minutes % 1440) / 60);
-  const parts = days ? [[days, days === 1 ? 'día' : 'días'], [hours, 'h']] : [[hours, 'h'], [minutes % 60, 'min']];
+  const parts = (days ? [[days, days === 1 ? 'día' : 'días'], [hours, 'h']] : [[hours, 'h'], [minutes % 60, 'min']]).filter(([value]) => value);
   return (
     <div className="wa-count" data-compact={compact || undefined}>
       <button type="button" className="unstyled-btn" onClick={onOpen}>

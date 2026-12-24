@@ -191,3 +191,105 @@
 @media (hover: hover) {
   .wv-tile:not([data-playing], :hover, :focus-visible) .wv-tile-art > i { opacity: 0; scale: .8; }
 }
+
+/* ── Habits and courses: a ring, a name, a fact ──────────────────────── */
+.wv-habits .wv-grid, .wv-courses .wv-grid { margin: 0 -8px; }
+:is(.wv-habits, .wv-courses) .wv-more { padding-left: 8px; }
+.wv-habit, .wv-course { position: relative; display: flex; align-items: center; gap: 10px; width: 100%; height: 100%; padding: 0 8px; }
+.wv-habit > svg, .wv-course > svg { flex: none; width: 22px; height: 22px; rotate: -90deg; }
+.wv-habit > svg circle, .wv-course circle { fill: none; stroke-linecap: round; }
+.wv-habit .t { stroke: var(--w-fill-3); stroke-width: 2; }
+.wv-habit .v { stroke: var(--accent); stroke-width: 2.4; }
+.wv-habit > i { position: absolute; left: 8px; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--accent); color: var(--accent-text, #fff); opacity: 0; scale: .4; transition: opacity 140ms ease, scale 320ms var(--w-spring); }
+.wv-habit[aria-pressed='true'] > i { opacity: 1; scale: 1; }
+.wv-habit > span, .wv-course > b { flex: 1; min-width: 0; overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.wv-habit > span { transition: color var(--w-med) ease; }
+.wv-habit[aria-pressed='true'] > span { color: var(--ink-3); }
+.wv-habit small, .wv-course small { flex: none; color: var(--ink-3); font-size: 12px; font-variant-numeric: tabular-nums; }
+.wv-habit em { display: flex; flex: none; gap: 3px; }
+.wv-habit em b { width: 5px; height: 12px; border-radius: 3px; background: var(--w-fill-2); }
+.wv-habit em b[data-on] { background: color-mix(in srgb, var(--accent) 70%, var(--w-card)); }
+@container widget (max-width: 330px) { .wv-habit em { display: none; } }
+.wv-course .t { stroke: color-mix(in srgb, var(--tone) 24%, transparent); stroke-width: 4; }
+.wv-course .v { stroke: var(--tone); stroke-width: 4; }
+
+/* ── Water and exercise ─────────────────────────────────────────────── */
+.wv-metrics { --wv-water: #3d9be0; }
+.wv-metrics .wh-body { flex-direction: row; }
+.wv-metric { position: relative; display: grid; flex: 1 1 0; grid-template: auto 1fr auto / minmax(0, 1fr) auto; min-width: 0; padding: 15px 14px 13px 18px; overflow: hidden; }
+.wv-metric + .wv-metric { border-left: 1px solid var(--w-sep); }
+.wv-metric-fill { position: absolute; inset: 0; background: color-mix(in srgb, var(--tone) 26%, transparent); transform: scaleY(var(--level)); transform-origin: bottom; transition: transform 700ms var(--w-ease); }
+.wv-metric h3 { grid-column: 1 / -1; margin: 0; font: 600 13.5px/1.3 var(--font-primary); letter-spacing: -.012em; }
+.wv-metric h3, .wv-metric p, .wv-metric div { position: relative; }
+.wv-metric p { grid-row: 3; align-self: end; margin: 0; color: var(--ink-2); font-size: 12px; white-space: nowrap; }
+.wv-metric p strong { color: var(--ink); font: 600 clamp(28px, 24cqh, 52px)/1 var(--font-primary); font-variant-numeric: tabular-nums; letter-spacing: -.045em; }
+.wv-metric div { display: flex; grid-area: 3 / 2; align-items: center; align-self: end; gap: 6px; }
+.wv-metric button { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50% !important; background: var(--w-fill-2); color: var(--ink); cursor: pointer; transition: scale 260ms var(--w-spring), background-color var(--w-fast) ease; }
+.wv-metric button[data-main] { width: 36px; height: 36px; background: color-mix(in srgb, var(--tone) 88%, #000); color: #fff; }
+.wv-metric button:active { scale: .9; }
+.wv-metric button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (hover: hover) { .wv-metric button:not([data-main]):hover { background: var(--w-fill-3); } .wv-metric button[data-main]:hover { background: var(--tone); } }
+@container widget (max-width: 400px) {
+  .wv-metric { padding: 13px 10px 11px 14px; }
+  .wv-metric h3 { grid-column: 1; }
+  .wv-metric p strong { display: block; font-size: 30px; }
+  .wv-metric div { grid-area: 1 / 2 / -1 / 3; flex-direction: column-reverse; justify-content: space-between; align-self: stretch; }
+  .wv-metric button { width: 26px; height: 26px; }
+  .wv-metric button[data-main] { width: 32px; height: 32px; }
+}
+@container widget (max-width: 250px) { .wv-metrics .wh-body { flex-direction: column; } .wv-metric + .wv-metric { border-top: 1px solid var(--w-sep); border-left: 0; } }
+
+/* ── Notes ──────────────────────────────────────────────────────────── */
+.wv-notes .wh-list { margin: 0 -10px; column-gap: 8px; }
+.wv-note { display: grid; align-content: center; gap: 2px; width: 100%; height: 100%; padding: 0 10px; }
+.wv-note > span { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.wv-note b { flex: 1; min-width: 0; overflow: hidden; font-weight: 550; text-overflow: ellipsis; white-space: nowrap; }
+.wv-note time { flex: none; color: var(--ink-3); font-size: 12px; font-variant-numeric: tabular-nums; }
+.wv-note small { overflow: hidden; color: var(--ink-2); font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap; }
+.wv-stat .wh-body { justify-content: space-between; }
+.wv-stat p { display: flex; gap: 8px; margin: 0; overflow: hidden; color: var(--ink-2); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.wv-stat p span { color: var(--ink-3); }
+
+/* ── Links ──────────────────────────────────────────────────────────── */
+.wh-card.wv-links { --pad: 8px; }
+.wv-links nav { display: grid; flex: 1; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 2px; min-height: 0; }
+.wv-links button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px; min-height: 0; border-radius: calc(var(--r) - 8px) !important; font-size: 12px; text-align: center; }
+.wv-links svg { width: 21px; height: 21px; transition: translate 280ms var(--w-spring); }
+@media (hover: hover) { .wv-links button:hover svg { translate: 0 -2px; } }
+@container widget (max-width: 480px) { .wv-links nav { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@container widget (max-width: 480px) and (max-height: 135px) { .wv-links button { flex-direction: row; gap: 7px; } .wv-links svg { width: 17px; height: 17px; } }
+@container widget (max-width: 250px) and (min-height: 180px) { .wv-links nav { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* ── Quick order and quick capture: one field ────────────────────────── */
+.wv-field { display: flex; align-items: center; gap: 8px; flex: none; height: 42px; margin: 0; padding: 0 5px 0 15px; border-radius: 21px; background: var(--w-fill-1); transition: background-color var(--w-fast) ease, box-shadow var(--w-fast) ease; }
+.wv-field > :is(span, input) { flex: 1; min-width: 0; overflow: hidden; color: var(--ink-3); font: inherit; font-size: 13.5px; text-overflow: ellipsis; white-space: nowrap; }
+.wv-field input { height: 100%; padding: 0; border: 0 !important; outline: 0; background: none !important; box-shadow: none !important; color: var(--ink); }
+.wv-field input::placeholder { color: var(--ink-3); }
+.wv-field > :is(i, button) { display: grid; flex: none; place-items: center; width: 32px; height: 32px; border-radius: 50% !important; background: var(--accent); color: var(--accent-text, #fff); cursor: pointer; transition: scale 260ms var(--w-spring), background-color var(--w-fast) ease; }
+.wv-field button:disabled { background: var(--w-fill-2); color: var(--ink-3); cursor: default; }
+.wv-field:focus-within { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 60%, transparent); }
+.wv-order .wh-body { justify-content: flex-end; gap: 10px; }
+@container widget (min-height: 180px) { .wv-order .wh-body { justify-content: center; } }
+.wv-capture form { display: flex; flex: 1; flex-direction: column; justify-content: space-between; gap: 10px; min-height: 0; }
+.wv-capture-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; }
+.wv-capture .w-chips { flex-wrap: nowrap; }
+.wv-saved { display: inline-flex; align-items: center; gap: 6px; color: var(--success); font-size: 12.5px; font-weight: 550; }
+@container widget (max-width: 400px) { .wv-capture .w-chips > button:last-child { display: none; } }
+@container widget (max-width: 330px) { .wv-capture .w-chips > button:nth-child(2) { display: none; } }
+
+/* ── Flashcards ─────────────────────────────────────────────────────── */
+.wv-card { position: relative; display: block; flex: 1; width: 100%; min-height: 0; color: var(--ink); perspective: 900px; cursor: pointer; }
+.wv-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 12px !important; }
+.wv-card-side { position: absolute; inset: 0; display: grid; align-content: center; overflow: hidden; backface-visibility: hidden; transition: transform 460ms var(--w-ease), opacity 200ms ease; }
+.wv-card-side b { display: -webkit-box; overflow: hidden; font-size: clamp(14px, 7cqh, 21px); font-weight: 560; line-height: 1.3; letter-spacing: -.015em; text-align: left; text-wrap: balance; -webkit-box-orient: vertical; -webkit-line-clamp: 4; }
+.wv-card-side[data-back] { transform: rotateX(-90deg); opacity: 0; }
+.wv-card[data-turned] .wv-card-side:not([data-back]) { transform: rotateX(90deg); opacity: 0; }
+.wv-card[data-turned] .wv-card-side[data-back] { transform: none; opacity: 1; }
+.wv-card-foot { display: flex; align-items: center; gap: 7px; height: 32px; margin: 0; color: var(--ink-2); font-size: 12px; white-space: nowrap; }
+.wv-card-foot span { margin-left: auto; color: var(--ink-3); }
+@container widget (max-width: 330px) { .wv-card-foot span { display: none; } }
+.wv-grades { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; height: 32px; animation: wv-rise 260ms var(--w-ease); }
+.wv-grades button { border-radius: 99px !important; background: var(--w-fill-1); color: var(--ink); font-size: 12px; font-weight: 550; text-align: center; cursor: pointer; }
+.wv-grades button:hover { background: var(--w-fill-2); }
+.wv-grades button:last-child { background: var(--accent); color: var(--accent-text, #fff); }
+@keyframes wv-rise { from { opacity: 0; transform: translateY(6px); } }

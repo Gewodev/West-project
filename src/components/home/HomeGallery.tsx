@@ -55,10 +55,10 @@ export function HomeGallery({ left, onAdd, onRemove, onClose }: { left: number; 
         {found.map(entry => {
           const added = on.has(entry.id);
           return (
-            <li key={entry.id}>
+            <li key={entry.id} className="wh-pick">
+              <Preview entry={entry} />
+              <div className="wh-gallery-text"><b>{entry.title}</b><small>{entry.description}</small></div>
               <button type="button" className="unstyled-btn" aria-pressed={added} aria-label={`${added ? 'Quitar' : 'Añadir'} ${entry.title}`} onClick={() => (added ? onRemove(entry.id) : onAdd(entry.id))}>
-                <Preview entry={entry} />
-                <span className="wh-gallery-text"><b>{entry.title}</b><small>{entry.description}</small></span>
                 <i className="wh-gallery-mark" aria-hidden="true">{added ? <Check size={14} strokeWidth={2.6} /> : <Plus size={14} strokeWidth={2.4} />}</i>
               </button>
             </li>

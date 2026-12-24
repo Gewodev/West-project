@@ -8,38 +8,43 @@ interface FitListProps<T> {
   columnWidth?: number;
   max?: number;
   render: (item: T, index: number) => ReactNode;
-  /** Text for what does not fit, such as `n => \`${n} más\``. It takes the place of the last row. */
+  /** Text for what does not fit, such as `n => \`${n} más\``. It gets a short line of its own. */
   more?: (hidden: number) => ReactNode;
   className?: string;
   label?: string;
 }
 
+const MORE = 22;
+
 /** Shows only the rows that fit whole, so a list never ends in half a row. */
 export function FitList<T>({ items, row, columnWidth, max = 40, render, more, className = '', label }: FitListProps<T>) {
   const ref = useRef<HTMLUListElement>(null);
-  const [fit, setFit] = useState({ rows: 0, columns: 1 });
+  const [fit, setFit] = useState({ height: 0, columns: 1 });
   useLayoutEffect(() => {
     const element = ref.current;
     if (!element) return;
     const measure = () => {
-      const rows = Math.max(1, Math.floor((element.clientHeight + 1) / row));
+      const height = element.clientHeight + 1;
       const columns = columnWidth ? Math.max(1, Math.floor(element.clientWidth / columnWidth)) : 1;
-      setFit(old => (old.rows === rows && old.columns === columns ? old : { rows, columns }));
+      setFit(old => (old.height === height && old.columns === columns ? old : { height, columns }));
     };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [row, columnWidth]);
+  }, [columnWidth]);
 
-  const room = Math.min(max, fit.rows * fit.columns);
-  const overflow = items.length > room;
-  const shown = overflow && more && room > 1 ? room - 1 : room;
-  const visible = fit.rows ? items.slice(0, shown) : [];
+  const { height, columns } = fit;
+  const rowsIn = (space: number) => Math.max(1, Math.floor(space / row));
+  const overflow = items.length > Math.min(max, rowsIn(height) * columns);
+  const withMore = overflow && Boolean(more) && height >= row + MORE;
+  const rows = rowsIn(withMore ? height - MORE : height);
+  const shown = Math.min(items.length, max, rows * columns);
   return (
-    <ul ref={ref} className={`wh-list ${className}`} aria-label={label} style={{ gridTemplateColumns: `repeat(${fit.columns}, minmax(0, 1fr))`, gridAutoRows: row }}>
-      {visible.map((item, index) => render(item, index))}
-      {overflow && more && room > 1 && <li className="wh-more">{more(items.length - shown)}</li>}
+    <ul ref={ref} className={`wh-list ${className}`} aria-label={label}
+      style={{ gridTemplate: `repeat(${rows}, ${row}px) / repeat(${columns}, minmax(0, 1fr))`, gridAutoRows: MORE }}>
+      {height > 0 && items.slice(0, shown).map(render)}
+      {height > 0 && withMore && <li className="wh-more">{more!(items.length - shown)}</li>}
     </ul>
   );
 }
