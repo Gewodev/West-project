@@ -56,6 +56,8 @@ fn fit_native_surface(timer: &WebviewWindow) {
 }
 
 const LABEL: &str = "floating-timer";
+const WIDTH: f64 = 176.;
+const HEIGHT: f64 = 104.;
 // One lifecycle for both the study button and the timer's X. Never create while
 // destruction is still queued on the native event loop.
 static LIFECYCLE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -69,37 +71,46 @@ fn remember_position(timer: &WebviewWindow) {
     }
 }
 
-fn clamp_position_to_monitors(timer: &WebviewWindow, x: i32, y: i32) -> (i32, i32) {
-    let size = timer.outer_size().unwrap_or(tauri::PhysicalSize { width: 176, height: 116 });
-    let w = size.width as i32;
-    let h = size.height as i32;
-    let monitors = timer.available_monitors().unwrap_or_default();
-    if monitors.is_empty() {
-        return (x, y);
+type Area = (i32, i32, i32, i32); // izquierda, arriba, derecha, abajo
+
+fn work_area(monitor: &tauri::Monitor) -> Area {
+    let area = monitor.work_area();
+    (area.position.x, area.position.y, area.position.x + area.size.width as i32, area.position.y + area.size.height as i32)
+}
+
+/// Deja la ventana entera dentro del monitor que más la contiene o, si ya no está
+/// en ninguno (se desconectó una pantalla), dentro del más cercano.
+fn keep_visible((x, y): (i32, i32), (w, h): (i32, i32), areas: &[Area]) -> (i32, i32) {
+    let best = areas.iter().min_by_key(|(left, top, right, bottom)| {
+        let across = ((x + w).min(*right) - x.max(*left)).max(0) as i64;
+        let down = ((y + h).min(*bottom) - y.max(*top)).max(0) as i64;
+        let dx = ((x + w / 2) - (left + right) / 2) as i64;
+        let dy = ((y + h / 2) - (top + bottom) / 2) as i64;
+        (-(across * down), dx * dx + dy * dy)
+    });
+    let Some(&(left, top, right, bottom)) = best else { return (x, y); };
+    (x.min(right - w).max(left), y.min(bottom - h).max(top))
+}
+
+/// La última posición de la sesión o, la primera vez, la esquina inferior derecha
+/// de la pantalla donde está West.
+fn place(timer: &WebviewWindow, main: &WebviewWindow) {
+    let areas: Vec<Area> = timer.available_monitors().unwrap_or_default().iter().map(work_area).collect();
+    // Antes de mostrarse, el sistema puede informar un tamaño vacío.
+    let scale = main.scale_factor().unwrap_or(1.0);
+    let shown = timer.outer_size().unwrap_or_default();
+    let size = ((shown.width as i32).max((WIDTH * scale) as i32), (shown.height as i32).max((HEIGHT * scale) as i32));
+    let last = LAST_POSITION.lock().ok().and_then(|guard| *guard);
+    let wanted = last.or_else(|| {
+        let monitor = main.current_monitor().ok().flatten()?;
+        let (_, _, right, bottom) = work_area(&monitor);
+        let margin = (24.0 * monitor.scale_factor()).round() as i32;
+        Some((right - size.0 - margin, bottom - size.1 - margin))
+    });
+    if let Some(wanted) = wanted {
+        let (x, y) = keep_visible(wanted, size, &areas);
+        let _ = timer.set_position(PhysicalPosition::new(x, y));
     }
-    // Check if (x, y) lies reasonably inside any connected monitor
-    for m in &monitors {
-        let pos = m.position();
-        let sz = m.size();
-        let min_x = pos.x;
-        let min_y = pos.y;
-        let max_x = pos.x + sz.width as i32 - w;
-        let max_y = pos.y + sz.height as i32 - h;
-        if x >= min_x - 24 && x <= max_x + 24 && y >= min_y - 24 && y <= max_y + 24 {
-            return (x.clamp(min_x, max_x.max(min_x)), y.clamp(min_y, max_y.max(min_y)));
-        }
-    }
-    // Clamp to primary monitor if saved coordinates are now off-screen (e.g. disconnected display)
-    if let Ok(Some(primary)) = timer.primary_monitor() {
-        let pos = primary.position();
-        let sz = primary.size();
-        let min_x = pos.x;
-        let min_y = pos.y;
-        let max_x = pos.x + sz.width as i32 - w;
-        let max_y = pos.y + sz.height as i32 - h;
-        return (x.clamp(min_x, max_x.max(min_x)), y.clamp(min_y, max_y.max(min_y)));
-    }
-    (x, y)
 }
 
 async fn destroy(app: &tauri::AppHandle) -> Result<(), String> {
@@ -133,7 +144,7 @@ pub async fn toggle_floating_timer(window: WebviewWindow) -> Result<bool, String
     }
     let builder = tauri::WebviewWindowBuilder::new(app, LABEL, tauri::WebviewUrl::App("/".into()))
         .title("Temporizador")
-        .inner_size(176., 104.)
+        .inner_size(WIDTH, HEIGHT)
         .resizable(false)
         .decorations(false)
         .minimizable(false)
@@ -161,12 +172,7 @@ pub async fn toggle_floating_timer(window: WebviewWindow) -> Result<bool, String
         });
     }
 
-    if let Ok(guard) = LAST_POSITION.lock() {
-        if let Some((lx, ly)) = *guard {
-            let (cx, cy) = clamp_position_to_monitors(&timer, lx, ly);
-            let _ = timer.set_position(PhysicalPosition::new(cx, cy));
-        }
-    }
+    place(&timer, &window);
 
     let track_win = timer.clone();
     timer.on_window_event(move |event| {
@@ -176,7 +182,8 @@ pub async fn toggle_floating_timer(window: WebviewWindow) -> Result<bool, String
                     *guard = Some((pos.x, pos.y));
                 }
             }
-            tauri::WindowEvent::ScaleFactorChanged { .. } => {
+            // Al pasar a una pantalla con otra escala, el tamaño nuevo llega después del aviso.
+            tauri::WindowEvent::ScaleFactorChanged { .. } | tauri::WindowEvent::Resized(_) => {
                 #[cfg(windows)]
                 fit_native_surface(&track_win);
             }
@@ -194,4 +201,24 @@ pub async fn toggle_floating_timer(window: WebviewWindow) -> Result<bool, String
     #[cfg(windows)]
     fit_native_surface(&timer);
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::keep_visible;
+
+    #[test]
+    fn stays_on_the_monitor_that_holds_most_of_it() {
+        let size = (176, 104);
+        let left = (0, 0, 1920, 1032);
+        let right = (1920, 0, 3840, 1080);
+        assert_eq!(keep_visible((500, 300), size, &[left, right]), (500, 300));
+        // Sobre la barra de tareas y asomando por el borde.
+        assert_eq!(keep_visible((-40, 1000), size, &[left, right]), (0, 928));
+        // Entre dos pantallas gana la que tiene más, no siempre la principal.
+        assert_eq!(keep_visible((1880, 200), size, &[left, right]), (1920, 200));
+        // La segunda pantalla se desconectó.
+        assert_eq!(keep_visible((3500, 700), size, &[left]), (1744, 700));
+        assert_eq!(keep_visible((10, 10), size, &[]), (10, 10));
+    }
 }

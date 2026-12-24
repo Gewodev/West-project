@@ -14,7 +14,8 @@
         "decorations": false,
         "fullscreen": true,
         "maximized": true,
-        "center": true
+        "center": true,
+        "preventOverflow": true
       }
     ]
   },

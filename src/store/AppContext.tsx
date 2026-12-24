@@ -54,6 +54,7 @@ import { loadSavedArtists, loadSavedArtistsSync, persistSavedArtists } from '../
 import { loadPlanner, savePlanner } from '../lib/plannerStore';
 import { dedupeAppTasks, dedupePlannerEvents, normalizeSyncText, taskFingerprint } from '../lib/google/syncDedupe';
 import { applyCalendarSync, applyTasksSync } from '../lib/google/applySync';
+import { enoughCopies } from '../lib/closingCopies';
 import { dismissGoogleItems } from '../lib/google/syncLedger';
 import {
   audioFileStem,
@@ -2869,11 +2870,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
         try {
           globalAudio.pause();setIsTimerActive(false);
           if(debounceTimerRef.current){clearTimeout(debounceTimerRef.current);debounceTimerRef.current=null;}
-          await saveBeforeUnloadRef.current?.(false);
+          try { generalYtControl.pauseVideo?.(); } catch { /* noop */ }
+          // Guarda primero lo inmediato y desaparece ya; el resto termina detrás.
+          const failure=saveBeforeUnloadRef.current?.(false).then(()=>undefined,e=>e);
+          await window.hide().catch(()=>{});
+          if(await failure)throw await failure;
           closeApprovedRef.current=true;
-          await window.close();
+          await window.destroy();
         } catch {
           closeApprovedRef.current=false;
+          await window.show().catch(()=>{});
           addNotification('No se pudo guardar el último cambio. La ventana permanece abierta para volver a intentarlo.','error');
         } finally {closePendingRef.current=false;}
       });
@@ -2897,8 +2903,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     try {localStorage.setItem(STORAGE_KEY,json);mirrored=localStorage.getItem(STORAGE_KEY)===json;} catch {}
     const writes:Promise<unknown>[]=[set(STORAGE_KEY,json)];
     if(isTauri())writes.push(persistWorkspaceDisk(json));
-    const result=await Promise.allSettled(writes);
-    if(!mirrored && result.every(r=>r.status==='rejected'))throw new Error('No storage accepted the closing snapshot');
+    if(!await enoughCopies(writes) && !mirrored)throw new Error('No storage accepted the closing snapshot');
     try {
       if (currentTrackIdRef.current) {
         localStorage.setItem('owa_current_track_id', currentTrackIdRef.current);

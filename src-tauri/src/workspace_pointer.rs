@@ -196,6 +196,12 @@ pub fn set_workspace_fullscreen(window: tauri::WebviewWindow, active: bool) -> R
     }
     #[cfg(windows)]
     {
+        // West Privado arranca en la pantalla completa de Windows, que esta función
+        // no guardó: sin salir de ella, "Restaurar" no hacía nada.
+        if !workspace_fullscreen_active() && window.is_fullscreen().unwrap_or(false) {
+            if !active { window.set_fullscreen(false).map_err(|e| e.to_string())?; }
+            return Ok(active);
+        }
         let handle = window.hwnd().map_err(|e| e.to_string())?.0 as usize;
         let win_sync = window.clone();
         let (tx, rx) = std::sync::mpsc::channel::<Result<bool, String>>();
