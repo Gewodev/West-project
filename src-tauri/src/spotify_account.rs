@@ -20,6 +20,7 @@ use tauri::{Manager, WebviewWindow};
 use tauri_plugin_opener::OpenerExt;
 use tokio::sync::{oneshot, watch, Mutex};
 
+const DEFAULT_SPOTIFY_CLIENT_ID: &str = "4169a063370e40cbbc7ebc85ac18ecde";
 const SPOTIFY_REDIRECT: &str = "http://127.0.0.1:47184/spotify-auth";
 const SPOTIFY_SCOPES: &str = "user-read-private user-library-read playlist-read-private playlist-read-collaborative user-top-read";
 const AUTH_CANCELLED_ERROR: &str = "Conexión con Spotify cancelada.";
@@ -75,7 +76,11 @@ impl SpotifyStatus {
         match session {
             Some(s) => Self {
                 connected: !s.access_token.is_empty() && (!s.refresh_token.is_empty() || s.valid_until > now()),
-                client_id: s.client_id.clone(),
+                client_id: if s.client_id.trim().is_empty() {
+                    DEFAULT_SPOTIFY_CLIENT_ID.to_string()
+                } else {
+                    s.client_id.clone()
+                },
                 redirect_uri: SPOTIFY_REDIRECT,
                 display_name: s.display_name.clone(),
                 email: s.email.clone(),
@@ -85,7 +90,7 @@ impl SpotifyStatus {
             },
             None => Self {
                 connected: false,
-                client_id: String::new(),
+                client_id: DEFAULT_SPOTIFY_CLIENT_ID.to_string(),
                 redirect_uri: SPOTIFY_REDIRECT,
                 display_name: String::new(),
                 email: String::new(),
@@ -464,7 +469,7 @@ pub async fn spotify_account_connect(
     } else if let Some(existing) = saved.as_ref().map(|s| s.client_id.as_str()).filter(|s| !s.is_empty()) {
         existing.to_string()
     } else {
-        return Err("Guarda primero tu Client ID oficial de Spotify Developer.".into());
+        DEFAULT_SPOTIFY_CLIENT_ID.to_string()
     };
 
     if let Some((_, prev_stop, mut prev_server)) = state.callback_stop.lock().await.take() {
@@ -686,16 +691,32 @@ pub async fn spotify_browse(
                 .map(str::trim)
                 .filter(|id| !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric()))
                 .ok_or("Identificador de lista de Spotify no válido.")?;
-            let url = format!("https://api.spotify.com/v1/playlists/{pid}/tracks?limit=100");
-            let data = spotify_api_get(&client, &url, &session.access_token)
-                .await
-                .map_err(|(_, e)| e)?;
-            let items: Vec<Value> = data["items"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|row| normalize_spotify_track_item(row.get("track").unwrap_or(row)))
-                .collect();
+            let mut items = Vec::new();
+            let mut route = "items";
+            let mut offset = 0;
+            loop {
+                let url = format!("https://api.spotify.com/v1/playlists/{pid}/{route}?limit=50&offset={offset}");
+                let data = match spotify_api_get(&client, &url, &session.access_token).await {
+                    Ok(data) => data,
+                    Err((404, _)) if offset == 0 && route == "items" => {
+                        route = "tracks";
+                        continue;
+                    }
+                    Err((_, error)) => return Err(error),
+                };
+                let rows = data["items"].as_array().ok_or("Spotify no devolvió una lista de pistas.")?;
+                items.extend(rows.iter().filter_map(|row| {
+                    let track = row.get("item").or_else(|| row.get("track")).unwrap_or(row);
+                    normalize_spotify_track_item(track)
+                }));
+                if rows.is_empty() || data["next"].is_null() {
+                    break;
+                }
+                offset += rows.len();
+                if offset >= 10_000 {
+                    return Err("La consulta alcanzó el límite de pistas de Spotify. Abre la lista completa en Spotify.".into());
+                }
+            }
             Ok(json!({ "items": items }))
         }
         "saved" => {

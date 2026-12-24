@@ -1,7 +1,6 @@
 import {useAppSlice} from "../store/AppContext";
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { Play, Pause, SkipBack, SkipForward, Shuffle, Repeat, X, Music, Heart, Edit2 } from 'lucide-react';
-import { useApp, globalAudio } from '../store/AppContext';
 import { MUSIC_REPEAT_LABELS, nextRepeatMode } from '../lib/musicRadio';
 import SongArtwork from './music/SongArtwork';
 
@@ -11,11 +10,11 @@ const SIDEBAR_COLLAPSED = 64;
 export default function NowPlayingView({ sidebarCollapsed, activeView }: { sidebarCollapsed: boolean; activeView?: string }) {
   const {
     coverModalTrackId, setCoverModalTrackId,
-    tracks, currentTrackId, isPlayingMusic,
+    tracks, currentTrackId, isPlayingMusic, musicProgress, musicDuration,
     shuffleMode, repeatMode, toggleMusicPlayback, playTrack,
     setShuffleMode, setRepeatMode, setMusicProgress,
     settings, musicQueue, trackHistory, toggleTrackFavorite, updateTrack, queueSource,
-  } = useAppSlice(["coverModalTrackId","setCoverModalTrackId","tracks","currentTrackId","isPlayingMusic","shuffleMode","repeatMode","toggleMusicPlayback","playTrack","setShuffleMode","setRepeatMode","setMusicProgress","settings","musicQueue","trackHistory","toggleTrackFavorite","updateTrack","queueSource"]);
+  } = useAppSlice(["coverModalTrackId","setCoverModalTrackId","tracks","currentTrackId","isPlayingMusic","musicProgress","musicDuration","shuffleMode","repeatMode","toggleMusicPlayback","playTrack","setShuffleMode","setRepeatMode","setMusicProgress","settings","musicQueue","trackHistory","toggleTrackFavorite","updateTrack","queueSource"]);
 
   const track = tracks.find(t => t.id === coverModalTrackId);
   const artwork=track?.coverImage||track?.coverUrl;
@@ -24,7 +23,7 @@ export default function NowPlayingView({ sidebarCollapsed, activeView }: { sideb
   const [editArtist, setEditArtist] = useState('');
   const [mouseInside, setMouseInside] = useState(false);
   const visible = !!coverModalTrackId;
-  const [progress, setProgress] = useState(0);
+  const progress = coverModalTrackId === currentTrackId ? musicProgress : 0;
   const [dominantColor, setDominantColor] = useState('#000');
   const sidebarW = sidebarCollapsed ? SIDEBAR_COLLAPSED : SIDEBAR_EXPANDED;
 
@@ -82,27 +81,9 @@ export default function NowPlayingView({ sidebarCollapsed, activeView }: { sideb
   const handleMouseMove = useCallback(() => { setMouseInside(true); }, []);
   const handleMouseLeave = useCallback(() => { setMouseInside(false); }, []);
 
-  useEffect(() => {
-    if (!coverModalTrackId || coverModalTrackId !== currentTrackId) { setProgress(0); return; }
-    const sync = () => {
-      if (Number.isFinite(globalAudio.duration) && globalAudio.duration > 0) {
-        setProgress(Math.max(0, Math.min(1, globalAudio.currentTime / globalAudio.duration)));
-      }
-    };
-    sync();
-    const update = () => { if (!document.hidden) sync(); };
-    globalAudio.addEventListener('timeupdate', update);globalAudio.addEventListener('loadedmetadata', update);document.addEventListener('visibilitychange', update);
-    return () => {globalAudio.removeEventListener('timeupdate', update);globalAudio.removeEventListener('loadedmetadata', update);document.removeEventListener('visibilitychange', update);};
-  }, [coverModalTrackId, currentTrackId]);
-
   const handleProgressChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (coverModalTrackId !== currentTrackId || !Number.isFinite(globalAudio.duration) || globalAudio.duration <= 0) return;
-    const val = Math.max(0, Math.min(1, parseFloat(e.target.value)));
-    setProgress(val);
-    if (globalAudio && globalAudio.duration) {
-      globalAudio.currentTime = val * globalAudio.duration;
-    }
-    setMusicProgress(val);
+    if (coverModalTrackId !== currentTrackId || musicDuration <= 0) return;
+    setMusicProgress(Math.max(0, Math.min(1, parseFloat(e.target.value))));
   };
 
   const formatTime = (s: number) => {
@@ -113,7 +94,7 @@ export default function NowPlayingView({ sidebarCollapsed, activeView }: { sideb
   };
 
   const isCurrentTrack = track && track.id === currentTrackId;
-  const totalDuration = isCurrentTrack && Number.isFinite(globalAudio.duration) && globalAudio.duration > 0 ? globalAudio.duration : Math.max(0, track?.duration || 0);
+  const totalDuration = isCurrentTrack && musicDuration > 0 ? musicDuration : Math.max(0, track?.duration || 0);
   const currentTime = isCurrentTrack ? progress * totalDuration : 0;
   const acC = settings.accentColor || '#E11D48';
 
@@ -440,7 +421,7 @@ export default function NowPlayingView({ sidebarCollapsed, activeView }: { sideb
           {/* Progress bar */}
           <div>
             <input
-              aria-label="Posición de reproducción" disabled={!isCurrentTrack || !Number.isFinite(globalAudio.duration) || globalAudio.duration <= 0} type="range"
+              aria-label="Posición de reproducción" disabled={!isCurrentTrack || !Number.isFinite(musicDuration) || musicDuration <= 0} type="range"
               min={0}
               max={1}
               step={0.001}

@@ -33,7 +33,10 @@ export default function TrackArtworkDialog() {
     lookup.current = request;
     setBusy(true);
     try {
-      const cover = await resolveOfficialArtwork(track.title, track.artist, track.duration, request.signal, track.url);
+      const cover = await resolveOfficialArtwork(track.title, track.artist, track.duration, request.signal, track.url, {
+        bypassCache: true,
+        coverHint: track.coverUrl,
+      });
       if (request.signal.aborted) return;
       if (!cover) {
         toast.error('No encontramos una portada para esta grabación.');

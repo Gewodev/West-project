@@ -82,7 +82,7 @@ export default function MusicPlaylists({ storageKey = 'apheka_playlist' }: {
         const nextQueue = a.shuffleMode
             ? libraryRadioOrder(valid, currentId, a.trackHistory, a.playCounts, a.settings.musicOffline, Math.random, true, [currentId])
             : sequentialContextOrder(ids, currentId, a.repeatMode === 'all');
-        flushSync(() => { a.resetMusicCycle([currentId]); a.setQueueSource({ pool: ids, name: list?.name || 'Lista' }); a.setMusicQueue(nextQueue); });
+        flushSync(() => { a.resetMusicCycle([currentId]); a.setQueueSource({ pool: tracks.map(track=>track.id), name: list?.name || 'Lista' }); a.setMusicQueue(nextQueue); });
         a.playTrack(currentId, true);
     };
     const move = (id: string, to: number) => {

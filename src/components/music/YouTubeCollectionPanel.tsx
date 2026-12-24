@@ -9,7 +9,7 @@ import { isTauri } from '@tauri-apps/api/core';
 import toast from 'react-hot-toast';
 import { useAppSlice, useAppSnapshot } from '../../store/AppContext';
 import { artistKey, savedArtistMatches } from '../../lib/artistIdentity';
-import { recordRecentMusicPlay, sequentialContextOrder } from '../../lib/musicRadio';
+import { libraryRadioOrder, radioTracks, recordRecentMusicPlay, sequentialContextOrder } from '../../lib/musicRadio';
 import {
   browseYouTube, cancelWestAccountConnect, connectWestAccount, isWestAuthCancelled,
   musicPreference, refreshWestAccount, useWestAccount, type YouTubeItem, type YouTubePageView,
@@ -293,11 +293,11 @@ export default function YouTubeCollectionPanel({ view: initialView, onSettings }
   const {
     hydrated, tracks, playlists, artists: savedArtists, trackHistory, playCounts,
     addTrack, updateTrack, addPlaylist, updatePlaylist, addArtist, playTrack,
-    setQueueSource, setMusicQueue, addToUpNext, resetMusicCycle, currentTrackId, isPlayingMusic, repeatMode, settings,
+    setQueueSource, setMusicQueue, addToUpNext, resetMusicCycle, currentTrackId, isPlayingMusic, repeatMode, shuffleMode, settings,
   } = useAppSlice([
     'hydrated', 'tracks', 'playlists', 'artists', 'trackHistory', 'playCounts',
     'addTrack', 'updateTrack', 'addPlaylist', 'updatePlaylist', 'addArtist', 'playTrack',
-    'setQueueSource', 'setMusicQueue', 'addToUpNext', 'resetMusicCycle', 'currentTrackId', 'isPlayingMusic', 'repeatMode', 'settings',
+    'setQueueSource', 'setMusicQueue', 'addToUpNext', 'resetMusicCycle', 'currentTrackId', 'isPlayingMusic', 'repeatMode', 'shuffleMode', 'settings',
   ]);
   const tracksRef = useRef(tracks);
   tracksRef.current = tracks;
@@ -655,15 +655,18 @@ export default function YouTubeCollectionPanel({ view: initialView, onSettings }
     const ids = playable.map(entry => upsertTrackFromYouTube(entry, false));
     const index = playable.findIndex(entry => entry.id === targetItem.id);
     const chosenId = index >= 0 ? ids[index] : upsertTrackFromYouTube(targetItem, false);
-    const remaining = index >= 0 ? sequentialContextOrder(ids, chosenId, repeatMode === 'all') : [];
+    const pool = [...new Set(ids.length ? [...ids, chosenId] : [chosenId])];
     recordRecentMusicPlay(chosenId);
     flushSync(() => {
       resetMusicCycle([chosenId]);
-      setQueueSource({ pool: ids.length ? ids : [chosenId], name: sourceName });
-      setMusicQueue(remaining);
+      setQueueSource({ pool, name: sourceName });
     });
+    const live = snapshot();
+    setMusicQueue(shuffleMode
+      ? libraryRadioOrder(radioTracks(live.tracks,pool),chosenId,live.trackHistory,live.playCounts,settings.musicOffline,Math.random,true)
+      : sequentialContextOrder(pool,chosenId,repeatMode==='all'));
     playTrack(chosenId, true);
-  }, [upsertTrackFromYouTube, resetMusicCycle, setQueueSource, setMusicQueue, playTrack, repeatMode]);
+  }, [upsertTrackFromYouTube, resetMusicCycle, setQueueSource, setMusicQueue, playTrack, repeatMode, shuffleMode, snapshot, settings.musicOffline]);
 
   const playItem = useCallback((item: YouTubeItem) => {
     const label = list ? cleanTitle(list.title) : tab === 'favorites' ? 'Me gusta en YouTube' : 'YouTube Music';

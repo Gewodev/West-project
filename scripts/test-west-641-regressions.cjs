@@ -18,9 +18,6 @@ async function main() {
     await page.route('**/vi/abcdefghijk/hqdefault.jpg', route => route.fulfill({
       contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="480" height="360"/>',
     }));
-    await page.route('**/covers/qa-ambient.svg', route => route.fulfill({
-      contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160"><rect width="160" height="160" fill="#6688bb"/></svg>',
-    }));
     const officialCover = 'https://cdn-images.dzcdn.net/qa-cover.svg';
     await page.route('https://api.deezer.com/search?**', route => route.fulfill({
       headers: { 'access-control-allow-origin': '*' },
@@ -52,6 +49,7 @@ async function main() {
       const { default: GlobalPlayer } = await import('/src/components/GlobalPlayer.tsx');
       const { default: TrackArtworkDialog } = await import('/src/components/music/TrackArtworkDialog.tsx');
       const { default: MusicListeningRoom } = await import('/src/components/music/MusicListeningRoom.tsx');
+      const { default: MusicRoomCanvasClip } = await import('/src/components/music/MusicRoomCanvasClip.tsx');
       await import('/src/components/music/music-studio.css');
       await import('/src/components/music/music-services.css');
       const { saveTrackLyricsOverride } = await import('/src/lib/lyrics.ts');
@@ -66,7 +64,12 @@ async function main() {
       const id = 'qa-track';
       await saveTrackLyricsOverride(id, {
         source: 'prueba', fetchedAt: Date.now(), plain: 'Una frase de prueba',
-        lines: [{ time: 0, text: 'Una frase de prueba' }],
+        lines: [{ time: 0, text: 'Una frase de prueba', words: [
+          { time: 0, endTime: 0.3, text: 'Una' },
+          { time: 0.3, endTime: 0.7, text: 'frase' },
+          { time: 0.7, endTime: 0.9, text: 'de' },
+          { time: 0.9, endTime: 1.5, text: 'prueba' },
+        ] }],
       });
       localStorage.setItem('owa_studio_data', JSON.stringify({
         _savedAt: Date.now(),
@@ -87,12 +90,6 @@ async function main() {
           h('output', { id: 'picker-values' }, `${date} ${time}`),
         );
       }
-      const drawImage = CanvasRenderingContext2D.prototype.drawImage;
-      window.auraDraws = 0;
-      CanvasRenderingContext2D.prototype.drawImage = function (...args) {
-        if (this.canvas.classList.contains('symbiote-aura-canvas')) window.auraDraws++;
-        return drawImage.apply(this, args);
-      };
       function Analytics() {
         const sample = new Date().toISOString();
         const studySessions = [
@@ -102,9 +99,17 @@ async function main() {
         return h(AnalyticsDrawer, { isOpen: true, onClose: () => {}, studySessions, tasks: [] });
       }
       function Aura() {
-        return h(SymbioteAuraBackground, { isPlaying: true, visible: true, coverUrl: '/covers/qa-ambient.svg' });
+        return h(SymbioteAuraBackground, { isPlaying: true, visible: true, colors: ['#6688bb', '#473066'] });
       }
-      const fixtures = { board: Board, list: Playlists, picker: Picker, chords: CommandsSettings, lyrics: LyricsPanel, usage: ProfileUsage, analytics: Analytics, aura: Aura,
+      function CanvasClip() {
+        return h(MusicRoomCanvasClip, {
+          clip: { kind: 'clip', url: window.qaVideo, loopStart: 0, loopDuration: 6 },
+          playing: true,
+          onFramePalette: (url, palette) => { window.qaClipPalettes.push({ url, palette }); },
+          onFallback: () => { window.qaVideoFallback = true; },
+        });
+      }
+      const fixtures = { board: Board, list: Playlists, picker: Picker, chords: CommandsSettings, lyrics: LyricsPanel, usage: ProfileUsage, analytics: Analytics, aura: Aura, canvas: CanvasClip,
         music: () => h(React.Fragment, null, h(GlobalPlayer, { sidebarCollapsed: false }), h(TrackArtworkDialog)),
         room: () => h(MusicListeningRoom, { onBack: () => { window.closedRoom = true; } }),
       };
@@ -251,11 +256,33 @@ async function main() {
     assert.equal(await scatter.locator('[data-analytics-point]').count(), 1);
 
     await page.evaluate(() => window.renderFixture('aura'));
-    await page.waitForFunction(() => window.auraDraws === 1);
+    const aura = page.locator('.symbiote-aura-stage');
+    await aura.waitFor({state:'attached'});
     await page.setViewportSize({ width: 1366, height: 720 });
     await page.setViewportSize({ width: 780, height: 580 });
     await page.waitForFunction(() => new Promise(resolve => setTimeout(() => resolve(true), 380)));
-    assert.equal(await page.evaluate(() => window.auraDraws), 1);
+    assert.equal(await aura.locator('canvas, img').count(), 0);
+    assert.match(await aura.evaluate(element => getComputedStyle(element).backgroundImage), /radial-gradient/);
+    assert.equal(await aura.evaluate(element => element.style.getPropertyValue('--aura-primary')), '#6688bb');
+
+    // A three-frame, 64×36 VP8 clip of a solid red color.
+    const redClip = 'GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAJEEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHWTbuMU6uEElTDZ1OsggEyTbuMU6uEHFO7a1OsggIu7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmsCrXsYMPQkBNgIxMYXZmNjMuMS4xMDFXQYxMYXZmNjMuMS4xMDFEiYhAf0AAAAAAABZUrmvXrgEAAAAAAABO14EBc8WIV0dL0PeODgicgQAitZyDdW5kiIEAhoVWX1ZQOIOBASPjg4QJ7yGq4JCwgUC6gSSagQJVsIRVuYEBVe6BAOwBAAAAAAAAAgAAElTDZ/pzc59jwIBnyJlFo4dFTkNPREVSRIeMTGF2ZjYzLjEuMTAxc3PVY8CLY8WIV0dL0PeODghnyKBFo4dFTkNPREVSRIeTTGF2YzYzLjEuMTAxIGxpYnZweGfIoUWjiERVUkFUSU9ORIeTMDA6MDA6MDAuNTAwMDAwMDAwAB9DtnX454EAo8OBAACAUAMAnQEqQAAkAABHCIWFiIWEiAICAnWqA/gCBwjVZ5mPN9IA/vp5X/9/qvf1Xv6r/dp/+6BP3QJ+6BP/c2gAo5aBAKcA0QEABRCsABgAGFgv9AAIjAAAo5aBAU0A0QEABRCsABgAGFgv9AAIjAAAHFO7a5G7j7OBALeK94EB8YIBsfCBAw==';
+    await page.evaluate(clip => {
+      const bytes = Uint8Array.from(atob(clip), character => character.charCodeAt(0));
+      window.qaVideo = URL.createObjectURL(new Blob([bytes], {type:'video/webm'}));
+      window.qaClipPalettes = [];
+      window.renderFixture('canvas');
+    }, redClip);
+    await page.waitForFunction(() => window.qaClipPalettes.length === 1 || window.qaVideoFallback);
+    assert.equal(await page.evaluate(() => window.qaVideoFallback), undefined);
+    const colors = await page.evaluate(() => {
+      const rgb = window.qaClipPalettes[0].palette.symbioteColors[0].match(/[0-9a-f]{2}/g).map(hex => parseInt(hex,16));
+      return {rgb, match:window.qaClipPalettes[0].url===window.qaVideo};
+    });
+    assert.equal(colors.match,true);
+    assert.ok(colors.rgb[0] > colors.rgb[1] * 1.5, 'El fondo refleja los rojos del fotograma real');
+    await page.locator('.quiet-room-canvas-video').dispatchEvent('seeked');
+    assert.equal(await page.evaluate(() => window.qaClipPalettes.length), 1, 'Buscar no vuelve a muestrear el vídeo');
 
     await page.evaluate(() => window.renderFixture('room'));
     await page.locator('.lyrics-hover-dock-zone').hover();
@@ -340,7 +367,7 @@ async function main() {
         !state.playlists.some(list => list.trackIds.includes('qa-track')) && state.currentTrackId === null;
     });
     assert.deepEqual(errors, []);
-    console.log(`Pizarra: ${idleRenders} renders al mover el puntero en reposo y ${writesDuringDrag} escrituras durante el arrastre. Una pintura de portada al cargar. Ajustes persistidos, selectores, atajos, gráficas, letras y voz verificados.`);
+    console.log(`Pizarra: ${idleRenders} renders en reposo y ${writesDuringDrag} escrituras durante el arrastre. Fondo de paleta sin canvas. Ajustes, selectores, atajos, gráficas, letras y voz verificados.`);
   } finally {
     await browser.close();
   }

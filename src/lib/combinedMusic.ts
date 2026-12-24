@@ -5,10 +5,10 @@ import {musicRecommendationSeeds,rankMusicRecommendations,rankMusicSearch} from 
 import type {Track} from '../store/AppContext';
 import {discoverArtists,searchMusicCatalog,searchLyricCatalog,musicRecommendations,type MusicResult,type MusicSong} from './youtubeMusic';
 import {loadCatalog,type CatalogTrack} from './musicCatalog';
-import {cleanMusicQuery,curateSongs,musicText} from './musicSearch';
+import {cleanMusicQuery,curateSongs,musicText,requestedRecording} from './musicSearch';
 import {creditedArtist} from './artistIdentity';
 import {browseYouTube,westAccountSnapshot,type YouTubeItem} from './westAccount';
-import {extractArtistAndTitleFromYouTube} from './trackMetadataEnrich';
+import {extractArtistAndTitleFromYouTube,isJunkUploaderArtist,isUnknownArtist} from './trackMetadataEnrich';
 export type DiscoverSong=MusicSong|CatalogTrack;
 
 function mapLinkedYouTubeItem(item: YouTubeItem): MusicSong {
@@ -88,18 +88,38 @@ export function mergeMusic(primary:MusicSong[],secondary:CatalogTrack[],query=''
  // Provider priority is maintained when a recording exists in both catalogs.
  return curateSongs<DiscoverSong>([...originals,...independent.slice(0,limit)],query);
 }
+export function representativeMusicArtist(lead: DiscoverSong | undefined, query: string): string | undefined {
+ if (!lead) return undefined;
+ const artist=lead.artist.split(/[,;]|\s+(?:feat\.?|ft\.?|featuring)\s+/i,1)[0].replace(/\s*-\s*Topic$/i,'').trim();
+ if (isUnknownArtist(artist) || isJunkUploaderArtist(artist)) return undefined;
+ const title=cleanMusicQuery(lead.title), actual=cleanMusicQuery(query), name=cleanMusicQuery(artist);
+ if (!title || !name) return undefined;
+ if (actual===title || actual===`${title} ${name}` || actual===`${name} ${title}`) return artist;
+}
+
 export function representativeMusicSearch(matches: DiscoverSong[], related: MusicSong[], query: string): DiscoverSong[] {
- const lead = matches[0];
- if (!lead || cleanMusicQuery(lead.title) !== cleanMusicQuery(query)) return matches;
- const namedArtist = lead.artist.split(/[,;]/, 1)[0].trim();
- const seen = new Set([cleanMusicQuery(lead.title)]);
- const next = [...related.filter(song => creditedArtist(song.artist, namedArtist)).slice(0, 8), ...matches.slice(1)];
- return [lead, ...next.filter(song => {
-  const title = cleanMusicQuery(song.title);
-  if (!title || seen.has(title)) return false;
-  seen.add(title);
+ const lead=matches[0], artist=representativeMusicArtist(lead,query);
+ if (!lead || !artist) return matches;
+ const verifiedArtistId='provider' in lead ? lead.artistId : undefined;
+ const titles=new Set([cleanMusicQuery(lead.title)]), ids=new Set([lead.id]);
+ const distinct=(song:DiscoverSong)=>{
+  const title=cleanMusicQuery(song.title);
+  if (!title || ids.has(song.id) || titles.has(title)) return false;
+  titles.add(title);ids.add(song.id);
   return true;
- })];
+ };
+ const adjacent=related.filter(song=>{
+  const credits=song.artistIds?.length ? song.artistIds : song.artistId ? [song.artistId] : [];
+  return song.duration>=20 && song.duration<=1200 && !recordingUnavailable(song.id) &&
+   requestedRecording('',song.title,song.album) && creditedArtist(song.artist,artist) &&
+   (!verifiedArtistId || !credits.length || credits.includes(verifiedArtistId));
+ }).sort((a,b)=>(b.playCount||0)-(a.playCount||0));
+ const representative:MusicSong[]=[];
+ for (const song of adjacent) {
+  if (distinct(song)) representative.push(song);
+  if (representative.length===8) break;
+ }
+ return [lead,...representative,...matches.slice(1).filter(distinct)];
 }
 export async function discoverMusic(query:string,kind:'all'|'song'|'artist'|'album',preferences:{tracks:Track[];history?:string[];playCounts?:Record<string,number>},signal:AbortSignal,onPartial?:(value:MusicResult&{items:DiscoverSong[]})=>void):Promise<MusicResult&{items:DiscoverSong[]}>{
  const clean=cleanMusicQuery(query),seed=musicRecommendationSeeds(preferences)[0];

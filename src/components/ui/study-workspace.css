@@ -75,6 +75,28 @@
 .west-schedule-block-grid > label { min-width: 0; display: grid; gap: 4px; color: var(--ink-2); font-size: 11px; }
 .west-schedule-block-grid input { width: 100%; min-width: 0; height: 34px; padding-inline: 8px; }
 .west-schedule-block-grid button { width: 100%; }
+.planner-schedule-block.unstyled-btn {
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2px;
+  overflow: hidden;
+  padding: 3px 7px;
+  border: 1px solid color-mix(in srgb, var(--schedule-color) 34%, var(--border-soft));
+  border-left: 3px solid var(--schedule-color);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--schedule-color) 18%, var(--bg-base));
+  color: var(--text-primary);
+  font: 600 11px/1.2 var(--font-primary);
+  text-align: left;
+  cursor: pointer;
+}
+.planner-schedule-block:hover { background: color-mix(in srgb, var(--schedule-color) 26%, var(--bg-base)); }
+.planner-schedule-block:focus-visible { outline: 2px solid var(--schedule-color); outline-offset: -2px; }
+.planner-schedule-block > * { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.planner-schedule-block > small { color: var(--text-secondary); font: 500 9px/1.2 var(--font-mono); }
 .west-planner-schedule { flex:1; min-width:0; min-height:0; display:flex; flex-direction:column; }
 .west-schedule-view.bento-card { flex:1 1 0; min-width:0; min-height:0; display:flex; flex-direction:column; overflow:hidden; padding:0; }
 .west-schedule-image-header { display:flex; align-items:center; gap:8px 16px; padding:10px 14px; justify-content:space-between; flex-wrap:wrap; border-bottom:1px solid var(--line); flex-shrink:0; }

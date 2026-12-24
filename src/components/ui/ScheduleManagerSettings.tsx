@@ -33,6 +33,8 @@ import {
   SCHEDULE_STORE_EVENT,
   applyScheduleImportWithCourses,
   compressScheduleImageDataUrl,
+  findBestCourseMatch,
+  getPlannerScheduleProfileIds,
   hydrateScheduleStoreFromBackup,
   loadScheduleStore,
   parseScheduleJsonImport,
@@ -41,20 +43,28 @@ import {
   setActiveScheduleProfile,
   type ParsedScheduleImportResult,
   type ScheduleBlock,
+  type ScheduleImportMode,
   type ScheduleProfile,
   type ScheduleStoreState,
   type ScheduleTemporalities,
 } from '../../lib/scheduleProfiles';
 
-export default function ScheduleManagerSettings() {
+type BlockTarget = { profileId: string; blockId: string };
+
+export default function ScheduleManagerSettings({ editTarget, onEditCancel, onEditSaved }: {
+  editTarget?: BlockTarget;
+  onEditCancel?: () => void;
+  onEditSaved?: () => void;
+} = {}) {
   const { courses, settings, addCourse } = useAppSlice(['courses', 'settings', 'addCourse']);
   const [store, setStore] = useState<ScheduleStoreState>(() => loadScheduleStore());
   const storeRef = useRef<ScheduleStoreState>(store);
   storeRef.current = store;
+  const initialBlock = store.profiles.find(p => p.id === editTarget?.profileId)?.blocks.find(b => b.id === editTarget?.blockId);
   const [lastSavedAt, setLastSavedAt] = useState<number | null>(null);
   const [selectedDay, setSelectedDay] = useState<number>(() => {
     const d = new Date().getDay();
-    return d === 0 ? 6 : d - 1;
+    return initialBlock?.day ?? (d + 6) % 7;
   });
 
   // Profile rename state
@@ -71,15 +81,18 @@ export default function ScheduleManagerSettings() {
   const scheduleImageInputRef = useRef<HTMLInputElement>(null);
 
   // Add / Edit block form
-  const [editingBlockId, setEditingBlockId] = useState<string | null>(null);
-  const [formTitle, setFormTitle] = useState('');
+  const [editingTarget, setEditingTarget] = useState<BlockTarget | null>(editTarget ?? null);
+  const editingBlockId = editingTarget?.blockId;
+  const [formTitle, setFormTitle] = useState(initialBlock?.title || '');
   const [formDays, setFormDays] = useState<number[]>([selectedDay]);
-  const [formStart, setFormStart] = useState('08:00');
-  const [formEnd, setFormEnd] = useState('09:30');
-  const [formRoom, setFormRoom] = useState('');
-  const [formColor, setFormColor] = useState(SCHEDULE_BLOCK_COLORS[0]);
-  const [formCourseId, setFormCourseId] = useState('');
-  const [formCover, setFormCover] = useState<string | undefined>(undefined);
+  const [formStart, setFormStart] = useState(initialBlock?.startTime || '08:00');
+  const [formEnd, setFormEnd] = useState(initialBlock?.endTime || '09:30');
+  const [formRoom, setFormRoom] = useState(initialBlock?.room || '');
+  const [formColor, setFormColor] = useState(initialBlock?.color || SCHEDULE_BLOCK_COLORS[0]);
+  const [formCourseId, setFormCourseId] = useState(initialBlock?.courseId || '');
+  const [courseTouched, setCourseTouched] = useState(Boolean(editTarget));
+  const [formCover, setFormCover] = useState<string | undefined>(initialBlock?.coverImage);
+  const titleInputRef = useRef<HTMLInputElement>(null);
   const coverInputRef = useRef<HTMLInputElement>(null);
   const freeCoverInputRef = useRef<HTMLInputElement>(null);
 
@@ -143,6 +156,12 @@ export default function ScheduleManagerSettings() {
     });
   };
 
+  const togglePlannerProfile = (id: string) => {
+    const current = storeRef.current;
+    const linked = getPlannerScheduleProfileIds(current);
+    commit({ ...current, plannerProfileIds: linked.includes(id) ? linked.filter(profileId => profileId !== id) : [...linked, id] });
+  };
+
   const handleCreateProfile = () => {
     const current = storeRef.current;
     if (current.profiles.length >= MAX_SCHEDULE_PROFILES) {
@@ -159,10 +178,11 @@ export default function ScheduleManagerSettings() {
       temporalities: { ...DEFAULT_TEMPORALITIES },
     };
     commit({
+      ...current,
       activeProfileId: newProfile.id,
       profiles: [...current.profiles, newProfile],
     });
-    setEditingBlockId(null);
+    resetBlockForm();
     toast.success(`${newProfile.name} creado`);
   };
 
@@ -171,10 +191,11 @@ export default function ScheduleManagerSettings() {
     if (current.profiles.length <= 1) return;
     const remaining = current.profiles.filter(p => p.id !== id);
     commit({
+      ...current,
       activeProfileId: current.activeProfileId === id ? remaining[0].id : current.activeProfileId,
       profiles: remaining,
     });
-    setEditingBlockId(null);
+    resetBlockForm();
     toast.success('Horario eliminado');
   };
 
@@ -211,15 +232,8 @@ export default function ScheduleManagerSettings() {
       return;
     }
     setPasteError(null);
-    updateActiveProfile(p => ({
-      ...p,
-      name: res.name || p.name,
-      blocks: res.blocks,
-      temporalities: res.temporalities || p.temporalities || { ...DEFAULT_TEMPORALITIES },
-    }));
-    setPasteDraft('');
     setPasteOpen(false);
-    toast.success(`Horario importado (${res.blocks.length} bloques)`);
+    setAiPreview(res);
   };
 
   const applyParsedScheduleResult = (parsed: unknown, toastId: string) => {
@@ -235,18 +249,20 @@ export default function ScheduleManagerSettings() {
     setAiPreview(res);
   };
 
-  const confirmAiPreview = (createMissingCourses: boolean) => {
+  const confirmAiPreview = (createMissingCourses: boolean, courseAssignments: Record<string, string>, targetProfileId: string, mode: ScheduleImportMode) => {
     if (!aiPreview) return;
-    const applied = applyScheduleImportWithCourses(aiPreview, {
-      createMissingCourses,
-      addCourse,
-    });
-    storeRef.current = applied.savedStore;
-    setStore(applied.savedStore);
-    setLastSavedAt(Date.now());
-    setAiPreview(null);
-    const coursesNote = applied.createdCourseCount > 0 ? ` y ${applied.createdCourseCount} cursos creados` : '';
-    toast.success(`Horario importado (${applied.blocks.length} bloques${coursesNote})`);
+    try {
+      const applied = applyScheduleImportWithCourses(aiPreview, { createMissingCourses, courses, courseAssignments, addCourse, targetProfileId, mode });
+      storeRef.current = applied.savedStore;
+      setStore(applied.savedStore);
+      setLastSavedAt(Date.now());
+      setPasteDraft('');
+      setAiPreview(null);
+      const coursesNote = applied.createdCourseCount > 0 ? ` y ${applied.createdCourseCount} cursos creados` : '';
+      toast.success(applied.blocks.length ? `Horario importado (${applied.blocks.length} bloques${coursesNote})` : 'Estos bloques ya están en el horario.');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'No se pudo importar el horario.');
+    }
   };
 
   const handlePickScheduleImage = async () => {
@@ -305,7 +321,7 @@ export default function ScheduleManagerSettings() {
   };
 
   const resetBlockForm = (dayOverride?: number) => {
-    setEditingBlockId(null);
+    setEditingTarget(null);
     setFormTitle('');
     setFormDays([dayOverride ?? selectedDay]);
     setFormStart('08:00');
@@ -313,11 +329,12 @@ export default function ScheduleManagerSettings() {
     setFormRoom('');
     setFormColor(SCHEDULE_BLOCK_COLORS[Math.floor(Math.random() * SCHEDULE_BLOCK_COLORS.length)]);
     setFormCourseId('');
+    setCourseTouched(false);
     setFormCover(undefined);
   };
 
   const startEditBlock = (blk: ScheduleBlock) => {
-    setEditingBlockId(blk.id);
+    setEditingTarget({ profileId: activeProfile.id, blockId: blk.id });
     setFormTitle(blk.title);
     setFormDays([blk.day]);
     setFormStart(blk.startTime);
@@ -325,8 +342,10 @@ export default function ScheduleManagerSettings() {
     setFormRoom(blk.room || '');
     setFormColor(blk.color || SCHEDULE_BLOCK_COLORS[0]);
     setFormCourseId(blk.courseId || '');
+    setCourseTouched(true);
     setFormCover(blk.coverImage);
     setSelectedDay(blk.day);
+    titleInputRef.current?.focus();
   };
 
   const handleSaveBlock = () => {
@@ -341,27 +360,21 @@ export default function ScheduleManagerSettings() {
     }
     const targetDays = formDays.length > 0 ? formDays : [selectedDay];
 
-    if (editingBlockId) {
-      updateActiveProfile(p => ({
-        ...p,
-        blocks: p.blocks.map(b =>
-          b.id === editingBlockId
-            ? {
-                ...b,
-                title,
-                day: targetDays[0],
-                startTime: formStart,
-                endTime: formEnd,
-                color: formColor,
-                room: formRoom.trim() || undefined,
-                courseId: formCourseId || undefined,
-                coverImage: formCover,
-              }
-            : b
-        ),
-      }));
+    if (editingTarget) {
+      const current = loadScheduleStore();
+      const profile = current.profiles.find(p => p.id === editingTarget.profileId);
+      if (!profile?.blocks.some(b => b.id === editingTarget.blockId)) {
+        toast.error('Este bloque ya no está en el horario.');
+        return;
+      }
+      const blocks = profile.blocks.map(b => b.id === editingTarget.blockId ? {
+        ...b, title, day: targetDays[0], startTime: formStart, endTime: formEnd, color: formColor,
+        room: formRoom.trim() || undefined, courseId: formCourseId || undefined, coverImage: formCover,
+      } : b);
+      commit({ ...current, profiles: current.profiles.map(p => p.id === profile.id ? { ...p, blocks } : p) });
       toast.success('Bloque actualizado');
-      resetBlockForm(targetDays[0]);
+      if (onEditSaved) onEditSaved();
+      else resetBlockForm(targetDays[0]);
       return;
     }
 
@@ -463,11 +476,14 @@ export default function ScheduleManagerSettings() {
   );
 
   const temps = activeProfile.temporalities || DEFAULT_TEMPORALITIES;
+  const plannerProfileIds = getPlannerScheduleProfileIds(store);
+
+  if (editTarget && !initialBlock) return <p role="status">Este bloque ya no está en el horario.</p>;
 
   return (
     <div
-      className="bento-card"
-      style={{
+      className={editTarget ? undefined : 'bento-card'}
+      style={editTarget ? undefined : {
         padding: '22px',
         border: '1px solid var(--border-subtle)',
         display: 'flex',
@@ -475,6 +491,7 @@ export default function ScheduleManagerSettings() {
         gap: 16,
       }}
     >
+      {!editTarget && <>
       <header className="west-schedule-manager-header">
         <div className="west-schedule-manager-title">
           <h3><CalendarDays size={16} aria-hidden="true" />Horario semanal</h3>
@@ -530,7 +547,7 @@ export default function ScheduleManagerSettings() {
         </div>
       </header>
 
-      {/* Multi-Schedule Switcher Bar (up to 20 schedules) */}
+      <span style={{ fontSize: 12, color: 'var(--ink-2)' }}>Horarios · Vincula al planificador los que quieras ver en el calendario.</span>
       <div
         style={{
           display: 'flex',
@@ -544,6 +561,7 @@ export default function ScheduleManagerSettings() {
       >
         {store.profiles.map(p => {
           const isActive = p.id === activeProfile.id;
+          const isLinked = plannerProfileIds.includes(p.id);
           const isRenaming = renamingId === p.id;
           return (
             <div
@@ -587,7 +605,10 @@ export default function ScheduleManagerSettings() {
                 <button
                   type="button"
                   className="unstyled-btn"
+                  aria-pressed={isActive}
                   onClick={() => {
+                    if (isActive) return;
+                    resetBlockForm();
                     const saved = setActiveScheduleProfile(p.id);
                     storeRef.current = saved;
                     setStore(saved);
@@ -609,6 +630,13 @@ export default function ScheduleManagerSettings() {
                   </span>
                 </button>
               )}
+
+              <button type="button" className="unstyled-btn" aria-pressed={isLinked}
+                aria-label={`Vincular ${p.name} al planificador`} title={isLinked ? 'Visible en el planificador' : 'Mostrar en el planificador'}
+                onClick={() => togglePlannerProfile(p.id)}
+                style={{ display: 'inline-flex', alignItems: 'center', padding: 3, borderRadius: 4, cursor: 'pointer', color: isLinked ? 'var(--accent)' : 'var(--ink-3)', background: isLinked ? 'color-mix(in srgb, var(--accent) 16%, transparent)' : 'transparent' }}>
+                <CalendarDays size={13} aria-hidden="true" />
+              </button>
 
               {!isRenaming && (
                 <button
@@ -644,9 +672,11 @@ export default function ScheduleManagerSettings() {
                       temporalities: { ...(p.temporalities || DEFAULT_TEMPORALITIES) },
                     };
                     commit({
+                      ...store,
                       activeProfileId: copyProfile.id,
                       profiles: [...store.profiles, copyProfile],
                     });
+                    resetBlockForm();
                     toast.success(`Horario duplicado (${store.profiles.length + 1}/${MAX_SCHEDULE_PROFILES})`);
                   }}
                   style={{ color: 'var(--ink-3)', cursor: 'pointer', display: 'inline-flex' }}
@@ -699,7 +729,7 @@ export default function ScheduleManagerSettings() {
         >
           <div style={{ fontSize: 12, color: 'var(--ink-2)', lineHeight: 1.5 }}>
             1. Pulsa <strong>Copiar Prompt</strong> y envíalo junto con tu horario (imagen, tabla o texto).
-            2. Pega aquí el JSON recibido para cargar todos tus bloques en <strong>{activeProfile.name}</strong>.
+            2. Pega aquí el JSON y elige el horario de destino en la vista previa.
           </div>
           <textarea
             value={pasteDraft}
@@ -802,7 +832,7 @@ export default function ScheduleManagerSettings() {
                   padding: '9px 12px',
                   borderRadius: 10,
                   border:
-                    editingBlockId === blk.id
+                    editingBlockId === blk.id && editingTarget?.profileId === activeProfile.id
                       ? '1px solid var(--accent)'
                       : '1px solid var(--line)',
                   background: 'var(--surface-1)',
@@ -884,6 +914,7 @@ export default function ScheduleManagerSettings() {
           })
         )}
       </div>
+      </>}
 
       {/* Add / Edit Block Form */}
       <div
@@ -900,13 +931,13 @@ export default function ScheduleManagerSettings() {
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <span style={{ fontSize: 12, fontWeight: 620, color: 'var(--ink)' }}>
-            {editingBlockId ? 'Editando bloque' : 'Añadir bloque horario'}
+            {editingBlockId ? `Editar bloque · ${store.profiles.find(p => p.id === editingTarget?.profileId)?.name ?? activeProfile.name}` : 'Añadir bloque horario'}
           </span>
           {editingBlockId && (
             <button
               type="button"
               className="unstyled-btn"
-              onClick={() => resetBlockForm()}
+              onClick={() => onEditCancel ? onEditCancel() : resetBlockForm()}
               style={{ fontSize: 11.5, color: 'var(--ink-3)', cursor: 'pointer' }}
             >
               Cancelar edición
@@ -916,7 +947,22 @@ export default function ScheduleManagerSettings() {
 
         <div className="west-schedule-block-grid">
           <label>Actividad
-            <input className="input-base" value={formTitle} onChange={e => setFormTitle(e.target.value)} placeholder="Ej. Cálculo II" />
+            <input
+              ref={titleInputRef}
+              autoFocus={Boolean(editTarget)}
+              className="input-base"
+              value={formTitle}
+              onChange={e => {
+                const nextTitle = e.target.value;
+                setFormTitle(nextTitle);
+                if (!editingBlockId && !courseTouched) {
+                  const matched = findBestCourseMatch(nextTitle, courses);
+                  setFormCourseId(matched?.id || '');
+                  if (matched?.color) setFormColor(matched.color);
+                }
+              }}
+              placeholder="Ej. Cálculo II"
+            />
           </label>
           <label>Aula o nota
             <input className="input-base" value={formRoom} onChange={e => setFormRoom(e.target.value)} placeholder="Opcional" />
@@ -979,6 +1025,7 @@ export default function ScheduleManagerSettings() {
             value={formCourseId}
             placeholder="Sin curso vinculado"
             onChange={cid => {
+              setCourseTouched(true);
               setFormCourseId(cid);
               const found = courses.find(c => c.id === cid);
               if (found?.color) setFormColor(found.color);
@@ -1070,6 +1117,7 @@ export default function ScheduleManagerSettings() {
         </div>
       </div>
 
+      {!editTarget && <>
       {/* Customizable Free-Time Temporalities */}
       <div style={{ borderTop: '1px solid var(--line-soft)', paddingTop: 10 }}>
         <button
@@ -1173,10 +1221,13 @@ export default function ScheduleManagerSettings() {
       {aiPreview && (
         <ScheduleImportPreviewModal
           parsed={aiPreview}
+          courses={courses}
+          store={store}
           onCancel={() => setAiPreview(null)}
           onConfirm={confirmAiPreview}
         />
       )}
+      </>}
     </div>
   );
 }

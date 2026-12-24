@@ -1,12 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { convertFileSrc, isTauri } from '@tauri-apps/api/core';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { globalAudio } from '../../store/AppContext';
 import { sampleAudioMetrics } from '../../lib/audioAnalyser';
+import { usePerformanceProfile } from '../../lib/performanceProfile';
 
 export type RoomBackdropMode = 'mesh' | 'reactive' | 'ambient' | 'still' | 'clear';
 
 export default function SymbioteAuraBackground({
-  coverUrl,
   colors,
   paletteFrames,
   surfaceColor,
@@ -14,7 +13,6 @@ export default function SymbioteAuraBackground({
   visible,
   mode = 'mesh',
 }: {
-  coverUrl?: string;
   colors?: string[];
   paletteFrames?: string[][];
   surfaceColor?: string;
@@ -22,61 +20,30 @@ export default function SymbioteAuraBackground({
   visible: boolean;
   mode?: RoomBackdropMode;
 }) {
+  const { tier } = usePerformanceProfile();
+  const isFluid = tier === 'fluid';
   const stageRef = useRef<HTMLDivElement>(null);
-  const coverCanvasRef = useRef<HTMLCanvasElement>(null);
   const reactiveCanvasRef = useRef<HTMLCanvasElement>(null);
   const [frameIdx, setFrameIdx] = useState(0);
   const frameCount = paletteFrames?.length || 0;
 
   useEffect(() => {
     setFrameIdx(0);
-  }, [coverUrl, frameCount]);
+  }, [paletteFrames]);
 
   useEffect(() => {
-    if (frameCount <= 1 || !isPlaying || !visible || (mode !== 'mesh' && mode !== 'reactive')) return;
+    if (isFluid || frameCount <= 1 || !isPlaying || !visible || (mode !== 'mesh' && mode !== 'reactive')) return;
     const id = window.setInterval(() => {
       setFrameIdx(i => (i + 1) % frameCount);
-    }, 5500);
+    }, 8000);
     return () => window.clearInterval(id);
-  }, [frameCount, isPlaying, visible, mode]);
+  }, [isFluid, frameCount, isPlaying, visible, mode]);
 
-  const activeColors = frameCount > 0 ? paletteFrames![frameIdx % frameCount] : colors;
+  const activeColors = frameCount > 0 ? paletteFrames![(isFluid ? 0 : frameIdx) % frameCount] : colors;
 
-  const resolvedCover = useMemo(() => {
-    if (!coverUrl) return '';
-    return isTauri() && /^(?:[A-Za-z]:[\\/]|\\\\)/.test(coverUrl) ? convertFileSrc(coverUrl) : coverUrl;
-  }, [coverUrl]);
-
-  // Blurred cover backdrop for ambient / still / subtle mesh layer
+  // Spicetify-inspired throttled reactive audio pulse canvas (~28fps in stylized mode; disabled in fluid mode)
   useEffect(() => {
-    const canvas = coverCanvasRef.current;
-    const context = canvas?.getContext('2d');
-    if (!canvas || !context) return;
-    const { width, height } = canvas;
-    context.clearRect(0, 0, width, height);
-    if (!resolvedCover) return;
-
-    const image = new Image();
-    image.referrerPolicy = 'no-referrer';
-    image.decoding = 'async';
-    image.onload = () => {
-      if (!image.naturalWidth || !image.naturalHeight) return;
-      const overscan = 26;
-      const scale = Math.max((width + overscan * 2) / image.naturalWidth, (height + overscan * 2) / image.naturalHeight);
-      const imageWidth = image.naturalWidth * scale;
-      const imageHeight = image.naturalHeight * scale;
-      context.filter = 'blur(20px) saturate(1.42)';
-      context.drawImage(image, (width - imageWidth) / 2, (height - imageHeight) / 2, imageWidth, imageHeight);
-    };
-    image.src = resolvedCover;
-    return () => {
-      image.onload = null;
-    };
-  }, [resolvedCover]);
-
-  // Spicetify-inspired lightweight 60fps reactive audio pulse canvas
-  useEffect(() => {
-    if (mode !== 'reactive' || !visible) return;
+    if (isFluid || mode !== 'reactive' || !visible) return;
     const canvas = reactiveCanvasRef.current;
     const ctx = canvas?.getContext('2d');
     const stage = stageRef.current;
@@ -84,14 +51,20 @@ export default function SymbioteAuraBackground({
 
     let raf = 0;
     let phase = 0;
+    let lastDraw = 0;
     let smoothBass = 0.14;
     let smoothRms = 0.12;
     const bars = new Float32Array(24);
     const paletteColors = colors?.length ? colors : ['#3b82f6', '#8b5cf6', '#ec4899', '#10b981', '#0ea5e9'];
 
-    const draw = () => {
+    const draw = (now = performance.now()) => {
+      if (lastDraw && now - lastDraw < 34) {
+        if (isPlaying) raf = window.requestAnimationFrame(draw);
+        return;
+      }
+      lastDraw = now;
       const sample = sampleAudioMetrics(globalAudio, isPlaying);
-      phase += isPlaying ? 0.042 : 0.008;
+      phase += isPlaying ? 0.068 : 0.012;
 
       if (sample) {
         smoothBass = smoothBass * 0.72 + sample.bass * 0.28;
@@ -114,7 +87,7 @@ export default function SymbioteAuraBackground({
       }
 
       if (stage) {
-        stage.style.setProperty('--aura-pulse', (1 + smoothBass * 0.22).toFixed(3));
+        stage.style.setProperty('--aura-pulse', (1 + smoothBass * 0.2).toFixed(3));
       }
 
       const { width, height } = canvas;
@@ -127,7 +100,7 @@ export default function SymbioteAuraBackground({
         8,
         width * 0.5,
         height * 0.48,
-        width * (0.38 + smoothBass * 0.24)
+        width * (0.38 + smoothBass * 0.22)
       );
       grad.addColorStop(0, paletteColors[0] + '44');
       grad.addColorStop(0.5, (paletteColors[2] || paletteColors[1] || paletteColors[0]) + '24');
@@ -156,7 +129,7 @@ export default function SymbioteAuraBackground({
       if (raf) window.cancelAnimationFrame(raf);
       stage?.style.removeProperty('--aura-pulse');
     };
-  }, [mode, isPlaying, visible, colors]);
+  }, [isFluid, mode, isPlaying, visible, colors]);
 
   const showMesh = mode === 'mesh' || mode === 'reactive';
   const c0 = activeColors?.[0] || '#2b395c';
@@ -170,7 +143,7 @@ export default function SymbioteAuraBackground({
       ref={stageRef}
       className="symbiote-aura-stage"
       data-mode={mode}
-      data-moving={visible && isPlaying}
+      data-moving={!isFluid && visible && isPlaying}
       aria-hidden="true"
       style={
         {
@@ -183,17 +156,20 @@ export default function SymbioteAuraBackground({
         } as CSSProperties
       }
     >
-      <canvas ref={coverCanvasRef} width={128} height={80} className="symbiote-aura-canvas" />
       {showMesh && (
         <div className="symbiote-mesh-layer">
           <span className="symbiote-orb orb-a" />
           <span className="symbiote-orb orb-b" />
-          <span className="symbiote-orb orb-c" />
-          <span className="symbiote-orb orb-d" />
+          {!isFluid && (
+            <>
+              <span className="symbiote-orb orb-c" />
+              <span className="symbiote-orb orb-d" />
+            </>
+          )}
         </div>
       )}
-      {mode === 'reactive' && (
-        <canvas ref={reactiveCanvasRef} width={280} height={140} className="symbiote-reactive-canvas" />
+      {!isFluid && mode === 'reactive' && (
+        <canvas ref={reactiveCanvasRef} width={240} height={120} className="symbiote-reactive-canvas" />
       )}
       <div className="symbiote-aura-veil" />
     </div>

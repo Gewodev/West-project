@@ -1,9 +1,10 @@
 import { useEffect, useRef } from 'react';
-import { globalAudio, useAppSlice } from '../../store/AppContext';
+import { globalAudio, useAppSelector, useAppSnapshot } from '../../store/AppContext';
 import { generalYtControl } from '../../lib/ytEngine';
 import { lyricIndex, type LyricLine } from '../../lib/lyrics';
-import { buildLyricSweep, computeAutoIntroAlignment, detectLyricGap, lyricSweepProgress, type LyricGapState } from '../../lib/lyricsTiming';
+import { buildLyricSweep, createLyricMediaClock, detectLyricGap, lyricSweepProgress, type LyricGapState } from '../../lib/lyricsTiming';
 import { sampleAudioMetrics } from '../../lib/audioAnalyser';
+import { getPerformanceTier } from '../../lib/performanceProfile';
 
 export default function LyricsPlaybackClock({
   lines,
@@ -32,9 +33,8 @@ export default function LyricsPlaybackClock({
   externalTime?: () => number;
   revision?: number;
 }) {
-  const { musicProgress } = useAppSlice(['musicProgress']);
-  const progress = useRef(musicProgress);
-  progress.current = musicProgress;
+  const getSnapshot = useAppSnapshot();
+  const pausedProgress = useAppSelector(state => enabled ? null : state.musicProgress);
   const updateRef = useRef<() => void>(() => {});
   const onActiveRef = useRef(onActive);
   onActiveRef.current = onActive;
@@ -44,6 +44,7 @@ export default function LyricsPlaybackClock({
   onGapRef.current = onGapChange;
   const onEnergyRef = useRef(onAudioEnergy);
   onEnergyRef.current = onAudioEnergy;
+  const hasLineProgress = Boolean(onLineProgress);
 
   useEffect(() => {
     let previous = -2;
@@ -51,98 +52,54 @@ export default function LyricsPlaybackClock({
     let timer = 0;
     let rafId = 0;
     let cancelled = false;
-    let sample = NaN;
-    let sampledAt = 0;
-    let smoothedClock = NaN;
-    let lastTickNow = performance.now();
-    let lastPoll = -Infinity;
-    let lastEnergyEmit = 0;
+    let embeddedClock = createLyricMediaClock();
+    let lastEnergyRead = -Infinity;
+    let lastAudioTime = NaN;
     let lastGapActive = false;
     let lastGapBefore = -2;
-    let lastGapProgress = -1;
-    let silenceMs = 0;
+    let lastGapStep = -1;
     let nonVocalMs = 0;
-    let sustainedVocalMs = 0;
-    let autoShift = 0;
-    let introChecked = false;
     let latchedGapStart: number | null = null;
-    let lineEnteredAt = performance.now();
-    let prevRawProg = 0;
-    let visualProg = 0;
-    const isEmbedded = Boolean(externalTime || (youtube && generalYtControl.directAudioTrackId !== trackId));
-    const useSweep = Boolean(onLineProgressRef.current);
+    const useSweep = hasLineProgress && lines.some(line => line.words?.length);
 
     const readTime = (now: number) => {
-      const embedTime = externalTime ?? (youtube && generalYtControl.directAudioTrackId !== trackId ? generalYtControl.getTime : undefined);
-      if (!embedTime) {
-        if (youtube && generalYtControl.directAudioTrackId !== trackId) return progress.current * duration;
-        return globalAudio.currentTime;
+      const usesYouTubeIframe = youtube && generalYtControl.directAudioTrackId !== trackId;
+      const getTime = externalTime ?? (usesYouTubeIframe ? generalYtControl.getTime : undefined);
+      if (getTime) {
+        const seconds = embeddedClock(getTime(), now, enabled);
+        return Number.isFinite(seconds) ? seconds : 0;
       }
-      const pollIntervalMs = externalTime ? 60 : 90;
-      if (!enabled || now - lastPoll >= pollIntervalMs) {
-        lastPoll = now;
-        const raw = embedTime();
-        if (Number.isFinite(raw) && raw >= 0) {
-          if (Math.abs(raw - sample) > 0.75 || !Number.isFinite(smoothedClock) || !enabled) {
-            smoothedClock = raw;
-          } else {
-            // Pull gently toward postMessage sample to kill 250ms staircase jitter.
-            smoothedClock += (raw - smoothedClock) * (externalTime ? 0.55 : 0.45);
-          }
-          sample = raw;
-          sampledAt = now;
-        }
-      }
-      if (!Number.isFinite(sample)) return externalTime ? 0 : progress.current * duration;
-      if (!enabled) return sample;
-      const dt = Math.min(0.08, Math.max(0, (now - lastTickNow) / 1000));
-      smoothedClock = Number.isFinite(smoothedClock) ? smoothedClock + dt : sample;
-      const maxAhead = sample + (externalTime ? 0.24 : 0.42);
-      return Math.min(maxAhead, Math.max(sample - 0.15, smoothedClock));
+      if (usesYouTubeIframe) return getSnapshot().musicProgress * duration;
+      return globalAudio.currentTime;
     };
 
     const update = () => {
       const now = performance.now();
-      const frameDtMs = Math.min(80, Math.max(0, now - lastTickNow));
       const raw = readTime(now);
-      lastTickNow = now;
       const rawSec = Number.isFinite(raw) ? raw : 0;
 
-      const energySample = !isEmbedded && enabled ? sampleAudioMetrics(globalAudio, true) : null;
-      if (energySample && onEnergyRef.current && now - lastEnergyEmit >= 32) {
-        lastEnergyEmit = now;
-        onEnergyRef.current(energySample.rms, energySample.bass, energySample.db, energySample.vocalIntensity);
-      }
-
-      if (!introChecked && energySample && offset === 0 && !isEmbedded) {
-        if (rawSec > 16) {
-          introChecked = true;
-        } else if (energySample.vocalActive && energySample.vocalDb > -32) {
-          sustainedVocalMs += frameDtMs;
-          if (sustainedVocalMs >= 350) {
-            const firstVocalAt = Math.max(0, rawSec - 0.35);
-            autoShift = computeAutoIntroAlignment(firstVocalAt, lines, duration);
-            introChecked = true;
-          }
-        } else {
-          sustainedVocalMs = 0;
+      const useLocalAudio = !externalTime && (!youtube || generalYtControl.directAudioTrackId === trackId);
+      const sampleInterval = getPerformanceTier() === 'fluid' ? 66 : 34;
+      let audioElapsed = 0;
+      let energySample = null;
+      if (enabled && useLocalAudio && now - lastEnergyRead >= sampleInterval) {
+        audioElapsed = Number.isFinite(lastAudioTime) ? Math.max(0, Math.min(125, (rawSec - lastAudioTime) * 1000)) : 0;
+        lastAudioTime = rawSec;
+        lastEnergyRead = now;
+        if (audioElapsed > 0) {
+          energySample = sampleAudioMetrics(globalAudio, true);
+          if (energySample) onEnergyRef.current?.(energySample.rms, energySample.bass, energySample.db, energySample.vocalIntensity);
         }
       }
 
-      const adjusted = rawSec - offset - (offset === 0 ? autoShift : 0);
+      const adjusted = rawSec - offset;
 
       const index = lyricIndex(lines, adjusted);
       if (index !== previous) {
         previous = index;
-        prevRawProg = 0;
-        visualProg = 0;
-        silenceMs = 0;
         nonVocalMs = 0;
         latchedGapStart = null;
-        lineEnteredAt = now;
-        if (onLineProgressRef.current && index >= 0) {
-          sweep = buildLyricSweep(lines[index], lines[index + 1]?.time ?? duration);
-        }
+        sweep = useSweep && lines[index]?.words?.length ? buildLyricSweep(lines[index], lines[index + 1]?.time ?? duration) : [];
         onActiveRef.current(index);
       } else if (latchedGapStart !== null && adjusted < latchedGapStart - 0.3) {
         latchedGapStart = null;
@@ -151,7 +108,7 @@ export default function LyricsPlaybackClock({
 
       if (energySample) {
         if (energySample.isSilent || energySample.instrumentalOnly) {
-          nonVocalMs = Math.min(12000, nonVocalMs + frameDtMs);
+          nonVocalMs = Math.min(12000, nonVocalMs + audioElapsed);
         } else if (energySample.vocalActive) {
           nonVocalMs = 0;
         }
@@ -168,58 +125,27 @@ export default function LyricsPlaybackClock({
         latchedGapStart = null;
       }
 
+      const gapStep = gap.progress >= 0.76 ? 3 : gap.progress >= 0.42 ? 2 : gap.progress >= 0.08 ? 1 : 0;
       if (
         onGapRef.current &&
         (gap.active !== lastGapActive ||
           gap.beforeIndex !== lastGapBefore ||
-          (gap.active && Math.abs(gap.progress - lastGapProgress) >= 0.03))
+          (gap.active && gapStep !== lastGapStep))
       ) {
         lastGapActive = gap.active;
         lastGapBefore = gap.beforeIndex;
-        lastGapProgress = gap.progress;
+        lastGapStep = gapStep;
         onGapRef.current(gap);
       }
 
-      if (onLineProgressRef.current && index >= 0 && !gap.active) {
-        const rawProg = lyricSweepProgress(sweep, adjusted);
-        const currentLine = lines[index];
-        if (currentLine && !currentLine.words?.length && energySample) {
-          const isQuietVocal = energySample.isSilent || energySample.instrumentalOnly || (!energySample.vocalActive && energySample.db < 0.22);
-          silenceMs = isQuietVocal ? Math.min(2500, silenceMs + frameDtMs) : 0;
-          const elapsedSinceEntry = now - lineEnteredAt;
-          if (rawProg < prevRawProg - 0.04) {
-            visualProg = rawProg;
-          } else if (isQuietVocal && elapsedSinceEntry < 1200 && energySample.vocalOnset <= 0.14 && visualProg <= 0.04) {
-            // Wait gently before sweeping ahead when a new LRC line begins under instrumental silence.
-            visualProg = Math.min(0.03, Math.max(visualProg, rawProg * 0.08));
-          } else {
-            const dProg = Math.max(0, rawProg - prevRawProg);
-            if (silenceMs >= 85) {
-              visualProg = Math.min(1, visualProg + dProg * 0.12);
-            } else {
-              const dbBoost = Number.isFinite(energySample.db)
-                ? Math.max(0, Math.min(0.16, (energySample.db - 0.34) * 0.34))
-                : 0;
-              const pace = 0.86 + energySample.vocalIntensity * 0.26 + energySample.vocalOnset * 0.16 + dbBoost;
-              const catchup = Math.max(0, rawProg - visualProg) * (energySample.vocalActive ? 0.34 : 0.18);
-              visualProg = Math.min(1, visualProg + dProg * pace + catchup);
-              visualProg = Math.max(rawProg - 0.04, Math.min(rawProg + 0.015, visualProg));
-            }
-          }
-          prevRawProg = rawProg;
-          onLineProgressRef.current(index, Math.max(0, Math.min(1, visualProg)), adjusted);
-        } else {
-          prevRawProg = rawProg;
-          visualProg = rawProg;
-          onLineProgressRef.current(index, rawProg, adjusted);
-        }
+      if (onLineProgressRef.current && sweep.length && index >= 0 && !gap.active) {
+        onLineProgressRef.current(index, lyricSweepProgress(sweep, adjusted), adjusted);
       }
     };
 
     const schedule = () => {
       if (cancelled || timer || rafId || !enabled || document.hidden) return;
-      if (useSweep) {
-        // Run smooth frame pacing for word-by-word sweep (throttled lightly at ~33ms on idle)
+      if (useSweep && getPerformanceTier() !== 'fluid') {
         rafId = window.requestAnimationFrame(() => {
           rafId = 0;
           if (cancelled || document.hidden) return;
@@ -227,22 +153,22 @@ export default function LyricsPlaybackClock({
           schedule();
         });
       } else {
+        const delayMs = useSweep ? 34 : 70;
         timer = window.setTimeout(() => {
           timer = 0;
           if (cancelled || document.hidden) return;
           update();
           schedule();
-        }, 70);
+        }, delayMs);
       }
     };
 
     const resync = () => {
-      sample = NaN;
-      smoothedClock = NaN;
-      lastPoll = -Infinity;
+      embeddedClock = createLyricMediaClock();
+      lastEnergyRead = -Infinity;
+      lastAudioTime = NaN;
       nonVocalMs = 0;
       latchedGapStart = null;
-      lastTickNow = performance.now();
       update();
     };
     const onVisibility = () => {
@@ -258,10 +184,11 @@ export default function LyricsPlaybackClock({
         schedule();
       }
     };
+    const audio = globalAudio;
     const audioEvents = ['seeking', 'seeked', 'loadedmetadata', 'play', 'pause', 'ratechange', 'emptied'] as const;
     if (!externalTime) {
-      if (!enabled) globalAudio.addEventListener('timeupdate', update);
-      for (const event of audioEvents) globalAudio.addEventListener(event, resync);
+      if (!enabled) audio.addEventListener('timeupdate', update);
+      for (const event of audioEvents) audio.addEventListener(event, resync);
     }
     document.addEventListener('visibilitychange', onVisibility);
     updateRef.current = update;
@@ -274,15 +201,15 @@ export default function LyricsPlaybackClock({
       if (rafId) window.cancelAnimationFrame(rafId);
       document.removeEventListener('visibilitychange', onVisibility);
       if (!externalTime) {
-        globalAudio.removeEventListener('timeupdate', update);
-        for (const event of audioEvents) globalAudio.removeEventListener(event, resync);
+        audio.removeEventListener('timeupdate', update);
+        for (const event of audioEvents) audio.removeEventListener(event, resync);
       }
       updateRef.current = () => {};
     };
-  }, [lines, duration, offset, enabled, youtube, trackId, externalTime, revision]);
+  }, [lines, duration, offset, enabled, youtube, trackId, externalTime, revision, getSnapshot, hasLineProgress]);
 
   useEffect(() => {
     if (!enabled) updateRef.current();
-  }, [musicProgress, enabled]);
+  }, [pausedProgress, enabled]);
   return null;
 }

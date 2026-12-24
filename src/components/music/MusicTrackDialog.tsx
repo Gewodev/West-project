@@ -5,7 +5,7 @@ import { useAppSlice } from '../../store/AppContext';
 import { useDialogFocus } from '../../hooks/useDialogFocus';
 import MusicPlaylistPicker from './MusicPlaylistPicker';
 import SongArtwork from './SongArtwork';
-import { lookupTrackMetadataOnline } from '../../lib/trackMetadataEnrich';
+import { isJunkUploaderArtist, isUnknownArtist, lookupTrackMetadataOnline, splitArtistTitle } from '../../lib/trackMetadataEnrich';
 import toast from 'react-hot-toast';
 
 export default function MusicTrackDialog({ trackId, onClose }: { trackId: string; onClose: () => void }) {
@@ -64,11 +64,20 @@ export default function MusicTrackDialog({ trackId, onClose }: { trackId: string
   };
 
   const handleAutoDetect = async () => {
-    const queryTitle = title.trim() || track.title;
-    if (!queryTitle || detecting) return;
+    const rawTitle = title.trim() || track.title;
+    if (!rawTitle || detecting) return;
+    let queryTitle = rawTitle;
+    let queryArtist = artist.trim();
+    if (!queryArtist || isUnknownArtist(queryArtist) || isJunkUploaderArtist(queryArtist)) {
+      const split = splitArtistTitle(rawTitle);
+      if (split.title && split.artist) {
+        queryTitle = split.title;
+        queryArtist = split.artist;
+      }
+    }
     setDetecting(true);
     try {
-      const hit = await lookupTrackMetadataOnline(queryTitle, artist.trim(), track.duration);
+      const hit = await lookupTrackMetadataOnline(queryTitle, queryArtist, track.duration, undefined, { deep: true });
       if (!hit) {
         toast('No se encontraron metadatos exactos para esta canción.');
         return;

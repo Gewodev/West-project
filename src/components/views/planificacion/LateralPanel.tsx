@@ -2,12 +2,14 @@ import SessionTaskLink from '../../ui/SessionTaskLink';
 import {useAppSlice,useTaskPresentationSlice} from "../../../store/AppContext";
 import { sessionLinkUnavailable } from '../../../lib/linkEligibility';
 import { readFeatured, hydrateFeatured, setFeaturedEvent, FEATURED_CHANGED } from '../../../lib/featuredEvent';
-import React,{useRef} from 'react';
+import React,{useRef,useState} from 'react';
 import {useDialogFocus} from '../../../hooks/useDialogFocus';
 import { X, Calendar, CalendarPlus, Clock, BookOpen, FileText, ExternalLink, Trash2, CheckCircle2, Repeat, Plus, Star, Video, Music, Image, FileSpreadsheet, File, Globe, Play, Pencil, Check, Folder } from 'lucide-react';
 import { format } from 'date-fns';
 import { es } from 'date-fns/locale';
 import { PlanEvent } from './EventModal';
+import type { ScheduleClass } from './ScheduleBuilder';
+import ScheduleManagerSettings from '../../ui/ScheduleManagerSettings';
 import { fmtTimeRange, useApp } from '../../../store/AppContext';
 import { openFileSmart } from '../../../lib/openFileSmart';
 import { GoogleClassroomIcon, GoogleDriveIcon, GoogleDocsIcon, GoogleSheetsIcon, GoogleSlidesIcon, GoogleFormsIcon, WordIcon, ExcelIcon, PowerPointIcon } from '../../ui/GoogleIcons';
@@ -18,6 +20,7 @@ export type SelectedItem =
   | { type: 'day'; date: Date; events: PlanEvent[]; tasks: any[]; sessions?: any[] }
   | { type: 'event'; event: PlanEvent }
   | { type: 'task'; task: any }
+  | { type: 'schedule'; block: ScheduleClass; date: Date }
   | { type: 'plansession'; session: any };
 
 interface LateralPanelProps {
@@ -83,6 +86,7 @@ function OpenLateralPanel({ item, onClose, onSelectEvent, onEditEvent, onDeleteE
             {item.type === 'event' && 'Detalle del Evento'}
             {item.type === 'task' && 'Detalle de Tarea'}
             {item.type === 'plansession' && 'Sesión de estudio'}
+            {item.type === 'schedule' && 'Bloque de horario'}
           </div>
           <button
             onClick={onClose} aria-label="Cerrar detalle del planificador"
@@ -108,9 +112,42 @@ function OpenLateralPanel({ item, onClose, onSelectEvent, onEditEvent, onDeleteE
           {item.type === 'plansession' && (
             <PlanSessionDetails item={item} onEdit={onEditPlanSession} onClose={onClose}/>
           )}
+          {item.type === 'schedule' && (
+            <ScheduleDetails key={item.block.id} item={item} onClose={onClose} timeFormat={tf} />
+          )}
         </div>
       </div>
     </>
+  );
+}
+
+function ScheduleDetails({ item, onClose, timeFormat }: { item: Extract<SelectedItem, { type: 'schedule' }>; onClose: () => void; timeFormat?: '24h' | '12h' }) {
+  const { block, date } = item;
+  const { courses, navigateToCourse } = useAppSlice(['courses', 'navigateToCourse']);
+  const course = courses.find(c => c.id === block.courseId);
+  const [editing, setEditing] = useState(false);
+
+  if (editing && block.source) {
+    return <ScheduleManagerSettings editTarget={block.source} onEditCancel={() => setEditing(false)} onEditSaved={onClose} />;
+  }
+
+  return (
+    <div style={{ display: 'grid', gap: 16 }}>
+      <div>
+        <h2 style={{ margin: '0 0 6px', fontSize: 23, fontWeight: 650, overflowWrap: 'anywhere' }}>{block.title}</h2>
+        <div style={{ color: 'var(--text-secondary)' }}>{format(date, "EEEE d 'de' MMMM", { locale: es })}</div>
+      </div>
+      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, color: 'var(--text-secondary)' }}>
+        <Clock size={14} aria-hidden="true" /> {fmtTimeRange(block.startTime, block.endTime, timeFormat)}
+      </div>
+      {(block.room || block.teacher) && (
+        <div style={{ color: 'var(--text-secondary)', overflowWrap: 'anywhere' }}>{[block.room, block.teacher].filter(Boolean).join(' · ')}</div>
+      )}
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+        {course && <button type="button" className="btn-secondary" onClick={() => { onClose(); navigateToCourse(course.id); }}><BookOpen size={13} aria-hidden="true" /> Abrir {course.name}</button>}
+        {block.source && <button type="button" className="btn-secondary" onClick={() => setEditing(true)}><Pencil size={13} aria-hidden="true" /> Editar bloque</button>}
+      </div>
+    </div>
   );
 }
 

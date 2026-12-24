@@ -2,7 +2,6 @@ import './home-layout.css';
 import { version as buildVersion } from '../../../package.json';
 import MusicConnectionSettings from '../music/MusicConnectionSettings';
 import YouTubeAccountSettings from '../music/YouTubeAccountSettings';
-import SpotifyAccountSettings from '../music/SpotifyAccountSettings';
 import '../music/youtube-account.css';
 import '../ui/west-account.css';
 import MusicVisualizerSettings from '../music/MusicVisualizerSettings';
@@ -102,7 +101,7 @@ const TABS: { id: SettingsTab; group: string; label: string; desc: string; icon:
 
 const TAB_KEYWORDS: Record<SettingsTab, string> = {
   inicio: 'inicio home widgets bento frase clima ciudad reloj horario tareas musica racha constancia meta diaria estadisticas',
-  apariencia: 'apariencia tema oscuro claro color acento fondo imagen wallpaper desenfoque brillo fuente tipografia barra lateral compacta animacion',
+  apariencia: 'apariencia tema oscuro claro color acento fondo imagen wallpaper desenfoque brillo fuente tipografia barra lateral compacta animacion rendimiento ram fluido estilizado automatico',
   atajos: 'atajos teclado comandos paleta ctrl horario rapido abrir navegar crear acciones shortcuts',
   estudio: 'estudio pomodoro cronometro temporizador reloj flotante emergente descanso corto largo meta diaria ciclos colores fuente led circular pared minimalista',
   planificador: 'planificador horario clases bloques semanal perfiles importar json temporalidades agua ejercicio habitos calendario',
@@ -112,7 +111,7 @@ const TAB_KEYWORDS: Record<SettingsTab, string> = {
   notificaciones: 'notificaciones alertas sonidos nativas sistema permiso toast pomodoro descanso tareas vencer',
   actualizaciones: 'actualizaciones version update buscar canal estable beta notas changelog reiniciar descargar instalar',
   perfil: 'perfil cuenta nombre avatar foto google calendar tasks classroom drive sincronizar conectar',
-  sistema: 'sistema cursor puntero pantalla completa datos respaldo backup exportar importar carpeta peso almacenamiento ia charvis mcp jev sobre west',
+  sistema: 'sistema cursor puntero pantalla completa rendimiento memoria ram fluido estilizado laptop automatico datos respaldo backup exportar importar carpeta peso almacenamiento ia charvis mcp jev sobre west',
 };
 
 const FONTS = [
@@ -274,7 +273,7 @@ function GeminiApiKeyCard({
               </span>
             </div>
             <p style={{ fontSize: 12, color: 'var(--ink-3)', margin: '3px 0 0', lineHeight: 1.45 }}>
-              Clave personal para analizar imágenes de horarios, Grabadora IA y órdenes rápidas por voz (modelo rápido Gemini 3.5 Flash Lite).
+              Clave personal para analizar imágenes de horarios, Grabadora IA y órdenes rápidas por voz (Gemini Flash Lite con respaldo automático).
             </p>
           </div>
         </div>
@@ -1741,7 +1740,6 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
 
                 {/* Red y proxy de Música */}
                 <MusicConnectionSettings />
-                <SpotifyAccountSettings compact />
 
                 {/* Clave API de Google Gemini para Horario IA y Grabadora */}
                 <GeminiApiKeyCard onNotify={addNotification} />
@@ -2045,7 +2043,6 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
             {activeTab === 'musica' && (
               <section style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
                 <YouTubeAccountSettings />
-                <SpotifyAccountSettings />
                 <MusicConnectionSettings/>
                 {/* Calidad del canal de streaming y Canvas oficial */}
                 <div className="bento-card" data-settings-title="Calidad de canal y Canvas" style={{ padding: '24px', border: '1px solid var(--border-subtle)' }}>
@@ -2566,6 +2563,7 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
             {/* SISTEMA */}
             {activeTab === 'sistema' && (
               <section style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+                <PerformanceSettings />
                 <PointerSettings />
 
                 {/* App info */}
@@ -3597,6 +3595,7 @@ function ColorRow({ label, value, onChange }: { label: string; value: string; on
 
 import AssistantWorkspace from '../ui/AssistantWorkspace';
 import PointerSettings from '../ui/PointerSettings';
+import PerformanceSettings from '../ui/PerformanceSettings';
 
 function InicioSettingsSection({ onOpenGridEditor }: { onOpenGridEditor?: () => void }) {
   const [phraseState, setPhraseState] = useState(getTopPhraseState);

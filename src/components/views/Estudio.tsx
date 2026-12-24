@@ -785,10 +785,11 @@ export default function Estudio() {
       const key = format(d, 'yyyy-MM-dd');
       const dayLbl = format(d, 'EEEEE', { locale: es }).toUpperCase();
       const fullDay = format(d, 'EEE d MMM', { locale: es });
-      out.push({ label: dayLbl, fullDay, dateKey: key, secs: weeklyStudyTime[key] || 0, isToday: i === 0 });
+      const rawSecs = weeklyStudyTime[key] || 0;
+      out.push({ label: dayLbl, fullDay, dateKey: key, secs: i === 0 ? Math.max(rawSecs, dailyStudyTime || 0) : rawSecs, isToday: i === 0 });
     }
     return out;
-  }, [weeklyStudyTime, todayStr]);
+  }, [weeklyStudyTime, dailyStudyTime, todayStr]);
   const maxWeeklyBarSecs = useMemo(
     () => Math.max(dailyGoalSecs, 1800, ...weeklyBars.map(b => b.secs)),
     [weeklyBars, dailyGoalSecs]
@@ -1725,6 +1726,7 @@ export default function Estudio() {
             const chartAccent = settings?.accentColor || statusColor || '#E11D48';
             const goalMins = Math.round(dailyGoalSecs / 60);
             const fmtSecsShort = (s: number) => {
+              if (s > 0 && s < 60) return `${Math.round(s)}s`;
               const mins = Math.round(s / 60);
               if (mins <= 0) return '0m';
               const h = Math.floor(mins / 60);

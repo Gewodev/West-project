@@ -123,7 +123,8 @@ const LyricLine = memo(function LyricLine({
   const wordClusters = useMemo(() => {
     if (!isActive || highlightMode === 'phrase') return null;
     if (highlightMode === 'word') {
-      const pieces = alignRenderTokens(text, words) || (text.match(/\S+\s*/g) || [text]).map(t => ({ text: t }));
+      const pieces = alignRenderTokens(text, words);
+      if (!pieces) return null;
       // Keep multi-syllable words ("e" + "nough") together so lines never break mid-word.
       const clusters: RenderToken[][] = [];
       let current: RenderToken[] = [];
@@ -563,7 +564,7 @@ function LyricsPanel({
   const seekDuration = a.musicDuration || duration;
   const isPlaying = videoPlayback ? videoPlayback.playing : a.isPlayingMusic;
   const lookupIdentity = useRef('');
-  const fetchedDurationRef = useRef<{ identity: string; duration: number; hasSynced: boolean; retry: number }>({
+  const fetchedDurationRef = useRef<{ identity: string; duration: number; recordingDuration?: number; hasSynced: boolean; retry: number }>({
     identity: '',
     duration: 0,
     hasSynced: false,
@@ -612,9 +613,12 @@ function LyricsPanel({
       retryTrack.current !== track.id &&
       prevFetch.hasSynced &&
       !(prevFetch.duration <= 0 && duration > 15) &&
-      Math.abs(prevFetch.duration - duration) <= 2;
+      (!duration || Math.abs((prevFetch.recordingDuration || prevFetch.duration) - duration) <= 2);
     if (isDurationRefineOnly) {
       return;
+    }
+    if (!changed && duration > 0 && prevFetch.recordingDuration && Math.abs(prevFetch.recordingDuration - duration) > 2) {
+      setLyrics(value => value?.isOverride ? value : null);
     }
     const controller = new AbortController();
     setBusy(changed);
@@ -632,6 +636,7 @@ function LyricsPanel({
           fetchedDurationRef.current = {
             identity,
             duration,
+            recordingDuration: value?.recordingDuration,
             hasSynced: Boolean(value?.lines?.length),
             retry,
           };
@@ -775,7 +780,8 @@ function LyricsPanel({
       let clamped: number;
       if (hasDirectTime && cache.wordTimings) {
         const { start, end } = cache.wordTimings[i];
-        clamped = Math.max(0, Math.min(1, ((adjustedSeconds as number) - start) / Math.max(0.06, end - start)));
+        clamped = end <= start ? Number((adjustedSeconds as number) >= start)
+          : Math.max(0, Math.min(1, ((adjustedSeconds as number) - start) / (end - start)));
       } else {
         const startW = cache.cumWeights[i];
         const endW = i + 1 < total ? cache.cumWeights[i + 1] : cache.totalWeight;
@@ -816,7 +822,9 @@ function LyricsPanel({
   const recenter = useCallback((smooth = false) => {
     const el = scroller.current;
     if (!el) return;
-    el.style.setProperty('--lyrics-edge-space', Math.ceil(el.clientHeight * 0.42) + 'px');
+    const viewportHeight = el.clientHeight;
+    const edgeSpace = `${Math.ceil(viewportHeight * 0.42)}px`;
+    if (el.style.getPropertyValue('--lyrics-edge-space') !== edgeSpace) el.style.setProperty('--lyrics-edge-space', edgeSpace);
     const line =
       el.querySelector<HTMLElement>('.lyrics-interlude') ||
       el.querySelector<HTMLElement>('[data-active=true]') ||
@@ -825,7 +833,7 @@ function LyricsPanel({
     const box = el.getBoundingClientRect();
     const verse = line.getBoundingClientRect();
     // Place active line at ~36% height so upcoming lines read effortlessly
-    const focalOffset = el.clientHeight * 0.36;
+    const focalOffset = viewportHeight * 0.36;
     const targetTop = Math.max(0, el.scrollTop + verse.top - box.top - focalOffset + verse.height * 0.35);
     if (scrollAnimRef.current) {
       cancelAnimationFrame(scrollAnimRef.current);
@@ -838,7 +846,7 @@ function LyricsPanel({
     }
     const startTop = el.scrollTop;
     const delta = targetTop - startTop;
-    const durMs = Math.min(520, Math.max(280, Math.abs(delta) * 1.1));
+    const durMs = Math.min(400, Math.max(200, Math.abs(delta) * 1.1));
     const started = performance.now();
     const step = (now: number) => {
       if (userScrollingRef.current) {
@@ -901,6 +909,7 @@ function LyricsPanel({
         scrollAnimRef.current = 0;
       }
       clearTimeout(resumeTimer.current);
+      userScrollingRef.current = false;
     };
   }, [lyrics, busy, track?.id, showSplitTranslation, recenter]);
 
@@ -1190,7 +1199,6 @@ function LyricsPanel({
                     className="lyrics-interlude"
                     role="status"
                     aria-label={interlude.kind === 'intro' ? 'Introducción instrumental' : 'Pasaje instrumental'}
-                    style={{ '--gap-p': interlude.progress } as React.CSSProperties}
                   >
                     <span className={interlude.progress >= 0.08 ? 'is-on' : ''} />
                     <span className={interlude.progress >= 0.42 ? 'is-on' : ''} />
@@ -1206,7 +1214,7 @@ function LyricsPanel({
                   showTranslation={showSplitTranslation}
                   time={line.time}
                   state={state}
-                  highlightMode={highlightMode}
+                  highlightMode={line.words?.length ? highlightMode : 'phrase'}
                   distance={effectiveRef < 0 ? i : Math.abs(i - effectiveRef)}
                   disabled={!seekDuration}
                   onSeek={handleSeekLine}
@@ -1219,7 +1227,6 @@ function LyricsPanel({
               className="lyrics-interlude"
               role="status"
               aria-label="Cierre instrumental"
-              style={{ '--gap-p': interlude.progress } as React.CSSProperties}
             >
               <span className={interlude.progress >= 0.08 ? 'is-on' : ''} />
               <span className={interlude.progress >= 0.42 ? 'is-on' : ''} />

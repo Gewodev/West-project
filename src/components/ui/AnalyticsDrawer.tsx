@@ -14,7 +14,15 @@ import {
   ComposedChart, Line, ReferenceLine,
 } from 'recharts';
 import { motion, AnimatePresence } from 'framer-motion';
-import { generateWeekData, generateHourData, productiveSessions, seconds } from '../../lib/studyAnalytics';
+import { useAppSlice } from '../../store/AppContext';
+import {
+  computeLiveTotalStudySeconds,
+  formatDurationLive,
+  generateWeekData,
+  generateHourData,
+  productiveSessions,
+  seconds,
+} from '../../lib/studyAnalytics';
 
 interface StudySession {
   id: string;
@@ -147,18 +155,35 @@ function TabContent({ children, tabId }: { children: React.ReactNode; tabId: str
   );
 }
 
-const AnalyticsDrawer = React.memo(function AnalyticsDrawer({
-  isOpen,
+function AnalyticsLiveBody({
   onClose,
   studySessions,
   tasks,
   settings,
-}: AnalyticsDrawerProps) {
+}: Omit<AnalyticsDrawerProps, 'isOpen'>) {
   const [activeTab, setActiveTab] = useState('time');
   const [flowModeFilter, setFlowModeFilter] = useState<'all' | 'pomodoro' | 'chrono'>('all');
+  const {
+    weeklyStudyTime,
+    dailyStudyTime,
+    dailyMusicTime,
+    isTimerActive,
+    isRest,
+    sessionTime,
+  } = useAppSlice([
+    'weeklyStudyTime',
+    'dailyStudyTime',
+    'dailyMusicTime',
+    'isTimerActive',
+    'isRest',
+    'sessionTime',
+  ]);
 
   useEffect(() => {
-    if (!isOpen) return;
+    window.dispatchEvent(new Event('west:stats-flush-now'));
+  }, []);
+
+  useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
@@ -167,11 +192,18 @@ const AnalyticsDrawer = React.memo(function AnalyticsDrawer({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isOpen, onClose]);
+  }, [onClose]);
 
+  const now = new Date();
+  const today = now.toDateString();
+  const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const todayMusicSecs = seconds(dailyMusicTime?.[todayKey]);
+  const liveStudyActive = Boolean(isTimerActive && !isRest);
   const focusSessions = useMemo(() => productiveSessions(studySessions), [studySessions]);
-  const today = new Date().toDateString();
-  const weekData = useMemo(() => generateWeekData(studySessions), [studySessions, today]);
+  const weekData = useMemo(
+    () => generateWeekData(studySessions, new Date(), weeklyStudyTime, dailyStudyTime),
+    [studySessions, today, weeklyStudyTime, dailyStudyTime],
+  );
   const hourData = useMemo(() => generateHourData(studySessions), [studySessions]);
   const funnelData = useMemo(() => generateFunnelData(tasks), [tasks]);
   const courseData = useMemo(() => generateCourseBreakdown(tasks), [tasks]);
@@ -333,27 +365,25 @@ const AnalyticsDrawer = React.memo(function AnalyticsDrawer({
       .slice(0, 7);
   }, [tasks]);
 
-  const totalStudyMin = useMemo(
-    () => Math.round(focusSessions.reduce((a, s) => a + seconds(s.duration), 0) / 60),
-    [focusSessions]
+  const totalStudySecs = useMemo(
+    () => computeLiveTotalStudySeconds(studySessions, weeklyStudyTime, dailyStudyTime),
+    [studySessions, weeklyStudyTime, dailyStudyTime],
   );
   const completedToday = useMemo(() => tasks.filter(t => t.status === 'completado').length, [tasks]);
-  const avgSession = useMemo(
+  const avgSessionSecs = useMemo(
     () =>
       focusSessions.length > 0
-        ? Math.round(focusSessions.reduce((a, s) => a + seconds(s.duration), 0) / focusSessions.length / 60)
-        : 0,
-    [focusSessions]
+        ? Math.round(focusSessions.reduce((a, s) => a + seconds(s.duration), 0) / focusSessions.length)
+        : (totalStudySecs > 0 ? totalStudySecs : 0),
+    [focusSessions, totalStudySecs]
   );
 
-  const weekMinutesTotal = useMemo(
-    () => weekData.reduce((a, d) => a + d.productive, 0),
+  const weekSecondsTotal = useMemo(
+    () => weekData.reduce((a, d) => a + d.productiveSecs, 0),
     [weekData]
   );
 
   return (
-    <AnimatePresence>
-      {isOpen && (
         <motion.div
           className="jarvis-hud-backdrop"
           initial={{ opacity: 0 }}
@@ -397,9 +427,30 @@ const AnalyticsDrawer = React.memo(function AnalyticsDrawer({
                       <span style={{ fontSize: 15, fontWeight: 600, color: 'var(--text-primary)', letterSpacing: '-0.015em' }}>
                         Estadísticas de Estudio
                       </span>
+                      {liveStudyActive && (
+                        <span
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 5,
+                            padding: '2px 8px',
+                            borderRadius: 999,
+                            fontSize: 10,
+                            fontWeight: 600,
+                            fontFamily: 'var(--font-mono)',
+                            color: '#10B981',
+                            background: 'color-mix(in srgb, #10B981 14%, transparent)',
+                            border: '1px solid color-mix(in srgb, #10B981 30%, transparent)',
+                          }}
+                        >
+                          <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#10B981' }} />
+                          En vivo · {formatDurationLive(sessionTime)}
+                        </span>
+                      )}
                     </div>
                     <div style={{ fontSize: 11, color: 'var(--text-tertiary)', fontFamily: 'var(--font-mono)', marginTop: 2 }}>
-                      {focusSessions.length} sesiones registradas · {weekMinutesTotal}m últimos 7 días
+                      {focusSessions.length} sesiones registradas · {formatDurationLive(weekSecondsTotal)} últimos 7 días
+                      {todayMusicSecs > 0 ? ` · Música hoy ${formatDurationLive(todayMusicSecs)}` : ''}
                     </div>
                   </div>
                 </div>
@@ -428,10 +479,10 @@ const AnalyticsDrawer = React.memo(function AnalyticsDrawer({
 
               <div className="jarvis-kpi-grid">
                 {[
-                  { label: 'Tiempo de estudio', value: totalStudyMin >= 60 ? `${Math.floor(totalStudyMin / 60)} h ${totalStudyMin % 60} min` : `${totalStudyMin} min`, color: 'var(--accent)', icon: Clock },
+                  { label: 'Tiempo de estudio', value: formatDurationLive(totalStudySecs), color: 'var(--accent)', icon: Clock },
                   { label: 'Sesiones Focus', value: String(focusSessions.length), color: '#8B5CF6', icon: Activity },
                   { label: 'Completadas', value: String(completedToday), color: '#10B981', icon: CheckCircle },
-                  { label: 'Media por sesión', value: `${avgSession} min`, color: '#F59E0B', icon: Zap },
+                  { label: 'Media por sesión', value: formatDurationLive(avgSessionSecs), color: '#F59E0B', icon: Zap },
                 ].map((m, idx) => (
                   <motion.div
                     key={m.label}
@@ -529,7 +580,7 @@ const AnalyticsDrawer = React.memo(function AnalyticsDrawer({
                           icon={BarChart3}
                           right={
                             <span style={{ fontSize: 10.5, fontFamily: 'var(--font-mono)', color: 'var(--text-tertiary)' }}>
-                              {weekMinutesTotal}m total
+                              {formatDurationLive(weekSecondsTotal)} total
                             </span>
                           }
                         >
@@ -552,7 +603,7 @@ const AnalyticsDrawer = React.memo(function AnalyticsDrawer({
                                 cursor={{ fill: 'color-mix(in srgb, var(--accent) 11%, transparent)', radius: 6 }}
                               />
                               <Bar
-                                isAnimationActive
+                                isAnimationActive={!liveStudyActive}
                                 animationDuration={480}
                                 dataKey="productive"
                                 name="Minutos de estudio"
@@ -1118,6 +1169,26 @@ const AnalyticsDrawer = React.memo(function AnalyticsDrawer({
             </div>
           </motion.div>
         </motion.div>
+  );
+}
+
+const AnalyticsDrawer = React.memo(function AnalyticsDrawer({
+  isOpen,
+  onClose,
+  studySessions,
+  tasks,
+  settings,
+}: AnalyticsDrawerProps) {
+  return (
+    <AnimatePresence>
+      {isOpen && (
+        <AnalyticsLiveBody
+          key="analytics-live-body"
+          onClose={onClose}
+          studySessions={studySessions}
+          tasks={tasks}
+          settings={settings}
+        />
       )}
     </AnimatePresence>
   );

@@ -36,6 +36,7 @@ use std::sync::Mutex;
 use tauri::{Emitter, Manager};
 mod youtube_account;
 mod spotify_account;
+mod system_media;
 use tauri_plugin_shell::ShellExt;
 use reqwest;
 
@@ -856,6 +857,82 @@ async fn get_system_stats(app_handle: tauri::AppHandle) -> Result<serde_json::Va
     Ok(res)
 }
 
+#[derive(serde::Serialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+struct HardwareProfile {
+    total_ram_gb: f64,
+    available_ram_gb: f64,
+    logical_cores: usize,
+    recommended_tier: String,
+}
+
+fn classify_hardware_tier(total_ram_gb: f64, available_ram_gb: f64, logical_cores: usize) -> &'static str {
+    if total_ram_gb <= 8.5 || available_ram_gb < 2.2 || logical_cores <= 4 {
+        "fluid"
+    } else {
+        "stylized"
+    }
+}
+
+#[cfg(windows)]
+fn read_physical_memory_gb() -> (f64, f64) {
+    #[repr(C)]
+    struct MemoryStatusEx {
+        dw_length: u32,
+        dw_memory_load: u32,
+        ull_total_phys: u64,
+        ull_avail_phys: u64,
+        ull_total_page_file: u64,
+        ull_avail_page_file: u64,
+        ull_total_virtual: u64,
+        ull_avail_virtual: u64,
+        ull_avail_extended_virtual: u64,
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GlobalMemoryStatusEx(lp_buffer: *mut MemoryStatusEx) -> i32;
+    }
+    let mut mem = MemoryStatusEx {
+        dw_length: std::mem::size_of::<MemoryStatusEx>() as u32,
+        dw_memory_load: 0,
+        ull_total_phys: 0,
+        ull_avail_phys: 0,
+        ull_total_page_file: 0,
+        ull_avail_page_file: 0,
+        ull_total_virtual: 0,
+        ull_avail_virtual: 0,
+        ull_avail_extended_virtual: 0,
+    };
+    let ok = unsafe { GlobalMemoryStatusEx(&mut mem) };
+    if ok == 0 || mem.ull_total_phys == 0 {
+        return (8.0, 4.0);
+    }
+    let gib = 1024.0 * 1024.0 * 1024.0;
+    let total = (mem.ull_total_phys as f64 / gib * 10.0).round() / 10.0;
+    let avail = (mem.ull_avail_phys as f64 / gib * 10.0).round() / 10.0;
+    (total, avail)
+}
+
+#[cfg(not(windows))]
+fn read_physical_memory_gb() -> (f64, f64) {
+    (8.0, 4.0)
+}
+
+#[tauri::command]
+fn get_hardware_profile() -> HardwareProfile {
+    let (total_ram_gb, available_ram_gb) = read_physical_memory_gb();
+    let logical_cores = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4);
+    let recommended_tier = classify_hardware_tier(total_ram_gb, available_ram_gb, logical_cores).to_string();
+    HardwareProfile {
+        total_ram_gb,
+        available_ram_gb,
+        logical_cores,
+        recommended_tier,
+    }
+}
+
 #[tauri::command]
 async fn export_to_zip(app_handle: tauri::AppHandle, save_path: String) -> Result<String, String> {    let state = app_handle.state::<DownloadState>();
     let download_dir = state.path.lock().map_err(|e| e.to_string())?.clone();
@@ -1359,6 +1436,8 @@ fn main() {
             spotify_account::spotify_account_cancel,
             spotify_account::spotify_account_disconnect,
             spotify_account::spotify_browse,
+            system_media::system_media_snapshot,
+            system_media::system_media_command,
             native_notifications::send_workspace_notification,
             playlist_import::read_external_playlist,
             playlist_import::search_spotify_tracks,
@@ -1386,6 +1465,7 @@ fn main() {
             get_download_path,
             set_download_path,
             get_system_stats,
+            get_hardware_profile,
             export_to_zip,
             detect_installed_browsers,
             open_url_in_browser,
@@ -1461,5 +1541,14 @@ mod window_frame_tests {
             compute_maximized_work_area((0, 0, 1920, 1080), (0, 0, 1920, 1080), Some(0)),
             (1, 0, 1920, 1080)
         );
+    }
+
+    #[test]
+    fn hardware_profile_recommends_fluid_for_5gb_ram() {
+        assert_eq!(super::classify_hardware_tier(5.0, 2.8, 8), "fluid");
+        assert_eq!(super::classify_hardware_tier(8.0, 4.0, 8), "fluid");
+        assert_eq!(super::classify_hardware_tier(16.0, 1.8, 8), "fluid");
+        assert_eq!(super::classify_hardware_tier(16.0, 8.0, 4), "fluid");
+        assert_eq!(super::classify_hardware_tier(16.0, 8.0, 8), "stylized");
     }
 }

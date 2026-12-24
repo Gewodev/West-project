@@ -26,12 +26,41 @@ pub struct AudioStreamInfo {
 }
 
 const VISITOR_TTL: Duration = Duration::from_secs(1500);
+const STREAM_CACHE_TTL: Duration = Duration::from_secs(1200);
+const MAX_STREAM_CACHE: usize = 64;
 const VISIONOS_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
 const ANDROID_VR_UA: &str = "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip";
 const WEB_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 static VISITOR_CACHE: OnceLock<Mutex<Option<(Instant, String, String)>>> = OnceLock::new();
 static CLIENT_CACHE: OnceLock<Mutex<Option<(String, reqwest::Client)>>> = OnceLock::new();
+static AUDIO_STREAM_CACHE: OnceLock<Mutex<Vec<(Instant, String, AudioStreamInfo)>>> = OnceLock::new();
+static CANVAS_STREAM_CACHE: OnceLock<Mutex<Vec<(Instant, String, CanvasVideoStream)>>> = OnceLock::new();
+
+fn lookup_stream_cache<T: Clone>(
+    slot: &OnceLock<Mutex<Vec<(Instant, String, T)>>>,
+    key: &str,
+) -> Option<T> {
+    let cell = slot.get_or_init(|| Mutex::new(Vec::new()));
+    let mut guard = cell.lock().ok()?;
+    guard.retain(|(ts, _, _)| ts.elapsed() < STREAM_CACHE_TTL);
+    guard.iter().find(|(_, k, _)| k == key).map(|(_, _, val)| val.clone())
+}
+
+fn store_stream_cache<T: Clone>(
+    slot: &OnceLock<Mutex<Vec<(Instant, String, T)>>>,
+    key: String,
+    val: T,
+) {
+    let cell = slot.get_or_init(|| Mutex::new(Vec::new()));
+    if let Ok(mut guard) = cell.lock() {
+        guard.retain(|(ts, k, _)| ts.elapsed() < STREAM_CACHE_TTL && k != &key);
+        if guard.len() >= MAX_STREAM_CACHE {
+            guard.remove(0);
+        }
+        guard.push((Instant::now(), key, val));
+    }
+}
 
 fn is_valid_id(id: &str) -> bool {
     id.len() == 11
@@ -212,6 +241,7 @@ pub fn select_best_audio_stream(payload: &Value, quality: &str) -> Option<AudioS
 }
 
 /// Pick the best Chromium/Edge-compatible direct progressive stream URL from an InnerTube `/player` payload.
+#[cfg(test)]
 pub fn select_best_audio_url(payload: &Value) -> Option<String> {
     select_best_audio_stream(payload, "max").map(|info| info.url)
 }
@@ -257,12 +287,61 @@ pub fn is_static_art_track(payload: &Value) -> bool {
     tail_has_auto
 }
 
+/// Reject static art tracks as well as lyric videos, visualizers, audio-only uploads, and fan edits as Canvas sources.
+pub fn is_non_music_video(payload: &Value) -> bool {
+    if is_static_art_track(payload) {
+        return true;
+    }
+    let details = payload.get("videoDetails");
+    let title = details
+        .and_then(|v| v.get("title"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if title.is_empty() {
+        return false;
+    }
+    const DISALLOWED_TITLE_HINTS: &[&str] = &[
+        "lyric video",
+        "video lyric",
+        "official lyric",
+        "letra oficial",
+        "video letra",
+        "con letra",
+        "official audio",
+        "audio oficial",
+        "full audio",
+        "album audio",
+        "(audio)",
+        "[audio]",
+        "audio track",
+        "visualizer",
+        "visualiser",
+        "karaoke",
+        "slowed",
+        "nightcore",
+        "sped up",
+        "speed up",
+        "1 hour",
+        "8d audio",
+        "type beat",
+        "full album",
+        "fan edit",
+        "fan video",
+        "cover art",
+    ];
+    DISALLOWED_TITLE_HINTS
+        .iter()
+        .any(|hint| title.contains(hint))
+}
+
 /// Pick a hardware-friendly MP4/WebM stream (H.264, VP9, AV1) for crisp Canvas-style looping backgrounds.
 pub fn select_best_canvas_video_with_quality(
     payload: &Value,
     quality: &str,
 ) -> Option<CanvasVideoStream> {
-    if is_static_art_track(payload) {
+    if is_non_music_video(payload) {
         return None;
     }
     let streaming = payload.get("streamingData")?;
@@ -283,10 +362,13 @@ pub fn select_best_canvas_video_with_quality(
         .and_then(|v| v.as_u64().or_else(|| v.as_str()?.trim().parse::<u64>().ok()))
         .unwrap_or(0);
 
-    let max_res: u32 = match quality.trim().to_ascii_lowercase().as_str() {
-        "balanced" => 720,
-        "hd" => 1080,
-        _ => 1440,
+    let balanced_mode = quality.trim().eq_ignore_ascii_case("balanced");
+    let max_res: u32 = if balanced_mode {
+        720
+    } else if quality.trim().eq_ignore_ascii_case("hd") {
+        1080
+    } else {
+        1440
     };
 
     let mut best: Option<((u8, u8, u8, u32, u8, u64), CanvasVideoStream)> = None;
@@ -311,8 +393,14 @@ pub fn select_best_canvas_video_with_quality(
         } else if (mime.starts_with("video/webm") && (mime.contains("vp9") || mime.contains("vp09")))
             || (mime.starts_with("video/mp4") && (mime.contains("vp09") || mime.contains("vp9")))
         {
+            if balanced_mode {
+                continue;
+            }
             2
         } else if mime.starts_with("video/mp4") && mime.contains("av01") {
+            if balanced_mode {
+                continue;
+            }
             1
         } else {
             continue;
@@ -341,6 +429,9 @@ pub fn select_best_canvas_video_with_quality(
             .and_then(Value::as_u64)
             .or_else(|| fmt.get("averageBitrate").and_then(Value::as_u64))
             .unwrap_or(0);
+        if balanced_mode && bitrate > 4_500_000 {
+            continue;
+        }
         let reasonable_bw = u8::from(bitrate <= 12_000_000);
         let fast_tier = u8::from(bitrate <= 8_500_000);
         let hd_tier = if short_side >= 1080 {
@@ -356,7 +447,8 @@ pub fn select_best_canvas_video_with_quality(
             .get("approxDurationMs")
             .and_then(|v| v.as_str()?.trim().parse::<u64>().ok().map(|ms| ms / 1000))
             .unwrap_or(0);
-        let res_pref = if short_side > 1080 && bitrate > 12_000_000 {
+        // Cap effective resolution preference at 1080p when codec is not H.264 so hardware-decoded 1080p H.264 beats software 1440p AV1/VP9.
+        let res_pref = if short_side > 1080 && (bitrate > 12_000_000 || codec_tier < 3) {
             1080
         } else {
             short_side
@@ -388,6 +480,7 @@ pub fn select_best_canvas_video_with_quality(
 }
 
 /// Pick the best HD hardware-friendly video stream for Canvas-style looping backgrounds.
+#[cfg(test)]
 pub fn select_best_canvas_video(payload: &Value) -> Option<CanvasVideoStream> {
     select_best_canvas_video_with_quality(payload, "max")
 }
@@ -408,8 +501,8 @@ fn build_client(proxy_mode: Option<&str>, proxy_url: Option<&str>) -> Result<req
     }
     let builder = reqwest::Client::builder()
         .https_only(true)
-        .connect_timeout(Duration::from_secs(3))
-        .timeout(Duration::from_secs(5));
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(12));
     let client = crate::music_network::apply_proxy(builder, proxy_mode, proxy_url)?
         .build()
         .map_err(|e| format!("No se pudo preparar el cliente de YouTube: {e}"))?;
@@ -748,8 +841,23 @@ pub async fn resolve_audio_stream_info(
     quality: Option<&str>,
 ) -> Result<AudioStreamInfo, String> {
     let q = quality.unwrap_or("max");
+    let cache_key = extract_video_id(url).map(|vid| {
+        format!(
+            "{vid}|{}|{}|{}",
+            q.trim().to_ascii_lowercase(),
+            proxy_mode.unwrap_or("system"),
+            proxy_url.unwrap_or("")
+        )
+    });
+    if !force_refresh {
+        if let Some(ref k) = cache_key {
+            if let Some(hit) = lookup_stream_cache(&AUDIO_STREAM_CACHE, k) {
+                return Ok(hit);
+            }
+        }
+    }
     let min_good = if q.eq_ignore_ascii_case("saver") { 40 } else { 140 };
-    resolve_with_visitor(
+    let res = resolve_with_visitor(
         url,
         proxy_mode,
         proxy_url,
@@ -760,10 +868,15 @@ pub async fn resolve_audio_stream_info(
         "Sin formatos de audio reproducibles",
         "audio directo",
     )
-    .await
+    .await?;
+    if let Some(k) = cache_key {
+        store_stream_cache(&AUDIO_STREAM_CACHE, k, res.clone());
+    }
+    Ok(res)
 }
 
 /// Resolve a direct playable HTTPS audio stream URL via YouTube InnerTube (`VISIONOS` + `ANDROID_VR`).
+#[cfg(test)]
 pub async fn resolve_audio_stream(
     url: &str,
     proxy_mode: Option<&str>,
@@ -783,7 +896,20 @@ pub async fn resolve_canvas_video_stream_with_quality(
     quality: Option<&str>,
 ) -> Result<CanvasVideoStream, String> {
     let q = quality.unwrap_or("max");
-    resolve_with_visitor(
+    let cache_key = extract_video_id(url).map(|vid| {
+        format!(
+            "{vid}|{}|{}|{}",
+            q.trim().to_ascii_lowercase(),
+            proxy_mode.unwrap_or("system"),
+            proxy_url.unwrap_or("")
+        )
+    });
+    if let Some(ref k) = cache_key {
+        if let Some(hit) = lookup_stream_cache(&CANVAS_STREAM_CACHE, k) {
+            return Ok(hit);
+        }
+    }
+    let res = resolve_with_visitor(
         url,
         proxy_mode,
         proxy_url,
@@ -794,7 +920,11 @@ pub async fn resolve_canvas_video_stream_with_quality(
         "Sin formato de video compatible",
         "extracto visual directo",
     )
-    .await
+    .await?;
+    if let Some(k) = cache_key {
+        store_stream_cache(&CANVAS_STREAM_CACHE, k, res.clone());
+    }
+    Ok(res)
 }
 
 /// Resolve a direct muted HD video stream for Canvas-style loops (skipping static Art Tracks).
@@ -1138,6 +1268,60 @@ mod tests {
         let vertical_pick = select_best_canvas_video(&vertical_canvas).expect("Vertical 1080x1920 canvas allowed");
         assert_eq!(vertical_pick.width, 1080);
         assert_eq!(vertical_pick.height, 1920);
+    }
+
+    #[test]
+    fn rejects_lyric_videos_visualizers_and_audio_only_uploads_as_canvas() {
+        for bad_title in [
+            "Bad Bunny - Yonaguni (Lyric Video)",
+            "Morat - Besos En Guerra (Visualizer)",
+            "Dua Lipa - Levitating (Official Audio)",
+            "Cancion - Artista (Con Letra Oficial)",
+        ] {
+            let payload = json!({
+                "videoDetails": {
+                    "title": bad_title,
+                    "author": "Canal Oficial",
+                    "lengthSeconds": "210",
+                },
+                "streamingData": {
+                    "adaptiveFormats": [
+                        {
+                            "itag": 137,
+                            "mimeType": "video/mp4; codecs=\"avc1.640028\"",
+                            "width": 1920,
+                            "height": 1080,
+                            "bitrate": 2400000,
+                            "url": "https://rr1.googlevideo.com/videoplayback?itag=137"
+                        }
+                    ]
+                }
+            });
+            assert!(is_non_music_video(&payload), "Must reject {bad_title}");
+            assert_eq!(select_best_canvas_video(&payload), None);
+        }
+
+        let vp9_720_only = json!({
+            "videoDetails": {
+                "title": "Artist - Track (Official Music Video)",
+                "author": "ArtistVEVO",
+                "lengthSeconds": "205",
+            },
+            "streamingData": {
+                "adaptiveFormats": [
+                    {
+                        "itag": 247,
+                        "mimeType": "video/webm; codecs=\"vp9\"",
+                        "width": 1280,
+                        "height": 720,
+                        "bitrate": 1200000,
+                        "url": "https://rr1.googlevideo.com/videoplayback?itag=247"
+                    }
+                ]
+            }
+        });
+        // Fluid ("balanced") mode rejects software VP9 when hardware H.264 is absent
+        assert_eq!(select_best_canvas_video_with_quality(&vp9_720_only, "balanced"), None);
     }
 
     #[ignore = "Requires live YouTube network"]

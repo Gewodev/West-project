@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type RefObject } from 'react';
 import { getCachedOfficialArtwork, isOfficialSquareCoverUrl, resolveOfficialArtwork } from '../lib/trackMetadataEnrich';
+import { getPerformanceTier } from '../lib/performanceProfile';
 
 let lookupsRunning = 0;
 const waiting: Array<() => void> = [];
@@ -12,7 +13,8 @@ function queueArtworkLookup(lookup: () => Promise<void>) {
       waiting.shift()?.();
     });
   };
-  if (lookupsRunning < 4) run();
+  const limit = getPerformanceTier() === 'fluid' ? 2 : 4;
+  if (lookupsRunning < limit) run();
   else waiting.push(run);
 }
 

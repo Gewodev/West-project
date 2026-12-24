@@ -88,7 +88,7 @@ export function libraryRadioOrder(
 ):string[]{
  const seen=new Set(cyclePlayed);
  if(currentId)seen.add(currentId);
- const eligible=tracks.filter(t=>(includeUnsaved||isLibraryTrack(t))&&canPlayTrack(t,offline)&&t.id!==currentId);
+ const eligible=[...new Map(tracks.filter(t=>(includeUnsaved||isLibraryTrack(t))&&canPlayTrack(t,offline)&&t.id!==currentId).map(t=>[t.id,t])).values()];
  if(!eligible.length)return [];
 
  const unseen=eligible.filter(t=>!seen.has(t.id));
@@ -129,7 +129,7 @@ export function libraryRadioOrder(
  const scoreTier=(tier:Track[])=>{
   const shuffled=fisherYates(tier,random);
   if(shuffled.length<=3)return shuffled;
-  const maxCount=Math.max(1,...shuffled.map(t=>counts[t.id]||0));
+  const maxCount=shuffled.reduce((maximum,track)=>Math.max(maximum,counts[track.id]||0),1);
   return shuffled
    .map(track=>{
     const playRatio=(counts[track.id]||0)/maxCount;
@@ -147,43 +147,25 @@ export function libraryRadioOrder(
   .slice()
   .sort((a,b)=>(recencyRank.get(b.id)??0)-(recencyRank.get(a.id)??0));
 
- const pool:Track[]=[
-  ...scoreTier(coldPool),
-  ...scoreTier(warmPool),
-  ...orderedCooldown,
- ];
-
- // Strict artist round-robin anti-clumping pass:
- // Never stack multiple songs by the same artist back-to-back while any other artist is available.
- const curArtist=artistKey(tracks.find(t=>t.id===currentId));
- const artistBuckets=new Map<string,Track[]>();
- const artistOrder:string[]=[];
+ const pool=[...scoreTier(coldPool),...scoreTier(warmPool)];
+ const artistBuckets=new Map<string,{tracks:Track[];next:number}>();
  for(const item of pool){
-  const ak=artistKey(item)||`__solo_${item.id}`;
-  let list=artistBuckets.get(ak);
-  if(!list){
-   list=[];
-   artistBuckets.set(ak,list);
-   artistOrder.push(ak);
-  }
-  list.push(item);
+  const key=artistKey(item)||`__solo_${item.id}`;
+  const bucket=artistBuckets.get(key);
+  if(bucket)bucket.tracks.push(item);
+  else artistBuckets.set(key,{tracks:[item],next:0});
  }
 
- const uniqueArtists=artistOrder.length;
+ const uniqueArtists=artistBuckets.size;
  const artistWindow=Math.min(4,Math.max(1,uniqueArtists-1));
- const recentArtists:string[]=[];
- if(curArtist)recentArtists.push(curArtist);
+ const artistsById=new Map(tracks.map(t=>[t.id,artistKey(t)]));
+ const recentArtists=[...new Set([...recencyRank.keys()].map(id=>artistsById.get(id)).filter((key):key is string=>!!key))].slice(0,artistWindow).reverse();
 
  const result:string[]=[];
- while(result.length<pool.length){
-  // Pick the best eligible artist whose queue still has tracks, preferring artists not in recentArtists
-  // and slightly favoring artists with more remaining tracks only after variety is satisfied.
+ while(artistBuckets.size){
   let chosenKey='';
   let bestRank=Infinity;
-  for(let i=0;i<artistOrder.length;i++){
-   const ak=artistOrder[i];
-   const bucket=artistBuckets.get(ak);
-   if(!bucket||!bucket.length)continue;
+  for(const ak of artistBuckets.keys()){
    const recentPos=recentArtists.lastIndexOf(ak);
    if(recentPos===-1){
     // Not recently played — preserve original freshness ordering (first encountered bucket wins)
@@ -198,20 +180,14 @@ export function libraryRadioOrder(
   }
   if(!chosenKey)break;
   const bucket=artistBuckets.get(chosenKey)!;
-  const picked=bucket.shift()!;
+  const picked=bucket.tracks[bucket.next++];
   result.push(picked.id);
-  // Rotate chosen artist to the back of artistOrder so all other artists get a turn first
-  const ordIdx=artistOrder.indexOf(chosenKey);
-  if(ordIdx>=0){
-   artistOrder.splice(ordIdx,1);
-   if(bucket.length)artistOrder.push(chosenKey);
-  }
-  if(!chosenKey.startsWith('__solo_')){
-   recentArtists.push(chosenKey);
-   if(recentArtists.length>artistWindow)recentArtists.shift();
-  }
+  artistBuckets.delete(chosenKey);
+  if(bucket.next<bucket.tracks.length)artistBuckets.set(chosenKey,bucket);
+  recentArtists.push(chosenKey);
+  if(recentArtists.length>artistWindow)recentArtists.shift();
  }
- return result;
+ return [...result,...orderedCooldown.map(track=>track.id)];
 }
 
 export function sequentialUnseenOrder(poolIds:string[],currentId:string|null,cyclePlayed:string[]=[]):string[]{
@@ -251,7 +227,6 @@ export function renewMusicCycle(state:MusicSequence){
  const tracks=radioTracks(state.tracks,state.sourcePool).filter(t=>canPlayTrack(t,!!state.offline));
  const poolIds=tracks.map(t=>t.id);
  if(!poolIds.length)return [];
- if(state.shuffle&&!state.sourcePool)return randomMusicQueue(poolIds,[...(state.cyclePlayed||[]),state.currentId||'']);
  if(!state.shuffle){
   // Even in sequential mode, if pool is the full library (no explicit playlist/album), keep artist variety healthy
   if(!state.sourcePool&&tracks.length>4){
@@ -259,15 +234,14 @@ export function renewMusicCycle(state:MusicSequence){
   }
   return state.sourcePool?sequentialContextOrder(poolIds,state.currentId,state.repeat==='all'):sequentialUnseenOrder(poolIds,state.currentId,state.cyclePlayed||[]);
  }
- let order=libraryRadioOrder(tracks,state.currentId,state.history,state.counts,state.offline,Math.random,!!state.sourcePool,state.cyclePlayed||[]);
- if(order.length>1&&order[0]===state.currentId)order=[...order.slice(1),order[0]];
- return order;
+ return libraryRadioOrder(tracks,state.currentId,state.history,state.counts,state.offline,Math.random,!!state.sourcePool,state.cyclePlayed||[]);
 }
 
 export function nextMusicSelection(state:MusicSequence,manual=false):{id:string|null;queue:string[];upNext?:string[];consumedUpNext?:boolean;cycleReset?:boolean}{
- const allPlayable=new Set(state.tracks.filter(t=>canPlayTrack(t,!!state.offline)).map(t=>t.id));
+ const available=state.tracks.filter(t=>canPlayTrack(t,!!state.offline));
+ const allPlayable=new Set(available.map(t=>t.id));
  const scope=state.sourcePool?new Set(state.sourcePool):null;
- const playable=new Set(state.tracks.filter(t=>(!scope||scope.has(t.id))&&canPlayTrack(t,!!state.offline)&&(!state.shuffle||!!scope||isLibraryTrack(t))).map(t=>t.id));
+ const playable=new Set(available.filter(t=>(!scope||scope.has(t.id))&&(!state.shuffle||!!scope||isLibraryTrack(t))).map(t=>t.id));
  const seen=new Set(state.cyclePlayed||[]);
  if(state.currentId)seen.add(state.currentId);
  const queue=[...new Set(state.queue)].filter(id=>playable.has(id)&&id!==state.currentId);
@@ -278,7 +252,6 @@ export function nextMusicSelection(state:MusicSequence,manual=false):{id:string|
  const validUpNext=[...new Set(state.upNext||[])].filter(id=>allPlayable.has(id)&&id!==state.currentId);
  if(validUpNext.length){
   const nextUp=validUpNext[0];
-  recordRecentMusicPlay(nextUp);
   return {id:nextUp,queue:queue.filter(id=>id!==nextUp),upNext:validUpNext.slice(1),consumedUpNext:true};
  }
 
@@ -286,25 +259,20 @@ export function nextMusicSelection(state:MusicSequence,manual=false):{id:string|
  const unseenQueue=queue.filter(id=>!seen.has(id));
  if(unseenQueue.length){
   const nextId=unseenQueue[0];
-  recordRecentMusicPlay(nextId);
   return {id:nextId,queue:queue.filter(id=>id!==nextId)};
  }
- if(manual&&queue.length&&state.repeat!=='none'){
+ const pool=(state.sourcePool||available.filter(isLibraryTrack).map(t=>t.id)).filter(id=>playable.has(id));
+ const unseenInPool=pool.filter(id=>!seen.has(id));
+ if(manual&&!state.shuffle&&queue.length&&state.repeat!=='none'){
   // Only play already-seen queued tracks if zero unseen tracks remain anywhere in the pool.
-  const pool=(state.sourcePool||playableLibrary(state.tracks,!!state.offline).map(t=>t.id)).filter(id=>playable.has(id));
-  const unseenInPool=pool.filter(id=>!seen.has(id));
   if(!unseenInPool.length){
    const nextId=queue[0];
-   recordRecentMusicPlay(nextId);
    return {id:nextId,queue:queue.slice(1),cycleReset:true};
   }
  }
- const pool=(state.sourcePool||playableLibrary(state.tracks,!!state.offline).map(t=>t.id)).filter(id=>playable.has(id));
- const unseenInPool=pool.filter(id=>!seen.has(id));
  if(unseenInPool.length){
   if(state.shuffle){
    const order=renewMusicCycle(state);
-   recordRecentMusicPlay(order[0]);
    return {id:order[0]||null,queue:order.slice(1)};
   }
   const ordered=state.sourcePool
@@ -312,15 +280,18 @@ export function nextMusicSelection(state:MusicSequence,manual=false):{id:string|
     : sequentialUnseenOrder(pool,state.currentId,[]);
   const nextUnseen=ordered.filter(id=>!seen.has(id));
   if(nextUnseen.length){
-   recordRecentMusicPlay(nextUnseen[0]);
    return {id:nextUnseen[0],queue:nextUnseen.slice(1)};
   }
  }
- if(!manual){
+ if(!manual||(state.shuffle&&pool.length>0)){
   if(state.repeat==='none'||state.repeat==='once')return {id:null,queue:[]};
   const order=renewMusicCycle({...state,cyclePlayed:[]});
   const id=order[0]||((pool.length===1&&pool[0]===state.currentId)?state.currentId:null);
-  recordRecentMusicPlay(id);
+  if(state.shuffle&&order.length&&state.currentId&&playable.has(state.currentId)){
+   const cooldownStart=Math.ceil(order.length*0.65);
+   const insertion=cooldownStart+Math.floor(Math.random()*(order.length-cooldownStart+1));
+   order.splice(insertion,0,state.currentId);
+  }
   return {id,queue:order.slice(1),cycleReset:!!id};
  }
 
@@ -331,7 +302,6 @@ export function nextMusicSelection(state:MusicSequence,manual=false):{id:string|
   if(unseenLibrary.length){
    const order=libraryRadioOrder(fullLibrary,state.currentId,state.history,state.counts,state.offline,Math.random,false,[...seen]);
    if(order.length){
-    recordRecentMusicPlay(order[0]);
     return {id:order[0],queue:order.slice(1)};
    }
   }
@@ -341,7 +311,6 @@ export function nextMusicSelection(state:MusicSequence,manual=false):{id:string|
  const freshPool=fullLibrary.length>1?fullLibrary:radioTracks(state.tracks,state.sourcePool).filter(t=>canPlayTrack(t,!!state.offline));
  const fresh=libraryRadioOrder(freshPool,state.currentId,state.history,state.counts,state.offline,Math.random,fullLibrary.length<=1,[]);
  if(fresh.length){
-  recordRecentMusicPlay(fresh[0]);
   return {id:fresh[0],queue:fresh.slice(1),cycleReset:true};
  }
  return {id:null,queue:[]};

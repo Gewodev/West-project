@@ -20,7 +20,34 @@
 .west-recorder-tools svg, [data-grabadora-engine-btn] > span:last-child { flex-shrink: 0; }
 .west-recorder-capture-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .west-recorder-capture-actions > button { white-space: nowrap; }
-@media (max-width: 540px) {
+.west-transcript-prose {
+  max-width: 68ch;
+  display: grid;
+  gap: 1em;
+  font-size: 16px;
+}
+.west-transcript-prose > p,
+.west-transcript-timed-block {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 4em;
+}
+.west-transcript-timed-block {
+  grid-template-columns: 55px minmax(0, 1fr) auto;
+}
+@media (max-width: 760px) {
+  .west-transcript-timed-block {
+    grid-template-columns: max-content minmax(0, 1fr) auto;
+  }
+  .west-transcript-timed-block > :nth-child(2) {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .west-transcript-timed-block > :nth-child(3) {
+    grid-column: 3;
+    grid-row: 1;
+  }
+}
+@media (max-width: 780px) {
   [data-grabadora-studio] { grid-template-columns: minmax(0, 1fr); overflow-y: auto !important; }
   [data-grabadora-studio] > aside { min-height: 285px !important; }
   [data-grabadora-studio] > section { min-height: 380px !important; }
