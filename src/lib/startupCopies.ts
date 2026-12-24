@@ -35,6 +35,8 @@ export interface StartupResult {
   best: StartupCopy | null;
   /** Contenido que existe pero no se entiende: se conserva aparte antes de guardar encima. */
   damaged: { name: string; raw: string }[];
+  /** Copias que dieron error al leerlas. Si se abrió otra, podría no ser la más reciente. */
+  failed: string[];
 }
 
 export interface StartupOptions {
@@ -53,7 +55,7 @@ export async function readStartupCopies(sources: StartupSource[], options: Start
   const repair = options.repair ?? ((raw: string) => raw);
   const copies: StartupCopy[] = [];
   const damaged: { name: string; raw: string }[] = [];
-  let failed = false;
+  const failed: string[] = [];
   let opened: StartupCopy | null | undefined;
 
   const freshest = () =>
@@ -76,7 +78,7 @@ export async function readStartupCopies(sources: StartupSource[], options: Start
         copies.push(copy);
         if (opened !== undefined && copy.score > (opened?.score ?? -1)) options.onLateCopy?.(copy);
       } catch {
-        failed = true;
+        failed.push(source.name);
       }
     }),
   ).then(() => 'read' as const);
@@ -92,13 +94,13 @@ export async function readStartupCopies(sources: StartupSource[], options: Start
     options.onIssue({ problem: 'slow', best: freshest() });
     outcome = await Promise.race([readAll, openAnyway]);
   }
-  if (outcome === 'read' && !copies.length && (failed || damaged.length)) {
+  if (outcome === 'read' && !copies.length && (failed.length || damaged.length)) {
     options.onIssue({ problem: 'unreadable', best: null });
     await openAnyway;
   }
   options.onIssue(null);
   opened = freshest();
-  return { best: opened, damaged };
+  return { best: opened, damaged, failed };
 }
 
 function parseSnapshot(raw: string, repair: (raw: string) => string): Record<string, unknown> | null {

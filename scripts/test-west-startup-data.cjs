@@ -19,7 +19,7 @@ const seed = async page => {
         const tx = open.result.transaction('keyval', 'readwrite');
         tx.objectStore('keyval').put(json, key);
         tx.oncomplete = () => { open.result.close(); resolve(); };
-        tx.onerror = () => reject(tx.error);
+        tx.onerror = tx.onabort = () => reject(tx.error);
       };
     });
   }, KEY);
@@ -33,6 +33,15 @@ const savedTasks = page => page.evaluate(key => new Promise((resolve, reject) =>
     read.onerror = () => reject(read.error);
   };
 }), KEY);
+const rescuedCopies = page => page.evaluate(() => new Promise((resolve, reject) => {
+  const open = indexedDB.open('keyval-store');
+  open.onerror = () => reject(open.error);
+  open.onsuccess = () => {
+    const read = open.result.transaction('keyval').objectStore('keyval').getAllKeys();
+    read.onsuccess = () => { open.result.close(); resolve(read.result.filter(name => String(name).startsWith('west_rescate-')).length); };
+    read.onerror = () => reject(read.error);
+  };
+}));
 // Retrasa solo la lectura del espacio de trabajo; `fail` la hace fallar.
 const slowDatabase = ({ key, delay, fail }) => {
   const get = IDBObjectStore.prototype.get;
@@ -51,6 +60,12 @@ async function scenario(browser, options, check) {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await seed(page);
+  if (options.damaged) {
+    await page.evaluate(({ key, damaged }) => {
+      localStorage.setItem(key, damaged[0]);
+      localStorage.setItem('owa_studio_data_backup', damaged[1]);
+    }, { key: KEY, damaged: options.damaged });
+  }
   await page.addInitScript(slowDatabase, { key: KEY, ...options });
   await page.goto(base, { waitUntil: 'domcontentloaded' });
   await check(page);
@@ -76,6 +91,12 @@ async function scenario(browser, options, check) {
         await page.evaluate(() => { window.__qaReading = true; });
         assert.equal(await savedTasks(page), 300, 'Mientras no se decide, no se guarda nada encima');
         assert.equal(await page.evaluate(key => localStorage.getItem(key), KEY), null);
+      }),
+      scenario(browser, { delay: 0, damaged: ['{"tasks":[1', '{"tasks":[2'] }, async page => {
+        await page.waitForFunction(() => !document.querySelector('.desktop-startup'));
+        await page.waitForTimeout(1500);
+        assert.equal(await rescuedCopies(page), 2, 'Dos copias dañadas del mismo tamaño se conservan las dos');
+        assert.equal(await savedTasks(page), 300);
       }),
     ]);
     console.log('Datos de arranque: correcto');

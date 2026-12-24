@@ -49,10 +49,11 @@ test = await run([source('idb', new Error('bloqueada')), source('local', null)],
 assert.equal(test.issues[0]?.problem, 'unreadable');
 assert.equal(test.result.best, null);
 
-// Un error con otra copia buena no molesta.
+// Un error con otra copia buena no detiene el arranque, pero queda anotado para avisar.
 test = await run([source('idb', new Error('bloqueada')), source('disk', snapshot(4, 'disco'))]);
 assert.deepEqual(test.issues, [null]);
 assert.equal(test.result.best?.name, 'disk');
+assert.deepEqual(test.result.failed, ['idb']);
 
 // Datos dañados: se devuelven para conservarlos antes de guardar encima.
 test = await run([source('disk', '{"tasks":[{"id":'), source('local', null)], 60);

@@ -1510,7 +1510,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         // La capa MÁS FRESCA gana: si IDB quedó viejo (cuota excedida en un guardado
         // silencioso) o la app se cerró antes del debounce, lo reciente se recupera de
         // las otras copias. Una copia que no responde nunca cuenta como «sin datos».
-        const { best, damaged } = await readStartupCopies(sources, {
+        const { best, damaged, failed } = await readStartupCopies(sources, {
           repair: fixMojibake,
           patienceMs: STARTUP_PATIENCE_MS,
           onIssue: setStartupIssue,
@@ -1519,10 +1519,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
             void saveRescueCopy(copy.raw).then(() => addNotification('Encontramos una copia de tus datos más reciente que la que abriste. La guardamos aparte: impórtala desde Ajustes si te falta algo.', 'info'));
           },
         });
-        await Promise.all(damaged.map(copy => saveRescueCopy(copy.raw)));
         if (best) {
           stored = best.raw;
           source = best.name;
+        }
+        await Promise.all(damaged.map(copy => saveRescueCopy(copy.raw)));
+        if (best && failed.length) {
+          addNotification('Una de las copias de tus datos no se pudo leer. Abrimos la más reciente de las demás.', 'info');
         }
         if (stored && source !== 'idb') { void set(STORAGE_KEY, stored).catch(() => {}); }
         if (stored) {
