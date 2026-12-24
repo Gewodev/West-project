@@ -1,13 +1,26 @@
+// The recording in progress. It lives outside the screen, so it goes on while
+// the student uses the rest of West.
 import toast from 'react-hot-toast';
 import {
-  createStudioCaptureChain,
-  type AudioBookmark,
-  type StudioCaptureChain,
-  type StudioCaptureFrame,
-  recorderBlobToDataUrl,
-  requestRecorderMicrophone,
+  type AudioBookmark, type CaptureMode, type CaptureSource, type CaptureTap, type TranscriptSegment,
+  formatClock, NoSystemAudioError, openCaptureSource, openCaptureTap, reducePeaks,
 } from './audioRecorderEngine';
-import { saveVoiceClip, type VoiceClipMeta } from './voiceClipStore';
+import { classTranscription, isDesktop, keepAwake, type LiveTranscription } from './classTranscription';
+import { isDefaultDemoSchedule, loadScheduleStore, getPlannerScheduleProfileIds, parseTimeToMinutes } from './scheduleProfiles';
+import {
+  deleteRecordingDraft, loadRecordingDraftAudio, loadRecordingDrafts, saveRecordingPart, saveVoiceClip,
+  saveVoiceTranscript, type RecordingDraft, type VoiceClipMeta,
+} from './voiceClipStore';
+
+export interface RecordingOptions {
+  deviceId?: string;
+  mode: CaptureMode;
+  live: boolean;
+  /** Transcribe on its own when the recording ends. */
+  auto: boolean;
+  maxHours: number;
+  timeFormat?: '12h' | '24h';
+}
 
 export interface RecorderSessionSnapshot {
   starting: boolean;
@@ -15,439 +28,487 @@ export interface RecorderSessionSnapshot {
   paused: boolean;
   saving: boolean;
   savePending: boolean;
+  /** The microphone was unplugged. What was recorded is saved and West waits for another. */
+  reconnecting: boolean;
+  title: string;
+  mode: CaptureMode;
   elapsedSec: number;
-  liveDb: number | null;
-  liveLevel: number;
   liveSpeaking: boolean;
+  /** Nothing is heard: muted microphone, or too far away. */
+  silent: boolean;
   bookmarks: AudioBookmark[];
+  live: { segments: TranscriptSegment[]; failure: string | null } | null;
   studioMounted: boolean;
   recentClipId: string | null;
-  recentClipVersion: number;
 }
 
-function formatClock(sec: number): string {
-  const safe = Math.max(0, Math.floor(Number.isFinite(sec) ? sec : 0));
-  const m = Math.floor(safe / 60);
-  const s = safe % 60;
-  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-}
-
-function fmtClipClock(time24: string, fmt?: '12h' | '24h'): string {
-  if (fmt !== '12h') return time24;
-  const [hh, mm] = time24.split(':').map(Number);
-  if (!Number.isFinite(hh)) return time24;
-  const suffix = hh >= 12 ? 'p.m.' : 'a.m.';
-  const h12 = hh % 12 || 12;
-  return `${h12}:${String(mm || 0).padStart(2, '0')} ${suffix}`;
-}
+const PART_MS = 3000;
+const BLOCK_SEC = 0.1;
+/** One minute of level for the drawing. */
+export const RECENT_LEVELS = 600;
+const MAX_LEVELS = 4096;
+const CLIP_PEAKS = 600;
 
 let state: RecorderSessionSnapshot = {
-  starting: false,
-  savePending: false,
-  recording: false,
-  paused: false,
-  saving: false,
-  elapsedSec: 0,
-  liveDb: null,
-  liveLevel: 0,
-  liveSpeaking: false,
-  bookmarks: [],
-  studioMounted: false,
-  recentClipId: null,
-  recentClipVersion: 0,
+  starting: false, recording: false, paused: false, saving: false, savePending: false, reconnecting: false,
+  title: '', mode: 'aula', elapsedSec: 0, liveSpeaking: false, silent: false, bookmarks: [], live: null,
+  studioMounted: false, recentClipId: null,
 };
-
 const listeners = new Set<() => void>();
-const notify = () => {
-  for (const fn of listeners) fn();
-};
-
-const levelListeners = new Set<(level: number, speaking: boolean) => void>();
-const notifyLevel = (level: number, speaking: boolean) => {
-  for (const fn of levelListeners) fn(level, speaking);
-};
-
-let latestLiveLevel = 0;
-
+const levelListeners = new Set<(level: number) => void>();
 function updateState(patch: Partial<RecorderSessionSnapshot>) {
   state = { ...state, ...patch };
-  notify();
+  for (const listener of listeners) listener();
 }
 
-let rawStream: MediaStream | null = null;
-let mediaRec: MediaRecorder | null = null;
-let captureChain: StudioCaptureChain | null = null;
-let chunks: Blob[] = [];
-let peakHistory: { amp: number; speaking: boolean }[] = Array.from({ length: 112 }, () => ({ amp: 0.03, speaking: false }));
-let peakHold: number[] = Array.from({ length: 64 }, () => 0);
-let elapsedTimer: number | null = null;
-let backgroundMeterTimer: number | null = null;
-let activeMaxMinutes = 30;
-let activeTimeFormat: '12h' | '24h' | undefined;
-let stopWatchdog: number | null = null;
-let elapsedMs = 0;
-let runningSince: number | null = null;
-let pendingSave: { clip: VoiceClipMeta; blob: Blob } | null = null;
-
-function captureSeconds() {
-  return (elapsedMs + (runningSince === null ? 0 : performance.now() - runningSince)) / 1000;
+/** Loudest level of the whole recording in even steps, however long it is. */
+class LevelHistory {
+  levels: number[] = [];
+  private step = 1;
+  private pending = 0;
+  private count = 0;
+  add(level: number) {
+    this.pending = Math.max(this.pending, level);
+    if (++this.count < this.step) return;
+    this.levels.push(Number(this.pending.toFixed(3)));
+    this.pending = 0;
+    this.count = 0;
+    if (this.levels.length >= MAX_LEVELS) {
+      this.levels = reducePeaks(this.levels, MAX_LEVELS / 2);
+      this.step *= 2;
+    }
+  }
 }
 
-function freezeCaptureClock() {
-  elapsedMs = captureSeconds() * 1000;
-  runningSince = null;
+interface Session {
+  id: string;
+  options: RecordingOptions;
+  startedAt: Date;
+  source: CaptureSource;
+  recorder: MediaRecorder;
+  tap: CaptureTap | null;
+  live: LiveTranscription | null;
+  parts: Blob[];
+  history: LevelHistory;
+  recordedMs: number;
+  runningSince: number | null;
+  /** Samples given to the live transcript, to keep both clocks together. */
+  liveSamples: number;
+  noise: number;
+  lastVoiceAt: number;
+  lastSoundAt: number;
+  watchdog?: number;
+  timer?: number;
+  finished: boolean;
+  /** Set when the microphone disappeared and the class goes on. */
+  resume: boolean;
+  releaseLock: () => void;
 }
 
-async function savePendingRecording() {
-  if (!pendingSave) return;
-  const { clip, blob } = pendingSave;
+let session: Session | null = null;
+let recent = new Float32Array(RECENT_LEVELS);
+let recentCount = 0;
+let level = 0;
+let pendingSave: { clip: VoiceClipMeta; audio: Blob; after: (clip: VoiceClipMeta) => void } | null = null;
+let wantsReconnect = false;
+
+const seconds = (current: Session) =>
+  (current.recordedMs + (current.runningSince === null ? 0 : performance.now() - current.runningSince)) / 1000;
+
+function stopClock(current: Session) {
+  current.recordedMs = seconds(current) * 1000;
+  current.runningSince = null;
+}
+
+function setLevel(next: number) {
+  level = next;
+  for (const listener of levelListeners) listener(next);
+}
+
+/** The class that the schedule has at this moment, to name the recording. */
+export function classAt(date: Date): string | null {
   try {
-    await saveVoiceClip(clip, await recorderBlobToDataUrl(blob));
-    pendingSave = null;
+    const store = loadScheduleStore();
+    if (isDefaultDemoSchedule(store)) return null;
+    const shown = getPlannerScheduleProfileIds(store);
+    const day = (date.getDay() + 6) % 7;
+    const minute = date.getHours() * 60 + date.getMinutes();
+    for (const profile of store.profiles.filter(item => shown.includes(item.id))) {
+      // Ten minutes early still counts as the class that is about to start.
+      const block = profile.blocks.find(item => item.day === day
+        && minute >= parseTimeToMinutes(item.startTime) - 10 && minute < parseTimeToMinutes(item.endTime));
+      if (block?.title.trim()) return block.title.trim();
+    }
+  } catch { /* the schedule only gives a better name */ }
+  return null;
+}
+
+function nameFor(date: Date, timeFormat?: '12h' | '24h'): string {
+  const lesson = classAt(date);
+  if (lesson) return `${lesson} · ${date.toLocaleDateString('es', { day: 'numeric', month: 'short' })}`;
+  return `Grabación ${date.toLocaleTimeString('es', { hour: 'numeric', minute: '2-digit', hour12: timeFormat === '12h' })}`;
+}
+
+/** Held while a recording is alive: the next start knows which drafts have no owner. */
+function lockDraft(id: string): () => void {
+  let release = () => {};
+  void navigator.locks?.request(`west-recording:${id}`, () => new Promise<void>(resolve => { release = resolve; })).catch(() => {});
+  return () => release();
+}
+
+function draftOf(current: Session): RecordingDraft {
+  return {
+    id: current.id, title: state.title, startedAt: current.startedAt.toISOString(), mimeType: current.recorder.mimeType,
+    durationSec: seconds(current), peaks: reducePeaks(current.history.levels, CLIP_PEAKS), bookmarks: state.bookmarks,
+  };
+}
+
+function onBlock(current: Session, samples: Int16Array) {
+  if (session !== current || state.paused || current.finished) return;
+  let peak = 0;
+  let sum = 0;
+  for (const sample of samples) {
+    const value = Math.abs(sample) / 32768;
+    if (value > peak) peak = value;
+    sum += value * value;
+  }
+  const loudness = Math.sqrt(sum / samples.length);
+  // Follows the noise of the room: down at once, up slowly.
+  current.noise = loudness < current.noise ? loudness : current.noise + (loudness - current.noise) * 0.004;
+  const now = performance.now();
+  const voice = loudness > Math.max(0.0015, current.noise * 2.5);
+  if (voice) current.lastVoiceAt = now;
+  if (loudness > 0.0004) current.lastSoundAt = now;
+  const speaking = now - current.lastVoiceAt < 400;
+  const silent = now - current.lastSoundAt > 6000;
+  if (speaking !== state.liveSpeaking || silent !== state.silent) updateState({ liveSpeaking: speaking, silent });
+
+  current.history.add(peak);
+  recent[recentCount % RECENT_LEVELS] = speaking ? peak : -peak;
+  recentCount++;
+  setLevel(Math.min(1, Math.sqrt(loudness) * 2.2));
+
+  if (current.live) {
+    // The audio engine can start late or stall. Silence in its place keeps the times right.
+    const missing = Math.round(seconds(current) * 16_000) - current.liveSamples - samples.length;
+    if (missing > 8000) {
+      current.live.push(new Int16Array(missing));
+      current.liveSamples += missing;
+    }
+    current.live.push(samples);
+    current.liveSamples += samples.length;
+  }
+}
+
+function newRecorder(stream: MediaStream): MediaRecorder {
+  const mimeType = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4']
+    .find(type => MediaRecorder.isTypeSupported(type));
+  try {
+    return new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 64_000 });
+  } catch {
+    return new MediaRecorder(stream);
+  }
+}
+
+async function open(options: RecordingOptions, title?: string): Promise<void> {
+  const source = await openCaptureSource(options.mode, options.deviceId);
+  try {
+    const recorder = newRecorder(source.stream);
+    const startedAt = new Date();
+    const id = crypto.randomUUID();
+    const now = performance.now();
+    const current: Session = {
+      id, options, startedAt, source, recorder, tap: null, live: null, parts: [], history: new LevelHistory(),
+      recordedMs: 0, runningSince: now, liveSamples: 0, noise: 0.01, lastVoiceAt: -Infinity, lastSoundAt: now,
+      finished: false, resume: false, releaseLock: lockDraft(id),
+    };
+    recorder.ondataavailable = event => {
+      if (event.data.size === 0 || current.finished) return;
+      current.parts.push(event.data);
+      // A failure here does not touch the recording: it only loses its safety copy.
+      void saveRecordingPart(draftOf(current), current.parts.length, event.data).catch(() => {});
+    };
+    recorder.onstop = () => finish(current);
+    recorder.onerror = () => {
+      toast.error('Se interrumpió la captura de audio. Se guardó lo grabado.');
+      stop(current);
+    };
+    for (const track of source.tracks) {
+      track.addEventListener('ended', () => {
+        if (session !== current || current.finished) return;
+        if (options.mode === 'online') {
+          toast('Dejaste de compartir el audio. La clase quedó guardada.');
+        } else {
+          current.resume = true;
+        }
+        stop(current);
+      });
+    }
+    recorder.start(PART_MS);
+    session = current;
+    recent = new Float32Array(RECENT_LEVELS);
+    recentCount = 0;
+    if (options.live && classTranscription.isReady()) {
+      current.live = classTranscription.startLive((segments, failure) => {
+        if (session === current) updateState({ live: { segments, failure } });
+      });
+    }
+    keepAwake(true);
     updateState({
-      saving: false,
-      savePending: false,
-      recentClipId: clip.id,
-      recentClipVersion: state.recentClipVersion + 1,
+      starting: false, reconnecting: false, recording: true, paused: false, saving: false, elapsedSec: 0,
+      liveSpeaking: false, silent: false, bookmarks: [], mode: options.mode, title: title ?? nameFor(startedAt, options.timeFormat),
+      live: current.live ? { segments: [], failure: null } : null,
     });
-    toast.success('Grabación guardada en Grabadora');
+    current.timer = window.setInterval(() => tick(current), 500);
+    openCaptureTap(source.stream, samples => onBlock(current, samples)).then(tap => {
+      if (current.finished) tap.close();
+      else current.tap = tap;
+    }).catch(() => {
+      // No meter and no live text, but the recording goes on.
+      current.live?.cancel();
+      current.live = null;
+      if (session === current && state.live) updateState({ live: null });
+    });
+  } catch (error) {
+    source.close();
+    throw error;
+  }
+}
+
+function tick(current: Session) {
+  if (session !== current || state.paused || state.saving) return;
+  const elapsedSec = Math.floor(seconds(current));
+  if (elapsedSec !== state.elapsedSec) updateState({ elapsedSec });
+  if (elapsedSec >= current.options.maxHours * 3600) {
+    toast(`La grabación llegó a ${current.options.maxHours} h y se guardó.`);
+    stop(current);
+  }
+}
+
+function stop(current: Session) {
+  if (session !== current || state.saving) return;
+  stopClock(current);
+  window.clearInterval(current.timer);
+  updateState({ saving: true });
+  // The last part can take a moment. It never holds the recording forever.
+  current.watchdog = window.setTimeout(() => finish(current), 2500);
+  try {
+    if (current.recorder.state !== 'inactive') current.recorder.stop();
+  } catch {
+    finish(current);
+  }
+}
+
+function finish(current: Session) {
+  if (current.finished) return;
+  if (session === current && !state.saving) stopClock(current);
+  current.finished = true;
+  window.clearTimeout(current.watchdog);
+  window.clearInterval(current.timer);
+  current.source.close();
+  current.tap?.close();
+  setLevel(0);
+  const draft = draftOf(current);
+  const audio = new Blob(current.parts, { type: current.recorder.mimeType || 'audio/webm' });
+  session = null;
+  keepAwake(false);
+  updateState({ recording: false, paused: false, saving: audio.size > 0, elapsedSec: 0, liveSpeaking: false, silent: false, bookmarks: [], live: null });
+
+  if (audio.size === 0) {
+    current.live?.cancel();
+    current.releaseLock();
+    toast.error('No se capturó audio. Revisa el micrófono seleccionado.');
+    return;
+  }
+  const clip: VoiceClipMeta = {
+    id: 'voice-' + current.id, title: draft.title, createdAt: draft.startedAt, durationSec: Math.max(1, Math.round(draft.durationSec)),
+    waveformPeaks: draft.peaks, waveformVersion: 2, bookmarks: draft.bookmarks,
+  };
+  const live = current.live;
+  pendingSave = {
+    clip, audio,
+    after: () => {
+      void deleteRecordingDraft(current.id).catch(() => {}).then(current.releaseLock);
+      void finishTranscript(clip, live, current.options.auto);
+    },
+  };
+  void savePending();
+  if (current.resume) void reconnect(current.options, draft.title);
+}
+
+/** The live text ends a few seconds after the audio, when the clip already exists. */
+async function finishTranscript(clip: VoiceClipMeta, live: LiveTranscription | null, auto: boolean) {
+  if (live) {
+    const { segments, untilSec, complete } = await live.finish();
+    if (segments.length > 0) {
+      await saveVoiceTranscript(clip.id, segments, {
+        untilSec: complete ? clip.durationSec : untilSec, complete, engine: `en-vivo:${classTranscription.snapshot().model}`,
+      }).catch(() => {});
+    }
+    if (complete) return;
+  }
+  if (auto && classTranscription.isReady()) classTranscription.transcribe(clip.id);
+}
+
+async function savePending() {
+  if (!pendingSave) return;
+  const { clip, audio, after } = pendingSave;
+  try {
+    await saveVoiceClip(clip, audio);
+    pendingSave = null;
+    updateState({ saving: false, savePending: false, recentClipId: clip.id });
+    after(clip);
+    if (!state.studioMounted) toast.success('Grabación guardada en Grabadora');
   } catch {
     updateState({ saving: false, savePending: true });
     toast.error('No se pudo guardar la grabación. Puedes reintentar sin volver a grabar.');
   }
 }
 
-function stopTimers() {
-  if (elapsedTimer !== null) {
-    window.clearInterval(elapsedTimer);
-    elapsedTimer = null;
-  }
-  if (backgroundMeterTimer !== null) {
-    window.clearInterval(backgroundMeterTimer);
-    backgroundMeterTimer = null;
-  }
-}
-
-function releaseMediaResources() {
-  stopTimers();
-  latestLiveLevel = 0;
-  notifyLevel(0, false);
-  if (stopWatchdog !== null) {
-    window.clearTimeout(stopWatchdog);
-    stopWatchdog = null;
-  }
-  if (mediaRec) {
-    mediaRec.ondataavailable = null;
-    mediaRec.onstop = null;
-    mediaRec.onerror = null;
-  }
-  if (captureChain) {
-    captureChain.dispose();
-    captureChain = null;
-  }
-  if (rawStream) {
-    rawStream.getTracks().forEach(t => t.stop());
-    rawStream = null;
-  }
-  mediaRec = null;
-}
-
-function ensureElapsedTimer() {
-  if (elapsedTimer !== null) return;
-  elapsedTimer = window.setInterval(() => {
-    if (!state.recording || state.paused) return;
-    const nextSec = Math.floor(captureSeconds());
-    if (nextSec !== state.elapsedSec) updateState({ elapsedSec: nextSec });
-    if (nextSec >= activeMaxMinutes * 60) {
-      recorderSessionStore.stopAndSave();
+/** A headset that runs out of battery must not cost the rest of the class. */
+async function reconnect(options: RecordingOptions, title: string) {
+  wantsReconnect = true;
+  updateState({ reconnecting: true });
+  const base = title.replace(/ · parte \d+$/, '');
+  const part = Number(title.match(/ · parte (\d+)$/)?.[1] ?? 1) + 1;
+  for (let attempt = 0; attempt < 400 && wantsReconnect; attempt++) {
+    if (!state.saving && !state.savePending) {
+      try {
+        await open({ ...options, deviceId: undefined }, `${base} · parte ${part}`);
+        toast.success('La grabación sigue con otro micrófono.');
+        wantsReconnect = false;
+        return;
+      } catch { /* there is no microphone yet */ }
     }
-  }, 1000);
-}
-
-function syncBackgroundMeter() {
-  if (backgroundMeterTimer !== null) {
-    window.clearInterval(backgroundMeterTimer);
-    backgroundMeterTimer = null;
+    await new Promise(resolve => window.setTimeout(resolve, 1500));
   }
-  if (!state.recording || state.paused || state.saving || state.studioMounted || !captureChain) return;
-  backgroundMeterTimer = window.setInterval(() => {
-    if (typeof document !== 'undefined' && document.hidden) return;
-    if (!captureChain || !state.recording || state.paused || state.saving || state.studioMounted) return;
-    const frame = captureChain.sampleFrame();
-    peakHistory.shift();
-    peakHistory.push({ amp: Math.max(0.03, frame.voiceEnergy), speaking: frame.isSpeaking });
-    latestLiveLevel = frame.voiceEnergy;
-    notifyLevel(frame.voiceEnergy, frame.isSpeaking);
-    // Solo notificar a React cuando cambia el estado hablado/silencio para no re-renderizar 9 veces/s por nivel crudo.
-    if (frame.isSpeaking !== state.liveSpeaking) {
-      updateState({
-        liveDb: frame.db,
-        liveLevel: frame.voiceEnergy,
-        liveSpeaking: frame.isSpeaking,
-      });
+  updateState({ reconnecting: false });
+}
+
+let recovery: Promise<number> | null = null;
+/** Saves the recordings that a power cut or a crash left halfway. Runs once per start. */
+export function recoverRecordings(): Promise<number> {
+  recovery ??= (async () => {
+    let recovered = 0;
+    for (const draft of await loadRecordingDrafts()) {
+      if (draft.id === session?.id) continue;
+      const recover = async () => {
+        const audio = await loadRecordingDraftAudio(draft);
+        if (audio.size > 0) {
+          await saveVoiceClip({
+            id: 'voice-' + draft.id, title: `${draft.title} (recuperada)`, createdAt: draft.startedAt,
+            durationSec: Math.max(1, Math.round(draft.durationSec)), waveformPeaks: draft.peaks, waveformVersion: 2, bookmarks: draft.bookmarks,
+          }, audio);
+          recovered++;
+        }
+        await deleteRecordingDraft(draft.id);
+      };
+      if (!navigator.locks) await recover();
+      else await navigator.locks.request(`west-recording:${draft.id}`, { ifAvailable: true }, lock => (lock ? recover() : undefined));
     }
-  }, 110);
-}
-
-function waitForRecorderStop(mr: MediaRecorder) {
-  if (state.saving) return;
-  freezeCaptureClock();
-  stopTimers();
-  updateState({ saving: true });
-  stopWatchdog = window.setTimeout(() => finishRecording(mr), 1800);
-}
-
-function finishRecording(mr: MediaRecorder) {
-  if (mediaRec !== mr) return;
-  const blob = new Blob(chunks, { type: mr.mimeType || chunks[0]?.type || 'audio/webm' });
-  const finalDuration = Math.max(1, Math.round(captureSeconds()));
-  const waveformPeaks = peakHistory.map(p => Number(p.amp.toFixed(3)));
-  const bookmarks = state.bookmarks;
-  chunks = [];
-  releaseMediaResources();
-  updateState({
-    recording: false,
-    paused: false,
-    saving: blob.size > 0,
-    elapsedSec: 0,
-    liveDb: null,
-    liveLevel: 0,
-    liveSpeaking: false,
-    bookmarks: [],
+    if (recovered > 0) {
+      toast.success(recovered === 1 ? 'Se recuperó una grabación que quedó a medias.' : `Se recuperaron ${recovered} grabaciones que quedaron a medias.`);
+    }
+    return recovered;
+  })().catch(() => {
+    recovery = null;
+    return 0;
   });
+  return recovery;
+}
 
-  if (blob.size === 0) {
-    toast.error('No se capturó audio del micrófono. Revisa el dispositivo seleccionado.');
-    return;
-  }
-
-  const nowDate = new Date();
-  const time24 = `${String(nowDate.getHours()).padStart(2, '0')}:${String(nowDate.getMinutes()).padStart(2, '0')}`;
-  pendingSave = {
-    blob,
-    clip: {
-      id: 'voice-' + crypto.randomUUID(),
-      title: `Grabación ${fmtClipClock(time24, activeTimeFormat)}`,
-      createdAt: nowDate.toISOString(),
-      durationSec: finalDuration,
-      waveformPeaks,
-      bookmarks,
-    },
-  };
-  void savePendingRecording();
+function whyNotOpened(error: unknown, mode: CaptureMode): string {
+  if (error instanceof NoSystemAudioError) return 'Falta el sonido: al elegir la pantalla, activa «Compartir audio».';
+  const name = error instanceof DOMException ? error.name : '';
+  if (mode === 'online' && name === 'NotAllowedError') return 'No se eligió ninguna pantalla.';
+  if (name === 'NotAllowedError') return 'Windows o West no tienen permiso para usar el micrófono.';
+  if (name === 'NotFoundError') return 'No se encontró ningún micrófono.';
+  if (name === 'NotReadableError') return 'Otra aplicación está usando el micrófono.';
+  return 'No se pudo abrir el micrófono.';
 }
 
 export const recorderSessionStore = {
-  subscribe(fn: () => void) {
-    listeners.add(fn);
-    return () => {
-      listeners.delete(fn);
-    };
+  subscribe(listener: () => void) {
+    listeners.add(listener);
+    return () => { listeners.delete(listener); };
+  },
+  snapshot: () => state,
+
+  subscribeLevel(listener: (level: number) => void) {
+    levelListeners.add(listener);
+    return () => { levelListeners.delete(listener); };
+  },
+  getLiveLevel: () => level,
+  /** Last minute of levels, oldest first. Negative values are noise without voice. */
+  recentLevels: () => ({ values: recent, count: recentCount, secondsEach: BLOCK_SEC }),
+
+  setStudioMounted(studioMounted: boolean) {
+    if (state.studioMounted !== studioMounted) updateState({ studioMounted });
   },
 
-  subscribeLevel(fn: (level: number, speaking: boolean) => void) {
-    levelListeners.add(fn);
-    return () => {
-      levelListeners.delete(fn);
-    };
-  },
-
-  getLiveLevel(): number {
-    return state.paused ? 0 : latestLiveLevel;
-  },
-
-  snapshot(): RecorderSessionSnapshot {
-    return state;
-  },
-
-  getCaptureChain(): StudioCaptureChain | null {
-    return captureChain;
-  },
-
-  getPeakHistory(): { amp: number; speaking: boolean }[] {
-    return peakHistory;
-  },
-
-  getPeakHold(): number[] {
-    return peakHold;
-  },
-
-  pushCanvasSample(frame: StudioCaptureFrame, advanceColumn: boolean, updateMeterText: boolean) {
-    if (!state.paused) {
-      if (advanceColumn) {
-        peakHistory.shift();
-        peakHistory.push({ amp: Math.max(0.03, frame.voiceEnergy), speaking: frame.isSpeaking });
-      } else {
-        const last = peakHistory[peakHistory.length - 1];
-        if (last) {
-          last.amp = Math.max(last.amp, Math.max(0.03, frame.voiceEnergy));
-          last.speaking = last.speaking || frame.isSpeaking;
-        }
-      }
-    }
-    latestLiveLevel = state.paused ? 0 : frame.voiceEnergy;
-    if (updateMeterText) {
-      const nextDb = state.paused ? -60 : frame.db;
-      const nextSpeaking = !state.paused && frame.isSpeaking;
-      if (Math.round(nextDb ?? -999) !== Math.round(state.liveDb ?? -999) || nextSpeaking !== state.liveSpeaking) {
-        updateState({
-          liveDb: nextDb,
-          liveLevel: latestLiveLevel,
-          liveSpeaking: nextSpeaking,
-        });
-      }
-    }
-  },
-
-  setStudioMounted(mounted: boolean) {
-    if (state.studioMounted === mounted) return;
-    updateState({ studioMounted: mounted });
-    syncBackgroundMeter();
-  },
-
-  async startRecording(options: {
-    deviceId?: string;
-    maxMinutes?: number;
-    timeFormat?: '12h' | '24h';
-    onDevicesChanged?: () => void;
-  }): Promise<boolean> {
+  async startRecording(options: RecordingOptions): Promise<boolean> {
     if (state.starting || state.recording || state.saving || state.savePending) return false;
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-      toast.error('Tu dispositivo no expone micrófono o grabadora de audio');
+      toast.error('Este equipo no permite grabar audio.');
       return false;
     }
-    updateState({ starting: true });
-    activeMaxMinutes = Math.max(1, Math.min(120, Number(options.maxMinutes) || 30));
-    activeTimeFormat = options.timeFormat;
-
+    wantsReconnect = false;
+    updateState({ starting: true, mode: options.mode });
     try {
-      const stream = await requestRecorderMicrophone(options.deviceId);
-      rawStream = stream;
-      options.onDevicesChanged?.();
-
-      // The meter opens asynchronously. MediaRecorder uses the microphone stream directly.
-      captureChain = createStudioCaptureChain(stream, 64);
-
-      const mimeCandidates = [
-        'audio/webm;codecs=opus',
-        'audio/webm',
-        'audio/ogg;codecs=opus',
-        'audio/mp4',
-      ];
-      const preferredMime = mimeCandidates.find(m => {
-        try { return MediaRecorder.isTypeSupported(m); } catch { return false; }
-      }) || '';
-
-      let mr: MediaRecorder;
-      try {
-        mr = preferredMime
-          ? new MediaRecorder(stream, { mimeType: preferredMime, audioBitsPerSecond: 64000 })
-          : new MediaRecorder(stream);
-      } catch {
-        try {
-          mr = preferredMime ? new MediaRecorder(stream, { mimeType: preferredMime }) : new MediaRecorder(stream);
-        } catch {
-          mr = new MediaRecorder(stream);
-        }
-      }
-
-      chunks = [];
-      peakHistory = Array.from({ length: 112 }, () => ({ amp: 0.03, speaking: false }));
-      peakHold = Array.from({ length: 64 }, () => 0);
-
-      mr.ondataavailable = ev => {
-        if (mediaRec === mr && ev.data.size > 0) chunks.push(ev.data);
-      };
-      mr.onstop = () => finishRecording(mr);
-      mr.onerror = () => {
-        if (mediaRec !== mr) return;
-        toast.error('Se interrumpió la captura del micrófono.');
-        waitForRecorderStop(mr);
-      };
-      mediaRec = mr;
-      mr.start(1000);
-      elapsedMs = 0;
-      runningSince = performance.now();
-      updateState({
-        starting: false,
-        recording: true,
-        paused: false,
-        saving: false,
-        elapsedSec: 0,
-        liveDb: -60,
-        liveLevel: 0,
-        liveSpeaking: false,
-        bookmarks: [],
-      });
-      ensureElapsedTimer();
-      syncBackgroundMeter();
+      await open(options);
       return true;
-    } catch {
-      releaseMediaResources();
-      updateState({
-        starting: false,
-        recording: false,
-        paused: false,
-        saving: false,
-        elapsedSec: 0,
-        liveDb: null,
-        liveLevel: 0,
-        liveSpeaking: false,
-      });
-      toast.error('Permiso de micrófono denegado o no disponible');
+    } catch (error) {
+      updateState({ starting: false });
+      toast.error(whyNotOpened(error, options.mode));
       return false;
     }
   },
 
   togglePause() {
-    const mr = mediaRec;
-    if (!mr || !state.recording || state.saving) return;
+    const current = session;
+    if (!current || state.saving) return;
     try {
-      if (mr.state === 'recording') {
-        mr.pause();
-        freezeCaptureClock();
-        stopTimers();
-        void captureChain?.audioCtx.suspend().catch(() => {});
-        latestLiveLevel = 0;
-        notifyLevel(0, false);
-        updateState({ paused: true, elapsedSec: Math.floor(captureSeconds()), liveDb: -60, liveLevel: 0, liveSpeaking: false });
-        syncBackgroundMeter();
-      } else if (mr.state === 'paused') {
-        mr.resume();
-        runningSince = performance.now();
-        void captureChain?.audioCtx.resume().catch(() => {});
+      if (current.recorder.state === 'recording') {
+        current.recorder.pause();
+        stopClock(current);
+        setLevel(0);
+        updateState({ paused: true, elapsedSec: Math.floor(seconds(current)), liveSpeaking: false, silent: false });
+      } else if (current.recorder.state === 'paused') {
+        current.recorder.resume();
+        current.runningSince = performance.now();
+        current.lastSoundAt = performance.now();
         updateState({ paused: false });
-        ensureElapsedTimer();
-        syncBackgroundMeter();
       }
-    } catch { /* ignore */ }
+    } catch { /* the recorder keeps the state it had */ }
+  },
+
+  rename(title: string) {
+    if (state.recording && title.trim()) updateState({ title: title.trim() });
   },
 
   addBookmark() {
-    if (!state.recording || state.saving) return;
-    const sec = Math.floor(captureSeconds());
-    const nextIdx = state.bookmarks.length + 1;
-    const bm: AudioBookmark = {
-      id: `bm-${Date.now()}-${nextIdx}`,
-      sec,
-      label: `Marca ${nextIdx}`,
-    };
-    updateState({ bookmarks: [...state.bookmarks, bm] });
-    toast.success(`Marca añadida en ${formatClock(sec)}`);
+    if (!session || state.saving) return;
+    const sec = Math.floor(seconds(session));
+    const number = state.bookmarks.length + 1;
+    updateState({ bookmarks: [...state.bookmarks, { id: `bm-${Date.now()}-${number}`, sec, label: `Marca ${number}` }] });
+    void saveRecordingPart(draftOf(session), 0).catch(() => {});
+    if (!state.studioMounted) toast.success(`Marca en ${formatClock(sec)}`);
   },
 
   stopAndSave() {
-    const mr = mediaRec;
-    if (!mr || !state.recording || state.saving) return;
-    waitForRecorderStop(mr);
-    if (mr.state !== 'inactive') {
-      try { mr.stop(); } catch { finishRecording(mr); }
-    }
+    wantsReconnect = false;
+    if (state.reconnecting) updateState({ reconnecting: false });
+    if (session) stop(session);
   },
 
   retrySave() {
     if (state.saving || !pendingSave) return;
     updateState({ saving: true });
-    return savePendingRecording();
+    return savePending();
   },
 };
+
+if (typeof window !== 'undefined' && isDesktop()) {
+  // Once West is calm, so it does not slow down the start.
+  window.setTimeout(() => void recoverRecordings(), 6000);
+}

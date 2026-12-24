@@ -1,5 +1,4 @@
-// Studio Audio DSP Capture, Adaptive VAD, Dual-Envelope Waveform Analysis,
-// Syllable/Punctuation-Weighted Word Forced Alignment, WAV 16 kHz Export & SRT Export.
+// Audio capture, timing of the transcript and subtitle export for Grabadora.
 
 export interface WordTiming {
   text: string;
@@ -25,43 +24,7 @@ export interface AudioBookmark {
   label: string;
 }
 
-export interface AlignedSegment {
-  segIdx: number;
-  startSec: number;
-  endSec: number;
-  text: string;
-  words: WordTiming[];
-}
-
-export interface ActiveWordCursor {
-  segIdx: number;
-  wordIdx: number;
-}
-
-export interface DecodedWaveformAnalysis {
-  rmsPeaks: number[];
-  maxPeaks: number[];
-  speechRegions: SpeechRegion[];
-  durationSec: number;
-}
-
-export interface StudioCaptureFrame {
-  rms: number;
-  voiceEnergy: number;
-  db: number;
-  isSpeaking: boolean;
-  spectrum: number[];
-}
-
-export interface StudioCaptureChain {
-  audioCtx: AudioContext;
-  analyser: AnalyserNode;
-  processedStream: MediaStream;
-  sampleFrame: () => StudioCaptureFrame;
-  dispose: () => void;
-}
-
-// ─── 1. SYLLABLE & PUNCTUATION-WEIGHTED WORD FORCED ALIGNMENT ───
+// ── Transcript timing ────────────────────────────────────────────────────
 const VOWEL_CLUSTER_RE = /[aeiouáéíóúüàèìòùâêîôûäëïöüy]+/gi;
 
 function estimateWordAcousticWeight(rawToken: string): { speakWeight: number; pauseAfter: number } {
@@ -84,9 +47,8 @@ function estimateWordAcousticWeight(rawToken: string): { speakWeight: number; pa
 }
 
 /**
- * Aligns every word in a TranscriptSegment to monotonic [startSec, endSec] intervals.
- * Preserves native word-level timestamps when already provided by ASR; otherwise performs
- * syllable- & punctuation-weighted acoustic forced alignment across the segment window.
+ * Time of every word of a segment. Uses the times of the recognizer when it gave them;
+ * otherwise spreads the words over the segment by syllables and punctuation.
  */
 export function alignSegmentWords(seg: TranscriptSegment): WordTiming[] {
   const start = Math.max(0, Number(seg.startSec) || 0);
@@ -146,389 +108,240 @@ export function alignSegmentWords(seg: TranscriptSegment): WordTiming[] {
   });
 }
 
-export function alignAllSegments(segments: TranscriptSegment[]): AlignedSegment[] {
-  return segments.map((seg, segIdx) => ({
-    segIdx,
-    startSec: Math.max(0, Number(seg.startSec) || 0),
-    endSec: Math.max((Number(seg.startSec) || 0) + 0.12, Number(seg.endSec) || (Number(seg.startSec) || 0) + 0.5),
-    text: seg.text,
-    words: alignSegmentWords(seg),
-  }));
+/** Position of the last item that starts at or before a time, or -1. */
+export function indexAtTime(items: readonly { startSec: number }[], sec: number): number {
+  let low = 0;
+  let high = items.length - 1;
+  let found = -1;
+  while (low <= high) {
+    const middle = (low + high) >> 1;
+    if (items[middle].startSec <= sec) {
+      found = middle;
+      low = middle + 1;
+    } else {
+      high = middle - 1;
+    }
+  }
+  return found;
 }
+
+const plain = (word: string) => word.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 
 /**
- * Finds the active segment & word for a given playback timestamp (seconds).
- * Uses lookahead tolerance so karaoke illumination feels crisp at 60fps.
+ * Text corrected by hand keeps the times of the words that did not change. The
+ * new ones share the time between their neighbours.
  */
-export function findActiveWordAtTime(
-  aligned: AlignedSegment[],
-  currentTimeSec: number,
-  isPlayingOrActive: boolean
-): ActiveWordCursor {
-  if (!isPlayingOrActive && currentTimeSec <= 0.001) {
-    return { segIdx: -1, wordIdx: -1 };
+export function retimeEditedText(segments: readonly TranscriptSegment[], text: string): TranscriptSegment[] {
+  const before = segments.flatMap(alignSegmentWords);
+  const tokens = text.trim().split(/\s+/).filter(Boolean);
+  if (tokens.length === 0 || before.length === 0) return [];
+  let head = 0;
+  while (head < tokens.length && head < before.length && plain(tokens[head]) === plain(before[head].text)) head++;
+  let tail = 0;
+  while (tail < tokens.length - head && tail < before.length - head
+    && plain(tokens[tokens.length - 1 - tail]) === plain(before[before.length - 1 - tail].text)) tail++;
+
+  const words: WordTiming[] = tokens.slice(0, head).map((token, i) => ({ ...before[i], text: token }));
+  const middle = tokens.slice(head, tokens.length - tail);
+  if (middle.length > 0) {
+    const startSec = head < before.length - tail ? before[head].startSec : before[head - 1]?.endSec ?? before[0].startSec;
+    const endSec = before[before.length - tail]?.startSec ?? before[before.length - 1].endSec;
+    words.push(...alignSegmentWords({ startSec, endSec: Math.max(startSec + 0.12, endSec), text: middle.join(' ') }));
   }
-  if (aligned.length === 0) return { segIdx: -1, wordIdx: -1 };
+  for (let i = tail; i > 0; i--) words.push({ ...before[before.length - i], text: tokens[tokens.length - i] });
 
-  // Locate segment via linear/guarded scan (transcript segments are typically < 500)
-  let segIdx = -1;
-  for (let i = 0; i < aligned.length; i++) {
-    const seg = aligned[i];
-    const nextStart = i + 1 < aligned.length ? aligned[i + 1].startSec : Infinity;
-    if (currentTimeSec >= seg.startSec - 0.12 && currentTimeSec < Math.max(seg.endSec + 0.12, nextStart - 0.02)) {
-      segIdx = i;
-      break;
-    }
-  }
-  if (segIdx === -1) {
-    // If playback passed the last segment, highlight nothing or clamp during play
-    const last = aligned[aligned.length - 1];
-    if (currentTimeSec >= last.startSec && currentTimeSec <= last.endSec + 0.5) {
-      segIdx = aligned.length - 1;
-    } else {
-      return { segIdx: -1, wordIdx: -1 };
-    }
-  }
-
-  const words = aligned[segIdx].words;
-  if (words.length === 0) return { segIdx, wordIdx: -1 };
-
-  // Binary search on word startSec
-  let lo = 0;
-  let hi = words.length - 1;
-  let wordIdx = 0;
-  while (lo <= hi) {
-    const mid = (lo + hi) >> 1;
-    if (words[mid].startSec <= currentTimeSec + 0.03) {
-      wordIdx = mid;
-      lo = mid + 1;
-    } else {
-      hi = mid - 1;
-    }
-  }
-
-  return { segIdx, wordIdx };
-}
-
-// ─── 2. REAL-TIME STUDIO WEBAUDIO DSP CAPTURE CHAIN & ADAPTIVE VAD ───
-export function createStudioCaptureChain(rawStream: MediaStream, spectrumBins = 40): StudioCaptureChain | null {
-  try {
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return null;
-
-    const audioCtx = new AudioCtx();
-    if (audioCtx.state === 'suspended') {
-      void audioCtx.resume().catch(() => {});
-    }
-    const source = audioCtx.createMediaStreamSource(rawStream);
-
-    // 85 Hz High-Pass Filter — removes desk vibration, fan rumble, and plosive sub-bass
-    const highPass = audioCtx.createBiquadFilter();
-    highPass.type = 'highpass';
-    highPass.frequency.value = 85;
-    highPass.Q.value = 0.707;
-
-    // Gentle Studio Vocal Dynamics Compressor — normalizes soft & loud passages cleanly
-    const compressor = audioCtx.createDynamicsCompressor();
-    compressor.threshold.value = -24;
-    compressor.knee.value = 18;
-    compressor.ratio.value = 3.5;
-    compressor.attack.value = 0.008;
-    compressor.release.value = 0.18;
-
-    // High-resolution 1024-FFT Analyser for waveform + voice-band VAD
-    const analyser = audioCtx.createAnalyser();
-    analyser.fftSize = 1024;
-    analyser.smoothingTimeConstant = 0.72;
-
-    const destination = audioCtx.createMediaStreamDestination();
-
-    source.connect(highPass);
-    highPass.connect(compressor);
-    compressor.connect(analyser);
-    compressor.connect(destination);
-
-    const timeData = new Float32Array(analyser.fftSize);
-    const freqData = new Uint8Array(analyser.frequencyBinCount);
-
-    // Adaptive dual-feature speech-band VAD (300–3400 Hz FFT energy + adaptive noise floor + hangover)
-    let noiseFloor = 0.010;
-    let voiceBandNoise = 0.035;
-    let lastVoiceAt = 0;
-    const HANGOVER_MS = 260;
-    const nyquist = audioCtx.sampleRate / 2;
-    const binHz = nyquist / analyser.frequencyBinCount;
-    const voiceBinStart = Math.max(1, Math.floor(300 / binHz));
-    const voiceBinEnd = Math.min(analyser.frequencyBinCount - 1, Math.ceil(3400 / binHz));
-
-    const sampleFrame = (): StudioCaptureFrame => {
-      analyser.getFloatTimeDomainData(timeData);
-      analyser.getByteFrequencyData(freqData);
-
-      let sumSq = 0;
-      let zcrCount = 0;
-      for (let i = 0; i < timeData.length; i++) {
-        const s = timeData[i];
-        sumSq += s * s;
-        if (i > 0 && ((s >= 0) !== (timeData[i - 1] >= 0))) zcrCount++;
-      }
-      const rms = Math.sqrt(sumSq / timeData.length);
-      const zcr = zcrCount / timeData.length;
-      const db = rms > 0.0004 ? Math.max(-60, Math.min(0, Math.round(20 * Math.log10(rms)))) : -60;
-
-      // Compute 300 Hz–3400 Hz speech-band energy & ratio vs full spectrum
-      let voiceSum = 0;
-      let voicePeak = 0;
-      let totalSum = 0.001;
-      const voiceBinCount = Math.max(1, voiceBinEnd - voiceBinStart + 1);
-      for (let i = 1; i < freqData.length; i++) {
-        const v = freqData[i] / 255;
-        totalSum += v;
-        if (i >= voiceBinStart && i <= voiceBinEnd) {
-          voiceSum += v;
-          if (v > voicePeak) voicePeak = v;
-        }
-      }
-      const voiceBandMean = voiceSum / voiceBinCount;
-      const voiceBandRatio = voiceSum / totalSum;
-
-      // Speech-weighted normalized energy for smooth visual meter
-      const speechCombined = Math.max(rms * 3.8, voiceBandMean * 1.15);
-      const voiceEnergy = Math.min(1, Math.pow(speechCombined, 0.78));
-
-      // Adaptive noise floor tracking (only adapts during silence so voice never raises the floor)
-      const rmsThreshold = Math.max(0.011, noiseFloor * 2.15);
-      const bandThreshold = Math.max(0.055, voiceBandNoise * 2.0);
-      const instantSpeech =
-        (rms > rmsThreshold || voiceBandMean > bandThreshold) &&
-        voiceBandRatio > 0.36 &&
-        voicePeak > 0.08 &&
-        zcr < 0.36;
-      const now = performance.now();
-
-      if (instantSpeech) {
-        lastVoiceAt = now;
-      } else {
-        noiseFloor = noiseFloor * 0.965 + Math.min(rms, 0.04) * 0.035;
-        voiceBandNoise = voiceBandNoise * 0.965 + Math.min(voiceBandMean, 0.09) * 0.035;
-      }
-
-      const isSpeaking = instantSpeech || (now - lastVoiceAt < HANGOVER_MS && rms > noiseFloor * 1.25);
-
-      // Logarithmic speech-focused frequency spectrum (120 Hz .. 7200 Hz)
-      const spectrum: number[] = new Array(spectrumBins);
-      const minHz = 120;
-      const maxHz = Math.min(nyquist * 0.92, 7200);
-      const logMin = Math.log(minHz);
-      const logSpan = Math.log(maxHz) - logMin;
-      for (let i = 0; i < spectrumBins; i++) {
-        const hz0 = Math.exp(logMin + (i / spectrumBins) * logSpan);
-        const hz1 = Math.exp(logMin + ((i + 1) / spectrumBins) * logSpan);
-        const b0 = Math.max(1, Math.min(freqData.length - 1, Math.floor(hz0 / binHz)));
-        const b1 = Math.max(b0, Math.min(freqData.length - 1, Math.ceil(hz1 / binHz)));
-        let acc = 0;
-        for (let b = b0; b <= b1; b++) acc += freqData[b];
-        spectrum[i] = acc / ((b1 - b0 + 1) * 255);
-      }
-
-      return { rms, voiceEnergy, db, isSpeaking, spectrum };
-    };
-
-    const dispose = () => {
-      try { source.disconnect(); } catch {}
-      try { highPass.disconnect(); } catch {}
-      try { compressor.disconnect(); } catch {}
-      try { analyser.disconnect(); } catch {}
-      void audioCtx.close().catch(() => {});
-    };
-
-    // Prefer processed studio stream if it has an active audio track; fall back safely to rawStream
-    const processedStream =
-      destination.stream && destination.stream.getAudioTracks().length > 0
-        ? destination.stream
-        : rawStream;
-
-    return { audioCtx, analyser, processedStream, sampleFrame, dispose };
-  } catch {
-    return null;
-  }
-}
-
-// ─── 3. OFFLINE DUAL-ENVELOPE WAVEFORM & SPEECH REGION DETECTOR ───
-export function analyzeDecodedBuffer(audioBuffer: AudioBuffer, barCount = 112): DecodedWaveformAnalysis {
-  const ch = audioBuffer.getChannelData(0);
-  const durationSec = Math.max(0.1, audioBuffer.duration || ch.length / Math.max(1, audioBuffer.sampleRate));
-  const step = Math.max(1, Math.floor(ch.length / barCount));
-
-  const rawRms: number[] = [];
-  const rawMax: number[] = [];
-  let globalMaxRms = 0.008;
-  let globalMaxPeak = 0.01;
-
-  for (let i = 0; i < barCount; i++) {
-    const start = i * step;
-    const end = Math.min(ch.length, start + step);
-    const stride = Math.max(1, Math.floor((end - start) / 96));
-    let sumSq = 0;
-    let peak = 0;
-    let count = 0;
-    for (let j = start; j < end; j += stride) {
-      const s = ch[j];
-      const abs = Math.abs(s);
-      if (abs > peak) peak = abs;
-      sumSq += s * s;
-      count++;
-    }
-    const rms = Math.sqrt(sumSq / Math.max(1, count));
-    if (rms > globalMaxRms) globalMaxRms = rms;
-    if (peak > globalMaxPeak) globalMaxPeak = peak;
-    rawRms.push(rms);
-    rawMax.push(peak);
-  }
-
-  const rmsPeaks = rawRms.map(v => Number(Math.max(0.06, Math.min(1, v / globalMaxRms)).toFixed(3)));
-  const maxPeaks = rawMax.map(v => Number(Math.max(0.08, Math.min(1, v / globalMaxPeak)).toFixed(3)));
-
-  // Adaptive speech-region segmentation via 20th-percentile energy floor
-  const sortedRms = [...rawRms].sort((a, b) => a - b);
-  const floor = sortedRms[Math.floor(sortedRms.length * 0.2)] || 0.005;
-  const speechThresh = Math.max(floor * 2.1, globalMaxRms * 0.16);
-  const barSec = durationSec / barCount;
-
-  const rawRegions: SpeechRegion[] = [];
-  let regStart: number | null = null;
-  for (let i = 0; i < barCount; i++) {
-    const active = rawRms[i] >= speechThresh;
-    if (active && regStart === null) {
-      regStart = i * barSec;
-    } else if (!active && regStart !== null) {
-      rawRegions.push({ startSec: regStart, endSec: i * barSec });
-      regStart = null;
-    }
-  }
-  if (regStart !== null) {
-    rawRegions.push({ startSec: regStart, endSec: durationSec });
-  }
-
-  // Merge adjacent speech regions separated by short natural pauses (< 0.48s)
-  const speechRegions: SpeechRegion[] = [];
-  for (const r of rawRegions) {
-    const prev = speechRegions[speechRegions.length - 1];
-    if (prev && r.startSec - prev.endSec < 0.48) {
-      prev.endSec = r.endSec;
-    } else {
-      speechRegions.push({
-        startSec: Number(r.startSec.toFixed(2)),
-        endSec: Number(r.endSec.toFixed(2)),
+  const sentences: TranscriptSegment[] = [];
+  let current: WordTiming[] = [];
+  for (const word of words) {
+    current.push(word);
+    if (/[.!?…]["'»”)]*$/.test(word.text) || word === words[words.length - 1]) {
+      sentences.push({
+        startSec: current[0].startSec,
+        endSec: current[current.length - 1].endSec,
+        text: current.map(item => item.text).join(' '),
+        words: current,
       });
+      current = [];
     }
   }
-
-  return {
-    rmsPeaks,
-    maxPeaks,
-    speechRegions: speechRegions.filter(r => r.endSec - r.startSec >= 0.16),
-    durationSec,
-  };
+  return sentences;
 }
 
-// ─── 4. 16 kHz MONO PCM WAV ENCODER & SRT SUBTITLE EXPORT ───
-export function encodeWav16kMono(audioBuffer: AudioBuffer): Blob {
-  const targetRate = 16000;
-  const src = audioBuffer.getChannelData(0);
-  const srcRate = audioBuffer.sampleRate;
-  const ratio = srcRate / targetRate;
-  const outLength = Math.max(1, Math.floor(src.length / ratio));
-  const pcm = new Int16Array(outLength);
+export interface TranscriptBlock {
+  startSec: number;
+  /** First sentence of the block and how many it has. */
+  first: number;
+  count: number;
+}
 
-  for (let i = 0; i < outLength; i++) {
-    const srcPos = i * ratio;
-    const idx = Math.floor(srcPos);
-    const frac = srcPos - idx;
-    const s0 = src[idx] ?? 0;
-    const s1 = src[Math.min(src.length - 1, idx + 1)] ?? s0;
-    const sample = Math.max(-1, Math.min(1, s0 + (s1 - s0) * frac));
-    pcm[i] = sample < 0 ? Math.round(sample * 0x8000) : Math.round(sample * 0x7fff);
-  }
+/** Sentences to paragraphs: a long pause, half a minute or a full paragraph start a new one. */
+export function groupIntoBlocks(segments: readonly TranscriptSegment[]): TranscriptBlock[] {
+  const blocks: TranscriptBlock[] = [];
+  let length = 0;
+  segments.forEach((segment, index) => {
+    const block = blocks[blocks.length - 1];
+    const pause = index > 0 ? segment.startSec - segments[index - 1].endSec : 0;
+    if (block && pause < 2.5 && segment.startSec - block.startSec < 32 && length + segment.text.length < 520) {
+      block.count++;
+      length += segment.text.length;
+    } else {
+      blocks.push({ startSec: segment.startSec, first: index, count: 1 });
+      length = segment.text.length;
+    }
+  });
+  return blocks;
+}
 
-  const dataBytes = pcm.length * 2;
-  const buf = new ArrayBuffer(44 + dataBytes);
-  const view = new DataView(buf);
-
-  const writeAscii = (offset: number, str: string) => {
-    for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
-  };
-
-  writeAscii(0, 'RIFF');
-  view.setUint32(4, 36 + dataBytes, true);
-  writeAscii(8, 'WAVE');
-  writeAscii(12, 'fmt ');
-  view.setUint32(16, 16, true); // PCM chunk size
-  view.setUint16(20, 1, true); // AudioFormat = PCM
-  view.setUint16(22, 1, true); // NumChannels = 1 (mono)
-  view.setUint32(24, targetRate, true);
-  view.setUint32(28, targetRate * 2, true); // ByteRate
-  view.setUint16(32, 2, true); // BlockAlign
-  view.setUint16(34, 16, true); // BitsPerSample
-  writeAscii(36, 'data');
-  view.setUint32(40, dataBytes, true);
-
-  let offset = 44;
-  for (let i = 0; i < pcm.length; i++) {
-    view.setInt16(offset, pcm[i], true);
-    offset += 2;
-  }
-
-  return new Blob([buf], { type: 'audio/wav' });
+export function formatClock(sec: number): string {
+  const safe = Math.max(0, Math.floor(Number.isFinite(sec) ? sec : 0));
+  const pair = (value: number) => String(value).padStart(2, '0');
+  const hours = Math.floor(safe / 3600);
+  return `${hours ? hours + ':' : ''}${pair(Math.floor((safe % 3600) / 60))}:${pair(safe % 60)}`;
 }
 
 function formatSrtTimestamp(sec: number): string {
-  const safe = Math.max(0, Number.isFinite(sec) ? sec : 0);
-  const hours = Math.floor(safe / 3600);
-  const mins = Math.floor((safe % 3600) / 60);
-  const secs = Math.floor(safe % 60);
-  const ms = Math.round((safe - Math.floor(safe)) * 1000) % 1000;
-  return `${String(hours).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')},${String(ms).padStart(3, '0')}`;
+  const total = Math.max(0, Math.round((Number.isFinite(sec) ? sec : 0) * 1000));
+  const pair = (value: number, size = 2) => String(Math.floor(value)).padStart(size, '0');
+  return `${pair(total / 3_600_000)}:${pair((total / 60_000) % 60)}:${pair((total / 1000) % 60)},${pair(total % 1000, 3)}`;
 }
 
-export function exportTranscriptSrt(segments: TranscriptSegment[]): string {
-  return segments
-    .map((seg, idx) => {
-      const start = formatSrtTimestamp(seg.startSec);
-      const end = formatSrtTimestamp(Math.max(seg.startSec + 0.5, seg.endSec));
-      return `${idx + 1}\n${start} --> ${end}\n${seg.text.trim()}\n`;
-    })
-    .join('\n');
+/** Subtitles of two lines at most: 84 characters or 7 seconds. */
+export function exportTranscriptSrt(segments: readonly TranscriptSegment[]): string {
+  const cues: WordTiming[][] = [];
+  for (const segment of segments) {
+    let cue: WordTiming[] = [];
+    let length = 0;
+    for (const word of alignSegmentWords(segment)) {
+      if (cue.length > 0 && (length + word.text.length > 83 || word.endSec - cue[0].startSec > 7)) {
+        cues.push(cue);
+        cue = [];
+        length = 0;
+      }
+      cue.push(word);
+      length += word.text.length + 1;
+    }
+    if (cue.length > 0) cues.push(cue);
+  }
+  return cues.map((cue, index) => {
+    const next = cues[index + 1]?.[0].startSec ?? Infinity;
+    const end = Math.min(next, Math.max(cue[0].startSec + 0.8, cue[cue.length - 1].endSec));
+    return `${index + 1}\n${formatSrtTimestamp(cue[0].startSec)} --> ${formatSrtTimestamp(end)}\n${cue.map(word => word.text).join(' ')}\n`;
+  }).join('\n');
 }
-export async function requestRecorderMicrophone(deviceId?: string): Promise<MediaStream> {
+
+// ── Waveform ─────────────────────────────────────────────────────────────
+
+/** Reduces a list of levels keeping the loudest of each group. */
+export function reducePeaks(levels: readonly number[], count: number): number[] {
+  if (levels.length <= count) return [...levels];
+  return Array.from({ length: count }, (_, i) => {
+    let peak = 0;
+    const end = Math.floor(((i + 1) * levels.length) / count);
+    for (let j = Math.floor((i * levels.length) / count); j < end; j++) if (levels[j] > peak) peak = levels[j];
+    return peak;
+  });
+}
+
+export function peaksOfBuffer(buffer: AudioBuffer, count: number): number[] {
+  const samples = buffer.getChannelData(0);
+  const step = Math.max(1, Math.floor(samples.length / count));
+  return Array.from({ length: Math.min(count, samples.length) }, (_, i) => {
+    let peak = 0;
+    for (let j = i * step; j < Math.min(samples.length, (i + 1) * step); j += 4) peak = Math.max(peak, Math.abs(samples[j]));
+    return Number(peak.toFixed(3));
+  });
+}
+
+// ── Microphone and computer sound ────────────────────────────────────────
+
+/** aula: someone far away. nota: your own voice. online: the computer and you. */
+export type CaptureMode = 'aula' | 'nota' | 'online';
+
+export async function requestRecorderMicrophone(deviceId?: string, mode: CaptureMode = 'nota'): Promise<MediaStream> {
+  // The cleaning filters of a call treat a teacher at the back of the room as noise and erase them.
+  const clean = mode === 'nota';
   try {
     return await navigator.mediaDevices.getUserMedia({
       audio: {
-        echoCancellation: true,
-        noiseSuppression: true,
+        echoCancellation: clean || mode === 'online',
+        noiseSuppression: clean,
         autoGainControl: true,
         channelCount: { ideal: 1 },
         ...(deviceId && deviceId !== 'default' ? { deviceId: { ideal: deviceId } } : {}),
       },
     });
   } catch (error) {
-    if (error instanceof DOMException && (error.name === 'NotAllowedError' || error.name === 'SecurityError')) {
-      throw error;
-    }
+    if (error instanceof DOMException && (error.name === 'NotAllowedError' || error.name === 'SecurityError')) throw error;
     return navigator.mediaDevices.getUserMedia({ audio: true });
   }
 }
 
-export function recorderBlobToDataUrl(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(reader.error);
-    reader.onload = () => {
-      if (typeof reader.result === 'string' && reader.result) resolve(reader.result);
-      else reject(new Error('El audio grabado quedó vacío.'));
-    };
-    reader.readAsDataURL(blob);
-  });
+export interface CaptureSource {
+  /** What gets recorded. */
+  stream: MediaStream;
+  /** The devices behind it. */
+  tracks: MediaStreamTrack[];
+  close: () => void;
+}
+
+export class NoSystemAudioError extends Error {}
+
+export async function openCaptureSource(mode: CaptureMode, deviceId?: string): Promise<CaptureSource> {
+  if (mode !== 'online') {
+    const stream = await requestRecorderMicrophone(deviceId, mode);
+    const tracks = stream.getAudioTracks();
+    return { stream, tracks, close: () => stream.getTracks().forEach(track => track.stop()) };
+  }
+  const screen = await navigator.mediaDevices.getDisplayMedia({
+    video: { frameRate: 1 },
+    audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+    systemAudio: 'include',
+  } as DisplayMediaStreamOptions);
+  const sound = screen.getAudioTracks();
+  if (sound.length === 0) {
+    screen.getTracks().forEach(track => track.stop());
+    throw new NoSystemAudioError();
+  }
+  // Without a microphone the class is still recorded.
+  const microphone = await requestRecorderMicrophone(deviceId, mode).catch(() => null);
+  const context = new AudioContext();
+  const mix = context.createMediaStreamDestination();
+  for (const stream of [new MediaStream(sound), microphone]) {
+    if (stream) context.createMediaStreamSource(stream).connect(mix);
+  }
+  // Windows sometimes never starts the mixer. The class alone is better than silence.
+  const mixing = context.state === 'running' || await Promise.race([
+    context.resume().then(() => true),
+    new Promise<boolean>(resolve => window.setTimeout(resolve, 1500, false)),
+  ]).catch(() => false);
+  return {
+    stream: mixing ? mix.stream : new MediaStream(sound),
+    tracks: sound,
+    close: () => {
+      for (const stream of [screen, microphone]) stream?.getTracks().forEach(track => track.stop());
+      void context.close().catch(() => {});
+    },
+  };
+}
+
+export interface CaptureTap { close: () => void }
+
+/**
+ * Listens to what is being recorded in blocks of 100 ms at 16 kHz, for the
+ * meter and the live transcript. The recording never depends on it: Windows
+ * sometimes leaves the audio engine suspended.
+ */
+export async function openCaptureTap(stream: MediaStream, onBlock: (samples: Int16Array) => void): Promise<CaptureTap> {
+  const context = new AudioContext({ sampleRate: 16_000, latencyHint: 'playback' });
+  try {
+    await context.audioWorklet.addModule(`${import.meta.env.BASE_URL}west-recorder-worklet.js`);
+    const tap = new AudioWorkletNode(context, 'west-recorder-tap');
+    tap.port.onmessage = event => onBlock(new Int16Array(event.data));
+    context.createMediaStreamSource(stream).connect(tap).connect(context.destination);
+    if (context.state === 'suspended') void context.resume().catch(() => {});
+  } catch (error) {
+    void context.close().catch(() => {});
+    throw error;
+  }
+  return { close: () => void context.close().catch(() => {}) };
 }

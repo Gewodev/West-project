@@ -237,7 +237,7 @@ fn in_background(command: &mut Command) -> &mut Command {
     command
 }
 
-fn worker_command(root: &Path, model: &store::Model, threads: usize, start: u64) -> Result<Command, String> {
+fn worker_command(root: &Path, model: &store::Model, threads: usize, start_ms: u64) -> Result<Command, String> {
     if !store::is_ready(root, model) {
         return Err("El motor de voz todavía no está preparado.".into());
     }
@@ -251,7 +251,7 @@ fn worker_command(root: &Path, model: &store::Model, threads: usize, start: u64)
         .arg(store::runtime_dir(root))
         .arg(root.join(model.asset.file))
         .arg(store::detector_path(root))
-        .args(["es", &threads.to_string(), &start.to_string()]);
+        .args(["es", &threads.to_string(), &start_ms.to_string()]);
     Ok(command)
 }
 
@@ -359,7 +359,7 @@ pub async fn class_asr_transcribe(
     main_only(&window)?;
     let id = checked_id(&request_id)?;
     let upload = upload_path(&id);
-    let command = worker_command(&root(&app)?, model(&model_id)?, half_the_cores(6), start_sec.max(0.0) as u64)?;
+    let command = worker_command(&root(&app)?, model(&model_id)?, half_the_cores(6), (start_sec.max(0.0) * 1000.0) as u64)?;
     let mut decoder = Command::new(crate::resolve_binary(&app, "ffmpeg")?);
     decoder
         .args(["-nostdin", "-v", "error", "-i"])
@@ -432,6 +432,45 @@ pub fn class_asr_cancel(window: tauri::WebviewWindow, request_id: String) -> Res
         }
     }
     Ok(())
+}
+
+/// Saves a copy that any phone or player opens. The format is the extension.
+#[tauri::command]
+pub async fn class_audio_export(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    request_id: String,
+    path: String,
+) -> Result<(), String> {
+    main_only(&window)?;
+    let upload = upload_path(&checked_id(&request_id)?);
+    let target = PathBuf::from(path);
+    let extension = target.extension().and_then(|e| e.to_str()).unwrap_or_default().to_lowercase();
+    let encoding: &[&str] = match extension.as_str() {
+        "m4a" => &["-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart"],
+        "wav" => &["-c:a", "pcm_s16le"],
+        _ => return Err("Formato de audio no admitido.".into()),
+    };
+    let mut encoder = Command::new(crate::resolve_binary(&app, "ffmpeg")?);
+    encoder
+        .args(["-nostdin", "-v", "error", "-y", "-i"])
+        .arg(&upload)
+        .arg("-vn")
+        .args(encoding)
+        .arg(&target)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let saved = tokio::task::spawn_blocking(move || in_background(&mut encoder).status().is_ok_and(|status| status.success()))
+        .await
+        .unwrap_or(false);
+    let _ = std::fs::remove_file(upload);
+    if saved {
+        Ok(())
+    } else {
+        let _ = std::fs::remove_file(target);
+        Err("No se pudo guardar el audio en ese lugar.".into())
+    }
 }
 
 /// Windows must not go to sleep in the middle of a class. The screen may.

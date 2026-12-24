@@ -486,7 +486,7 @@ fn emit(value: Value) {
 }
 
 fn work(args: &[std::ffi::OsString]) -> Result<(), String> {
-    let [runtime, model, vad, language, threads, start] = args else {
+    let [runtime, model, vad, language, threads, start_ms] = args else {
         return Err("Argumentos del motor de voz no válidos.".into());
     };
     let number = |value: &std::ffi::OsString| value.to_str().and_then(|v| v.parse::<usize>().ok()).unwrap_or(0);
@@ -503,7 +503,7 @@ fn work(args: &[std::ffi::OsString]) -> Result<(), String> {
     let mut input = std::io::stdin().lock();
     let mut samples: Vec<f32> = Vec::with_capacity(RATE * 40);
     // An interrupted class continues where its last piece ended.
-    let mut first_sample = number(start) * RATE;
+    let mut first_sample = number(start_ms) * RATE / 1000;
     std::io::copy(&mut input.by_ref().take(first_sample as u64 * 2), &mut std::io::sink())
         .map_err(|_| "Se interrumpió la lectura del audio.".to_string())?;
     let mut reported = first_sample;
