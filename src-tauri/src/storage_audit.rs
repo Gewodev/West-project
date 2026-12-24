@@ -86,7 +86,7 @@ fn classify_rel_path(rel: &Path) -> &'static str {
     if first == "temp_files" || first == "tmp" || first == "cache" || first == "logs" {
         return "temp_files";
     }
-    if first == "models" || first == "asr" || first == "whisper" || first == "whisper-models" {
+    if first == "models" || first == "asr" || first == "asr-clases" || first == "whisper" || first == "whisper-models" {
         return "models";
     }
     if first == "ebwebview" {

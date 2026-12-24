@@ -1,6 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod local_asr;
-mod whisper_asr;
+mod class_asr;
 mod native_notifications;
 mod charvis_stream;
 mod music_network;
@@ -1356,6 +1356,7 @@ fn capture_window_snapshot(window: tauri::WebviewWindow) -> Result<String, Strin
 
 fn main() {
     if std::env::args().nth(1).as_deref()==Some("--apheka-asr-worker"){local_asr::worker_main();return;}
+    if std::env::args().nth(1).as_deref()==Some(class_asr::worker::FLAG){class_asr::worker::main();return;}
     if std::env::args().any(|arg| arg == "--mcp") { mcp::stdio_main(); return; }
     let context=tauri::generate_context!();
     // Only the installed product owns the real Windows identity and data migration.
@@ -1479,7 +1480,9 @@ fn main() {
             media_controls::media_controls_update, media_controls::media_controls_clear,
             app_update::update_state, app_update::relaunch_app, app_update::apply_update, app_update::check_github_release, app_update::download_and_apply_release,
             asr_setup::asr_status, asr_setup::asr_prepare,
-            whisper_asr::whisper_asr_status, whisper_asr::whisper_asr_prepare, whisper_asr::whisper_local_transcribe, whisper_asr::whisper_asr_cancel,
+            class_asr::class_asr_status, class_asr::class_asr_prepare, class_asr::class_asr_remove, class_asr::class_asr_upload,
+            class_asr::class_asr_transcribe, class_asr::class_asr_live_start, class_asr::class_asr_live_push, class_asr::class_asr_live_finish,
+            class_asr::class_asr_cancel, class_asr::class_keep_awake,
             west_ai::west_ai_parse_schedule_image, west_ai::west_ai_plan_voice_actions, west_ai::west_ai_plan_voice_audio, west_ai::west_ai_transcribe_voice,
             rendering::graphics_status, rendering::graphics_set_mode,
             storage_audit::inspect_storage_usage, storage_audit::clean_app_storage,
@@ -1504,6 +1507,7 @@ fn main() {
                 // Clean up SMTC media session so no stale "unknown application" player remains
                 let _ = media_controls::media_controls_clear(window.app_handle().clone());
                 local_asr::stop_all();
+                class_asr::stop_all();
                 let mut children:Vec<_>=window.state::<DownloadState>().active.lock().map(|mut active|active.drain().map(|(_,child)|child).collect()).unwrap_or_default();
                 for child in &mut children {stop_download_child(child); }
                 for (label,auxiliary) in window.app_handle().webview_windows() {
