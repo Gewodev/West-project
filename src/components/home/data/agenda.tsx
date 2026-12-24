@@ -31,6 +31,8 @@ export interface AgendaSlot {
   color: string;
   sub?: string;
   courseId?: string;
+  /** Picture the person set for the block in the schedule editor. */
+  coverImage?: string;
   kind: 'class' | 'event' | 'session';
 }
 export interface Agenda {
@@ -151,7 +153,8 @@ export function AgendaProvider({ children }: { children: ReactNode }) {
       const course = courses.find(item => item.id === block.courseId);
       return [{
         id: block.id, title: block.title, start: block.startTime, end: block.endTime, startMin, endMin,
-        color: course?.color || block.color || 'var(--accent)', sub: block.room || course?.name, courseId: course?.id, kind: 'class',
+        color: course?.color || block.color || 'var(--accent)', sub: block.room || course?.name, courseId: course?.id,
+        coverImage: block.coverImage, kind: 'class',
       }];
     });
     const timed = occurrences.today.flatMap((event): AgendaSlot[] => {
