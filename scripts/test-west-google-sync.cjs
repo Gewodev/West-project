@@ -58,8 +58,9 @@ const fakeGoogle = () => {
       ];
       const sync = async during => {
         const sent = dedupeAppTasks(state).tasks;
-        const res = await syncTasksTwoWay(sent.map(t => ({ ...t, status: t.status === 'completado' ? 'completed' : t.status === 'progreso' ? 'in_progress' : 'pending' })));
+        const pending = syncTasksTwoWay(sent.map(t => ({ ...t, status: t.status === 'completado' ? 'completed' : t.status === 'progreso' ? 'in_progress' : 'pending' })));
         during?.();
+        const res = await pending;
         state = applyTasksSync(state, sent, res);
         res.commit();
         return res;
@@ -102,6 +103,8 @@ const fakeGoogle = () => {
       await sync();
       out.sentNotes = google.tasks.get('previa').notes;
 
+      out.done = dedupeAppTasks([task('a', { googleTaskId: 'x', course: 'Física' }), task('b', { googleTaskId: 'x', status: 'completado' })]).tasks.map(t => [t.id, t.status]);
+
       // Clones que dejó una versión anterior: se unen sin perder nada.
       out.clones = dedupeAppTasks([task('a', { title: 'Repaso', googleTaskId: 'x', course: 'Física', subtasks: [{ id: '1', title: 'uno', done: false }] }), task('b', { title: 'Repaso', googleTaskId: 'y' })]).tasks.map(t => [t.id, t.course, t.subtasks.length]);
       return out;
@@ -117,6 +120,7 @@ const fakeGoogle = () => {
     assert.equal(tasks.stillInGoogle, true, 'West no borra nada en Google Tasks');
     assert.equal(tasks.kept, 'Mis ideas');
     assert.equal(tasks.sentNotes, 'Mis ideas');
+    assert.deepEqual(tasks.done, [['a', 'completado']]);
     assert.deepEqual(tasks.clones, [['a', 'Física', 1]]);
     await page.close();
 

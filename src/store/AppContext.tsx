@@ -2967,14 +2967,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const deleteOldCompletedTasks = useCallback(() => {
     const twoMonthsAgo = new Date();
     twoMonthsAgo.setMonth(twoMonthsAgo.getMonth() - 2);
-    setTasks(prev => {
-      const toDelete = prev.filter(t => t.status === 'completado' && t.completedAt && new Date(t.completedAt) < twoMonthsAgo);
-      if (toDelete.length > 0) {
-        dismissGoogleItems(toDelete.map(t => t.googleTaskId));
-        setTimeout(() => addNotification(`${toDelete.length} tareas antiguas eliminadas automáticamente`, 'info'), 100);
-      }
-      return prev.filter(t => !(t.status === 'completado' && t.completedAt && new Date(t.completedAt) < twoMonthsAgo));
-    });
+    const isOld = (t: Task) => t.status === 'completado' && !!t.completedAt && new Date(t.completedAt) < twoMonthsAgo;
+    const toDelete = tasksRef.current.filter(isOld);
+    setTasks(prev => prev.some(isOld) ? prev.filter(t => !isOld(t)) : prev);
+    if (!toDelete.length) return;
+    dismissGoogleItems(toDelete.map(t => t.googleTaskId));
+    addNotification(`${toDelete.length} tareas antiguas eliminadas automáticamente`, 'info');
   }, []);
 
   const reorderTasks = useCallback((taskIds: string[]) => {

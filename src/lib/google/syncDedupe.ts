@@ -162,6 +162,7 @@ type TaskLike = {
   subtasks?: unknown[];
   files?: unknown[];
   studyTime?: number;
+  completedAt?: string;
 };
 
 function hasOwnTaskData(t: TaskLike): boolean {
@@ -186,8 +187,11 @@ function mergeTaskPair<T extends TaskLike>(a: T, b: T): T {
   const dueDate = winner.dueDate || loser.dueDate;
   const subtasks = union(winner.subtasks, loser.subtasks, item => normalizeSyncText(item?.title ?? item?.id));
   const files = union(winner.files, loser.files, item => item?.path ?? item?.url ?? item?.id ?? JSON.stringify(item));
+  // Si una de las copias ya estaba hecha, la tarea está hecha.
+  const done = winner.status !== 'completado' && loser.status === 'completado';
   return {
     ...winner,
+    ...(done ? { status: loser.status, completedAt: loser.completedAt } : {}),
     ...(googleTaskId ? { googleTaskId } : {}),
     ...(notes !== undefined ? { notes } : {}),
     ...(apuntes !== undefined ? { apuntes } : {}),

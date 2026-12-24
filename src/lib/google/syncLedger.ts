@@ -16,7 +16,7 @@ export function dismissedGoogleItems(): Set<string> {
 export function dismissGoogleItems(ids: (string | undefined)[]) {
   const added = ids.filter((id): id is string => !!id);
   if (!added.length) return;
-  try { localStorage.setItem(DISMISSED, JSON.stringify([...dismissedGoogleItems(), ...added].slice(-2500))); } catch { /* Se intentará de nuevo al borrar. */ }
+  try { localStorage.setItem(DISMISSED, JSON.stringify([...new Set([...dismissedGoogleItems(), ...added])].slice(-2500))); } catch { /* Se intentará de nuevo al borrar. */ }
 }
 
 export function googleSyncLedger(service: 'calendar' | 'tasks') {

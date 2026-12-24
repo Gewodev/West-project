@@ -64,7 +64,7 @@ async function run() {
           invoke: async (cmd, data) => {
             if (cmd === 'plugin:event|listen') { events.set(data.event, data.handler); return data.handler; }
             if (cmd === 'get_download_path') return 'C:/West Music';
-            if (cmd.startsWith('plugin:opener|')) { window.opened.push(data); return; }
+            if (cmd.startsWith('plugin:opener|') || cmd === 'open_document') { window.opened.push(data); return true; }
             if (cmd !== 'start_download') return null;
             if (['download:progress', 'download:file', 'download:complete'].some(event => !events.has(event))) {
               throw new Error('La descarga empezó antes de conectar sus eventos');

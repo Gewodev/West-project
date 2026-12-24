@@ -28,7 +28,7 @@ const base = process.env.WEST_QA_URL || 'http://127.0.0.1:1450';
       assert.ok((await dialog.boundingBox()).y + (await dialog.boundingBox()).height <= 681, name + ' cabe en la ventana');
       const before = await page.evaluate(() => window.windowCalls.filter(call => call === 'minimize').length);
       await minimize.click({ timeout: 3000 });
-      assert.equal(await page.evaluate(() => window.windowCalls.filter(call => call === 'minimize').length), before + 1);
+      await page.waitForFunction(count => window.windowCalls.filter(call => call === 'minimize').length === count, before + 1, { timeout: 10000 });
     };
     await page.getByText('Tarea de prueba').first().click();
     await usable('Detalle de tarea');
