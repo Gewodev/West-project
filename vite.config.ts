@@ -39,7 +39,7 @@ export default defineConfig(async () => ({
           "radix": ["@radix-ui/react-checkbox", "@radix-ui/react-dialog", "@radix-ui/react-dropdown-menu", "@radix-ui/react-progress", "@radix-ui/react-select", "@radix-ui/react-tabs"],
           "charts": ["recharts"],
           "markdown": ["marked", "katex"],
-          "tauri": ["@tauri-apps/api", "@tauri-apps/plugin-dialog", "@tauri-apps/plugin-fs", "@tauri-apps/plugin-http", "@tauri-apps/plugin-notification", "@tauri-apps/plugin-opener"],
+          "tauri": ["@tauri-apps/api", "@tauri-apps/plugin-dialog", "@tauri-apps/plugin-fs", "@tauri-apps/plugin-notification", "@tauri-apps/plugin-opener"],
           "anim": ["framer-motion"],
           "audio-meta": ["music-metadata-browser"],
           "storage": ["idb-keyval"],

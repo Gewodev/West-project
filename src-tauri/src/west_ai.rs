@@ -39,19 +39,20 @@ fn resolve_api_key(override_key: Option<&str>) -> Result<String, String> {
     Err("Guarda tu clave de Google Gemini en Ajustes → Conexiones → Google Gemini IA y vuelve a intentarlo.".into())
 }
 
-fn infer_image_mime_from_path(path: &Path) -> &'static str {
-    match path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|s| s.to_ascii_lowercase())
-        .as_deref()
-    {
-        Some("png") => "image/png",
-        Some("webp") => "image/webp",
-        Some("gif") => "image/gif",
-        Some("bmp") => "image/bmp",
-        Some("heic") | Some("heif") => "image/heic",
-        _ => "image/jpeg",
+/// The type comes from the content: any other file never leaves the computer.
+fn image_mime(bytes: &[u8]) -> Option<&'static str> {
+    match bytes {
+        [0x89, b'P', b'N', b'G', ..] => Some("image/png"),
+        [0xFF, 0xD8, 0xFF, ..] => Some("image/jpeg"),
+        [b'G', b'I', b'F', b'8', ..] => Some("image/gif"),
+        [b'B', b'M', ..] => Some("image/bmp"),
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => Some("image/webp"),
+        [_, _, _, _, b'f', b't', b'y', b'p', brand @ ..]
+            if [b"heic", b"heix", b"hevc", b"mif1", b"msf1"].iter().any(|known| brand.starts_with(*known)) =>
+        {
+            Some("image/heic")
+        }
+        _ => None,
     }
 }
 
@@ -426,17 +427,9 @@ pub async fn west_ai_parse_schedule_image(
         if bytes.len() > 12 * 1024 * 1024 {
             return Err("La imagen es demasiado grande. Usa una imagen menor a 12 MB.".into());
         }
-        let mime = if mime_type
-            .as_deref()
-            .map(str::trim)
-            .filter(|m| !m.is_empty())
-            .is_some()
-        {
-            fallback_mime.to_string()
-        } else {
-            infer_image_mime_from_path(path).to_string()
-        };
-        (mime, BASE64_STANDARD.encode(&bytes))
+        let mime = image_mime(&bytes)
+            .ok_or("Ese archivo no es una imagen compatible. Usa PNG, JPG, WEBP, GIF, BMP o HEIC.")?;
+        (mime.to_string(), BASE64_STANDARD.encode(&bytes))
     } else {
         let raw_b64 = image_base64.unwrap_or_default();
         if raw_b64.trim().is_empty() {

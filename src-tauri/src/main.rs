@@ -94,16 +94,11 @@ fn resolve_binary(app: &tauri::AppHandle, name: &str) -> Result<std::path::PathB
     }
     // PATH del sistema: el usuario puede tener yt-dlp/ffmpeg ya instalados
     // (winget, scoop, chocolatey, Python Scripts…) — no duplicar descargas.
-    if let Ok(out) = quiet(Command::new("where").arg(name)).output() {
-        if out.status.success() {
-            let stdout = String::from_utf8_lossy(&out.stdout);
-            if let Some(first) = stdout.lines().map(str::trim).find(|l| !l.is_empty()) {
-                let p = std::path::PathBuf::from(first);
-                if p.exists() {
-                    return Ok(p);
-                }
-            }
-        }
+    // Solo carpetas absolutas: nunca un ejecutable de la carpeta actual.
+    let path_list = std::env::var_os("PATH").unwrap_or_default();
+    for dir in std::env::split_paths(&path_list).filter(|dir| dir.is_absolute()) {
+        let found = dir.join(format!("{name}.exe"));
+        if found.is_file() { return Ok(found); }
     }
     Err(format!(
         "{} no encontrado (Windows Defender pudo eliminarlo). Buscado en {:?}, {:?}, {:?} y PATH.",
@@ -616,7 +611,7 @@ async fn start_download(
 }
 
 struct DownloadWorkspace(std::path::PathBuf);
-impl Drop for DownloadWorkspace{fn drop(&mut self){if self.0.parent()==Some(std::env::temp_dir().as_path())&&self.0.file_name().and_then(|n|n.to_str()).map(|n|n.starts_with("apheka-download-")).unwrap_or(false){let _=std::fs::remove_dir_all(&self.0);}}}
+impl Drop for DownloadWorkspace{fn drop(&mut self){if self.0.parent()==Some(std::env::temp_dir().as_path())&&self.0.file_name().and_then(|n|n.to_str()).map(|n|n.starts_with("west-download-")).unwrap_or(false){let _=std::fs::remove_dir_all(&self.0);}}}
 struct DownloadReceipt(std::path::PathBuf);
 impl Drop for DownloadReceipt{fn drop(&mut self){let _=std::fs::remove_file(&self.0);}}
 fn same_download_file(a:&std::path::Path,b:&std::path::Path)->bool{
@@ -712,6 +707,11 @@ fn get_download_path(app_handle: tauri::AppHandle) -> Result<String, String> {
 
 #[tauri::command]
 fn set_download_path(app_handle: tauri::AppHandle, path: String) -> Result<(), String> {
+    use std::path::Component;
+    let folder = std::path::Path::new(&path);
+    if !folder.is_absolute() || folder.components().any(|part| part == Component::ParentDir) {
+        return Err("Elige una carpeta de descargas válida.".into());
+    }
     let state = app_handle.state::<DownloadState>();
     let mut p = state.path.lock().map_err(|e| e.to_string())?;
     *p = path;
@@ -934,7 +934,12 @@ fn get_hardware_profile() -> HardwareProfile {
 }
 
 #[tauri::command]
-async fn export_to_zip(app_handle: tauri::AppHandle, save_path: String) -> Result<String, String> {    let state = app_handle.state::<DownloadState>();
+async fn export_to_zip(app_handle: tauri::AppHandle, save_path: String) -> Result<String, String> {
+    let target = std::path::Path::new(&save_path);
+    if !target.is_absolute() || !target.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("zip")) {
+        return Err("Guarda la copia como un archivo .zip.".into());
+    }
+    let state = app_handle.state::<DownloadState>();
     let download_dir = state.path.lock().map_err(|e| e.to_string())?.clone();
 
     let dir = std::path::Path::new(&download_dir);
@@ -988,10 +993,7 @@ struct FoundBrowser {
 // Solo se devuelven los que realmente existen — nada de listas fijas en la UI.
 #[tauri::command]
 fn detect_installed_browsers() -> Vec<FoundBrowser> {
-    let pf = std::env::var("ProgramFiles").unwrap_or_default();
-    let pfx86 = std::env::var("ProgramFiles(x86)").unwrap_or_default();
-    let lad = std::env::var("LOCALAPPDATA").unwrap_or_default();
-    let defs: &[(&str, &str, &[&str])] = &[
+    find_installed(&[
         ("chrome", "Google Chrome", &[
             "{PF}\\Google\\Chrome\\Application\\chrome.exe",
             "{PFX}\\Google\\Chrome\\Application\\chrome.exe",
@@ -1020,7 +1022,45 @@ fn detect_installed_browsers() -> Vec<FoundBrowser> {
         ("vivaldi", "Vivaldi", &[
             "{LAD}\\Vivaldi\\Application\\vivaldi.exe",
         ]),
-    ];
+    ])
+}
+
+/// Lectores de PDF instalados, con la misma detección que los navegadores.
+#[tauri::command]
+fn detect_installed_pdf_apps() -> Vec<FoundBrowser> {
+    find_installed(&[
+        ("acrobat", "Adobe Acrobat", &[
+            "{PF}\\Adobe\\Acrobat DC\\Acrobat\\Acrobat.exe",
+            "{PFX}\\Adobe\\Acrobat DC\\Acrobat\\Acrobat.exe",
+            "{PF}\\Adobe\\Adobe Acrobat\\Acrobat\\Acrobat.exe",
+        ]),
+        ("acroread", "Adobe Reader", &[
+            "{PFX}\\Adobe\\Reader 11.0\\Reader\\AcroRd32.exe",
+            "{PF}\\Adobe\\Reader 11.0\\Reader\\AcroRd32.exe",
+            "{PFX}\\Adobe\\Reader 10.0\\Reader\\AcroRd32.exe",
+        ]),
+        ("foxit", "Foxit PDF", &[
+            "{PFX}\\Foxit Software\\Foxit PDF Reader\\FoxitPDFReader.exe",
+            "{PF}\\Foxit Software\\Foxit PDF Reader\\FoxitPDFReader.exe",
+            "{PFX}\\Foxit Software\\Foxit Reader\\FoxitReader.exe",
+            "{PF}\\Foxit Software\\Foxit Reader\\FoxitReader.exe",
+        ]),
+        ("sumatra", "Sumatra PDF", &[
+            "{PF}\\SumatraPDF\\SumatraPDF.exe",
+            "{PFX}\\SumatraPDF\\SumatraPDF.exe",
+            "{LAD}\\SumatraPDF\\SumatraPDF.exe",
+        ]),
+        ("foxitLad", "Foxit PDF", &[
+            "{LAD}\\Foxit Software\\Foxit PDF Reader\\FoxitPDFReader.exe",
+            "{LAD}\\Foxit Software\\Foxit Reader\\FoxitReader.exe",
+        ]),
+    ])
+}
+
+fn find_installed(defs: &[(&str, &str, &[&str])]) -> Vec<FoundBrowser> {
+    let pf = std::env::var("ProgramFiles").unwrap_or_default();
+    let pfx86 = std::env::var("ProgramFiles(x86)").unwrap_or_default();
+    let lad = std::env::var("LOCALAPPDATA").unwrap_or_default();
     let mut out: Vec<FoundBrowser> = Vec::new();
     for (id, name, paths) in defs {
         for p in *paths {
@@ -1036,13 +1076,15 @@ fn detect_installed_browsers() -> Vec<FoundBrowser> {
 
 // Abre un URL EN UN NAVEGADOR CONCRETO (no el predeterminado del sistema).
 #[tauri::command]
-fn open_url_in_browser(exe: String, url: String) -> Result<(), String> {
+fn open_url_in_browser(window: tauri::WebviewWindow, exe: String, url: String) -> Result<(), String> {
+    if window.label() != "main" { return Err("Solo disponible en la ventana principal.".into()); }
     let target = external_open::target(&url)?;
-    let p = std::path::PathBuf::from(&exe);
-    if !p.exists() {
-        return Err("Ese navegador ya no está disponible en el sistema".into());
-    }
-    std::process::Command::new(&p)
+    // Solo se inicia un programa que West mismo detectó, nunca una ruta cualquiera.
+    let known = detect_installed_browsers().into_iter().chain(detect_installed_pdf_apps());
+    let Some(app) = known.into_iter().find(|app| app.exe.eq_ignore_ascii_case(&exe)) else {
+        return Err("Ese programa ya no está disponible en el sistema".into());
+    };
+    std::process::Command::new(&app.exe)
         .arg(&target)
         .spawn()
         .map(|_| ())
@@ -1412,7 +1454,6 @@ fn main() {
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
-        .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_notification::init())
         // Auto-actualizador: comprueba GitHub Releases, descarga el instalador
         // firmado y lo aplica en caliente conservando los datos del usuario.
@@ -1468,7 +1509,9 @@ fn main() {
             get_hardware_profile,
             export_to_zip,
             detect_installed_browsers,
+            detect_installed_pdf_apps,
             open_url_in_browser,
+            external_open::open_document,
             set_window_chrome_theme,
             capture_window_snapshot,
             workspace_pointer::restore_workspace_pointer,

@@ -7,7 +7,8 @@ import {useAppSlice} from '../../store/AppContext';
 import { openQuickReport } from '../../lib/quickReport';
 import { cleanMusicDisplayText } from '../../lib/textSanitize';
 import {open} from '@tauri-apps/plugin-dialog';
-import {openPath,revealItemInDir} from '@tauri-apps/plugin-opener';
+import {revealItemInDir} from '@tauri-apps/plugin-opener';
+import {openDocument} from '../../lib/openDocument';
 import {isTauri} from '@tauri-apps/api/core';
 import {getDownloadPath,cancelDownload} from '../../lib/musicApi';
 import toast from 'react-hot-toast';
@@ -22,7 +23,7 @@ export default function MusicDownloads(){
  const [pageIndex,setPageIndex]=useState(0);
  useEffect(()=>{let live=true;if(a.downloadPath)setPath(a.downloadPath);else if(isTauri())void getDownloadPath().then(value=>{if(live)setPath(value);}).catch(()=>{});return()=>{live=false;};},[a.downloadPath]);
  const folder=async()=>{if(!isTauri()){toast('Elige la carpeta desde la aplicación de escritorio.');return;}try{const selected=await open({directory:true,multiple:false,title:'Carpeta de descargas'});if(typeof selected==='string'){a.setDownloadPathCtx(selected);toast.success('Carpeta de destino actualizada');}}catch{toast.error('No se pudo cambiar la carpeta.');}};
- const openFolder=async()=>{if(!path){void folder();return;}if(!isTauri()){toast('Disponible en la aplicación de escritorio.');return;}try{await openPath(path);}catch{toast.error('No se pudo abrir la carpeta.');}};
+ const openFolder=async()=>{if(!path){void folder();return;}if(!isTauri()){toast('Disponible en la aplicación de escritorio.');return;}try{await openDocument(path);}catch{toast.error('No se pudo abrir la carpeta.');}};
  const rows:DownloadRow[]=[...a.downloadQueue.map(job=>({id:job.id,kind:job.format==='mp4'?'Vídeo · MP4':'Audio · '+(job.format||'mp3').toUpperCase(),title:cleanMusicDisplayText(job.title)||job.title,artist:cleanMusicDisplayText(job.artist)||job.artist,cover:job.thumbnail,pending:['queued','downloading'].includes(job.status),complete:job.status==='completed',message:job.status==='downloading'?Math.round(job.progress*100)+'%':job.status==='queued'?'En cola':job.status==='completed'?'Guardada':job.status==='cancelled'?'Cancelada':job.errorMessage||'No completada',progress:job.status==='downloading'?Math.max(0,Math.min(1,job.progress)):undefined,createdAt:Number(job.id.split('_')[1])||0,cancel:async()=>{try{if(job.status==='downloading')await cancelDownload(job.id);a.updateDownloadStatus(job.id,'cancelled');}catch{toast.error('No se pudo cancelar. Comprueba el estado de la descarga.');}},retry:()=>{a.updateDownloadStatus(job.id,'queued');}})),...jobs.map(job=>({id:job.id,kind:'Audio original',title:cleanMusicDisplayText(job.item.title)||job.item.title,artist:cleanMusicDisplayText(job.item.artist)||job.item.artist,cover:job.item.cover,pending:['queued','active','cancelling'].includes(job.status),complete:job.status==='done',cancelling:job.status==='cancelling',message:job.status==='active'?(job.total?Math.round(job.bytes/job.total*100)+'%':Math.round(job.bytes/1024/1024)+' MB'):job.status==='queued'?'En cola':job.status==='done'?'Guardada':job.status==='cancelled'?'Cancelada':job.status==='cancelling'?'Cancelando…':job.error||'No completada',progress:job.status==='active'&&job.total?job.bytes/job.total:undefined,createdAt:job.createdAt||0,cancel:()=>catalogDownloads.cancel(job.id),retry:()=>catalogDownloads.retry(job.id)}))];
  const active=rows.filter(row=>row.pending).length,history=rows.length-active,shown=rows.filter(row=>filter==='all'||(filter==='active'?row.pending:!row.pending)).sort((x,y)=>Number(y.pending)-Number(x.pending)||y.createdAt-x.createdAt);
  const lastPage=Math.max(0,Math.ceil(shown.length/DOWNLOADS_PER_PAGE)-1);
@@ -35,7 +36,7 @@ export default function MusicDownloads(){
  const openDownload = async (row: DownloadRow, file: string) => {
   const track = a.tracks.find(item => item.localAudioPath === file || item.url === file);
   if (track) { a.playTrack(track.id, true); return; }
-  try { await openPath(file); }
+  try { await openDocument(file); }
   catch {
    try { await revealItemInDir(file); }
    catch { toast.error(`No se encontró el archivo de ${row.title}.`); }

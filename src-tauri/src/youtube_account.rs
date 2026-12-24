@@ -263,7 +263,7 @@ fn load(path: &PathBuf) -> Result<Option<Session>, String> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(_) => return Err("No se pudo leer la sesión de West.".into()),
     };
-    let raw = crate::charvis_vault::open(&data)
+    let raw = crate::charvis_vault::open_session(&data)
         .map_err(|_| "La sesión no se puede abrir con esta cuenta de Windows.")?;
     serde_json::from_slice(&raw)
         .map(Some)
@@ -273,7 +273,7 @@ fn load(path: &PathBuf) -> Result<Option<Session>, String> {
 fn save(path: &PathBuf, session: &Session) -> Result<(), String> {
     let bytes = serde_json::to_vec(session).map_err(|_| "No se pudo preparar la sesión.")?;
     let encrypted =
-        crate::charvis_vault::seal(&bytes).map_err(|_| "Windows no pudo proteger la sesión.")?;
+        crate::charvis_vault::seal_session(&bytes).map_err(|_| "Windows no pudo proteger la sesión.")?;
     let parent = path.parent().ok_or("Carpeta de sesión no válida.")?;
     std::fs::create_dir_all(parent).map_err(|_| "No se pudo crear la carpeta de West.")?;
     let tmp = path.with_extension("tmp");

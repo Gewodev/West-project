@@ -1,5 +1,6 @@
 import { localPathFromUrl } from './externalTarget';
-import { openUrl, openPath } from '@tauri-apps/plugin-opener';
+import { openUrl } from '@tauri-apps/plugin-opener';
+import { openDocument, SHOWN_IN_FOLDER } from './openDocument';
 import { isTauri } from '@tauri-apps/api/core';
 
 async function saveDataUrlToTempFile(dataUrl: string, fileName: string): Promise<string | null> {
@@ -316,6 +317,7 @@ export async function resolveLocalPath(originalPath: string, fileName: string): 
 export async function openFileSmart(url: string, fileName: string, opts: OpenFileSmartOpts = {}): Promise<void> {
   const { onError, onMoved, onResolving, onResolvingDone } = opts;
   const fail = (msg: string) => { try { onError?.(msg); } catch { /* noop */ } };
+  const openNative = async (path: string) => { if (!await openDocument(path)) fail(SHOWN_IN_FOLDER); };
 
   if (!url) { fail('El archivo no tiene una ruta de apertura'); return; }
 
@@ -350,12 +352,12 @@ export async function openFileSmart(url: string, fileName: string, opts: OpenFil
       }
       if (isLocal) {
         // 1) PRIMERO verificar si el archivo EXISTE antes de pedirle a Windows que lo abra.
-        //    Si llamamos openPath sobre una ruta inexistente, el sistema lanza el diálogo
+        //    Si pedimos abrir una ruta inexistente, el sistema lanza el diálogo
         //    nativo "Windows no puede encontrar el archivo..." ANTES de que podamos actuar.
         const stats = await statSafe(url);
         if (stats && stats.isFile) {
-          try { await openPath(url); return; }
-          catch { /* archivo válido pero openPath rechazado por Windows/scope → buscarlo */ }
+          try { await openNative(url); return; }
+          catch { /* archivo válido pero rechazado por Windows → buscarlo */ }
         }
         // 2) El archivo NO existe en la ruta guardada → fue MOVIDO/renombrado → búsqueda por nombre.
         onResolving?.();
@@ -363,7 +365,7 @@ export async function openFileSmart(url: string, fileName: string, opts: OpenFil
           const resolved = await resolveLocalPath(url, fileName);
           if (resolved) {
             try {
-              await openPath(resolved);
+              await openNative(resolved);
               try { onMoved?.(resolved); } catch { /* noop */ }
               return;
             } catch { /* sigue */ }
@@ -375,7 +377,7 @@ export async function openFileSmart(url: string, fileName: string, opts: OpenFil
             const { open } = await import('@tauri-apps/plugin-dialog');
             const picked = await open({ multiple: false, title: `Re-localizar archivo: ${fileName || url.split(/[\\/]/).pop() || ''}` });
             if (typeof picked === 'string' && picked) {
-              try { await openPath(picked); rememberPath(fileName || url, picked); onMoved?.(picked); return; }
+              try { await openNative(picked); rememberPath(fileName || url, picked); onMoved?.(picked); return; }
               catch { /* sigue */ }
             }
           } catch { /* diálogo cancelado o no disponible */ }
@@ -391,7 +393,7 @@ export async function openFileSmart(url: string, fileName: string, opts: OpenFil
       // sin scope fs), descarga directa desde la webview: funciona SIEMPRE sin permisos.
       const tmp = await saveDataUrlToTempFile(url, fileName);
       if (tmp) {
-        try { await openPath(tmp); return; }
+        try { await openNative(tmp); return; }
         catch (e) { fail('No se pudo abrir el archivo con su aplicación' + tauriOpenHint(e, true)); return; }
       }
       if (downloadDataUrl(url, fileName)) return;

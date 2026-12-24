@@ -1,11 +1,9 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "West desktop capabilities",
+  "description": "Ventana principal. Fuera de la carpeta de West solo se escribe donde la persona elige con el diálogo de Windows.",
   "windows": [
-    "main",
-    "floating-timer",
-    "pdf-viewer"
+    "main"
   ],
   "permissions": [
     "core:default",
@@ -28,7 +26,6 @@
     "core:window:allow-minimize",
     "core:window:allow-toggle-maximize",
     "core:window:allow-set-theme",
-    "core:webview:allow-create-webview-window",
     "core:webview:allow-set-webview-focus",
     "core:event:default",
     "core:event:allow-emit",
@@ -47,574 +44,241 @@
         { "url": "spotify:album:*" },
         { "url": "spotify:artist:*" },
         { "url": "spotify:episode:*" },
-        { "url": "spotify:show:*" }
+        { "url": "spotify:show:*" },
+        { "url": "ms-settings:appsfeatures" }
+      ]
+    },
+    "fs:deny-default",
+    {
+      "identifier": "fs:scope",
+      "deny": [
+        { "path": "**/west-account.*" },
+        { "path": "**/west-spotify.*" },
+        { "path": "**/apheka-mcp-key.*" }
       ]
     },
     {
-      "identifier": "opener:allow-open-path",
+      "identifier": "fs:allow-read-file",
       "allow": [
-        {
-          "path": "$APPDATA/**"
-        },
-        {
-          "path": "$APPDATA"
-        },
-        {
-          "path": "$HOME/**"
-        },
-        {
-          "path": "$HOME"
-        },
-        {
-          "path": "$RESOURCE/**"
-        },
-        {
-          "path": "$RESOURCE"
-        },
-        {
-          "path": "$APPLOCALDATA/**"
-        },
-        {
-          "path": "$APPLOCALDATA"
-        },
-        {
-          "path": "C:/**"
-        },
-        {
-          "path": "C:"
-        },
-        {
-          "path": "D:/**"
-        },
-        {
-          "path": "D:"
-        },
-        {
-          "path": "**"
-        }
+        { "path": "$APPDATA" },
+        { "path": "$APPDATA/**" },
+        { "path": "$APPLOCALDATA" },
+        { "path": "$APPLOCALDATA/**" },
+        { "path": "$APPCACHE" },
+        { "path": "$APPCACHE/**" },
+        { "path": "$RESOURCE" },
+        { "path": "$RESOURCE/**" },
+        { "path": "$HOME" },
+        { "path": "$HOME/**" }
+      ],
+      "deny": [
+        { "path": "$HOME/.ssh/**" },
+        { "path": "$HOME/.aws/**" },
+        { "path": "$HOME/.azure/**" },
+        { "path": "$HOME/.config/**" },
+        { "path": "$HOME/.docker/**" },
+        { "path": "$HOME/.gnupg/**" },
+        { "path": "$HOME/.kube/**" },
+        { "path": "$HOME/.claude/**" },
+        { "path": "$HOME/.codex/**" },
+        { "path": "$HOME/.git-credentials" },
+        { "path": "$HOME/.gitconfig" },
+        { "path": "$HOME/.netrc" },
+        { "path": "$HOME/.npmrc" },
+        { "path": "$HOME/AppData/Local/1Password/**" },
+        { "path": "$HOME/AppData/Local/BraveSoftware/**" },
+        { "path": "$HOME/AppData/Local/Chromium/**" },
+        { "path": "$HOME/AppData/Local/Google/**" },
+        { "path": "$HOME/AppData/Local/Microsoft/**" },
+        { "path": "$HOME/AppData/Local/Mozilla/**" },
+        { "path": "$HOME/AppData/Local/Vivaldi/**" },
+        { "path": "$HOME/AppData/Roaming/Bitwarden*/**" },
+        { "path": "$HOME/AppData/Roaming/Claude/**" },
+        { "path": "$HOME/AppData/Roaming/Code/**" },
+        { "path": "$HOME/AppData/Roaming/Cursor/**" },
+        { "path": "$HOME/AppData/Roaming/GitHub CLI/**" },
+        { "path": "$HOME/AppData/Roaming/KeePass*/**" },
+        { "path": "$HOME/AppData/Roaming/Microsoft/**" },
+        { "path": "$HOME/AppData/Roaming/Mozilla/**" },
+        { "path": "$HOME/AppData/Roaming/Opera Software/**" },
+        { "path": "$HOME/AppData/Roaming/Telegram Desktop/**" },
+        { "path": "$HOME/AppData/Roaming/discord/**" },
+        { "path": "$HOME/AppData/Roaming/gcloud/**" }
       ]
     },
     {
-      "identifier": "http:default",
+      "identifier": "fs:allow-read-text-file",
       "allow": [
-        {
-          "url": "https://opencode.ai/zen/v1/**"
-        },
-        {
-          "url": "https://opencode.ai/**"
-        },
-        {
-          "url": "https://openrouter.ai/api/v1/**"
-        },
-        {
-          "url": "https://**"
-        }
-      ]
-    },
-    {
-      "identifier": "fs:default",
-      "allow": [
-        {
-          "path": "$APPCACHE/**"
-        },
-        {
-          "path": "$APPCACHE"
-        },
-        {
-          "path": "$APPDATA/**"
-        },
-        {
-          "path": "$APPDATA"
-        },
-        {
-          "path": "$RESOURCE/**"
-        },
-        {
-          "path": "$RESOURCE"
-        },
-        {
-          "path": "$HOME/**"
-        },
-        {
-          "path": "$HOME"
-        },
-        {
-          "path": "$APPLOCALDATA/**"
-        },
-        {
-          "path": "$APPLOCALDATA"
-        }
-      ]
-    },
-    {
-      "identifier": "fs:allow-write-text-file",
-      "allow": [
-        {
-          "path": "$APPCACHE/**"
-        },
-        {
-          "path": "$APPCACHE"
-        },
-        {
-          "path": "$APPDATA/**"
-        },
-        {
-          "path": "$APPDATA"
-        },
-        {
-          "path": "$RESOURCE/**"
-        },
-        {
-          "path": "$RESOURCE"
-        },
-        {
-          "path": "$HOME/**"
-        },
-        {
-          "path": "$HOME"
-        },
-        {
-          "path": "$APPLOCALDATA/**"
-        },
-        {
-          "path": "$APPLOCALDATA"
-        },
-        {
-          "path": "C:/**"
-        },
-        {
-          "path": "D:/**"
-        },
-        {
-          "path": "**"
-        }
-      ]
-    },
-    {
-      "identifier": "fs:allow-write-file",
-      "allow": [
-        {
-          "path": "$APPCACHE/**"
-        },
-        {
-          "path": "$APPCACHE"
-        },
-        {
-          "path": "$APPDATA/**"
-        },
-        {
-          "path": "$APPDATA"
-        },
-        {
-          "path": "$RESOURCE/**"
-        },
-        {
-          "path": "$RESOURCE"
-        },
-        {
-          "path": "$HOME/**"
-        },
-        {
-          "path": "$HOME"
-        },
-        {
-          "path": "$APPLOCALDATA/**"
-        },
-        {
-          "path": "$APPLOCALDATA"
-        },
-        {
-          "path": "C:/**"
-        },
-        {
-          "path": "D:/**"
-        },
-        {
-          "path": "**"
-        }
-      ]
-    },
-    {
-      "identifier": "fs:allow-write-text-file",
-      "allow": [
-        {
-          "path": "$APPCACHE/**"
-        },
-        {
-          "path": "$APPCACHE"
-        },
-        {
-          "path": "$APPDATA/**"
-        },
-        {
-          "path": "$APPDATA"
-        },
-        {
-          "path": "$HOME/**"
-        },
-        {
-          "path": "$HOME"
-        },
-        {
-          "path": "$APPLOCALDATA/**"
-        },
-        {
-          "path": "$APPLOCALDATA"
-        },
-        {
-          "path": "C:/**"
-        },
-        {
-          "path": "D:/**"
-        },
-        {
-          "path": "**"
-        }
-      ]
-    },
-    {
-      "identifier": "fs:allow-read",
-      "allow": [
-        {
-          "path": "$APPCACHE/**"
-        },
-        {
-          "path": "$APPCACHE"
-        },
-        {
-          "path": "$APPDATA/**"
-        },
-        {
-          "path": "$APPDATA"
-        },
-        {
-          "path": "$RESOURCE/**"
-        },
-        {
-          "path": "$RESOURCE"
-        },
-        {
-          "path": "$HOME/**"
-        },
-        {
-          "path": "$HOME"
-        },
-        {
-          "path": "$APPLOCALDATA/**"
-        },
-        {
-          "path": "$APPLOCALDATA"
-        },
-        {
-          "path": "C:/**"
-        },
-        {
-          "path": "D:/**"
-        },
-        {
-          "path": "E:/**"
-        },
-        {
-          "path": "F:/**"
-        },
-        {
-          "path": "G:/**"
-        },
-        {
-          "path": "H:/**"
-        },
-        {
-          "path": "I:/**"
-        },
-        {
-          "path": "**"
-        }
-      ]
-    },
-    {
-      "identifier": "fs:allow-write",
-      "allow": [
-        {
-          "path": "$APPCACHE/**"
-        },
-        {
-          "path": "$APPCACHE"
-        },
-        {
-          "path": "$APPDATA/**"
-        },
-        {
-          "path": "$APPDATA"
-        },
-        {
-          "path": "$HOME/**"
-        },
-        {
-          "path": "$HOME"
-        },
-        {
-          "path": "$APPLOCALDATA/**"
-        },
-        {
-          "path": "$APPLOCALDATA"
-        }
-      ]
-    },
-    {
-      "identifier": "fs:allow-exists",
-      "allow": [
-        {
-          "path": "$APPCACHE/**"
-        },
-        {
-          "path": "$APPCACHE"
-        },
-        {
-          "path": "$APPDATA/**"
-        },
-        {
-          "path": "$APPDATA"
-        },
-        {
-          "path": "$RESOURCE/**"
-        },
-        {
-          "path": "$RESOURCE"
-        },
-        {
-          "path": "$HOME/**"
-        },
-        {
-          "path": "$HOME"
-        },
-        {
-          "path": "$APPLOCALDATA/**"
-        },
-        {
-          "path": "$APPLOCALDATA"
-        },
-        {
-          "path": "C:/**"
-        },
-        {
-          "path": "D:/**"
-        },
-        {
-          "path": "E:/**"
-        },
-        {
-          "path": "F:/**"
-        },
-        {
-          "path": "G:/**"
-        },
-        {
-          "path": "H:/**"
-        },
-        {
-          "path": "I:/**"
-        },
-        {
-          "path": "**"
-        }
-      ]
-    },
-    {
-      "identifier": "fs:allow-stat",
-      "allow": [
-        {
-          "path": "$APPCACHE/**"
-        },
-        {
-          "path": "$APPCACHE"
-        },
-        {
-          "path": "$APPDATA/**"
-        },
-        {
-          "path": "$APPDATA"
-        },
-        {
-          "path": "$RESOURCE/**"
-        },
-        {
-          "path": "$RESOURCE"
-        },
-        {
-          "path": "$HOME/**"
-        },
-        {
-          "path": "$HOME"
-        },
-        {
-          "path": "$APPLOCALDATA/**"
-        },
-        {
-          "path": "$APPLOCALDATA"
-        },
-        {
-          "path": "C:/**"
-        },
-        {
-          "path": "D:/**"
-        },
-        {
-          "path": "E:/**"
-        },
-        {
-          "path": "F:/**"
-        },
-        {
-          "path": "G:/**"
-        },
-        {
-          "path": "H:/**"
-        },
-        {
-          "path": "I:/**"
-        },
-        {
-          "path": "**"
-        }
+        { "path": "$APPDATA" },
+        { "path": "$APPDATA/**" },
+        { "path": "$APPLOCALDATA" },
+        { "path": "$APPLOCALDATA/**" },
+        { "path": "$APPCACHE" },
+        { "path": "$APPCACHE/**" },
+        { "path": "$RESOURCE" },
+        { "path": "$RESOURCE/**" },
+        { "path": "$HOME" },
+        { "path": "$HOME/**" }
+      ],
+      "deny": [
+        { "path": "$HOME/.ssh/**" },
+        { "path": "$HOME/.aws/**" },
+        { "path": "$HOME/.azure/**" },
+        { "path": "$HOME/.config/**" },
+        { "path": "$HOME/.docker/**" },
+        { "path": "$HOME/.gnupg/**" },
+        { "path": "$HOME/.kube/**" },
+        { "path": "$HOME/.claude/**" },
+        { "path": "$HOME/.codex/**" },
+        { "path": "$HOME/.git-credentials" },
+        { "path": "$HOME/.gitconfig" },
+        { "path": "$HOME/.netrc" },
+        { "path": "$HOME/.npmrc" },
+        { "path": "$HOME/AppData/Local/1Password/**" },
+        { "path": "$HOME/AppData/Local/BraveSoftware/**" },
+        { "path": "$HOME/AppData/Local/Chromium/**" },
+        { "path": "$HOME/AppData/Local/Google/**" },
+        { "path": "$HOME/AppData/Local/Microsoft/**" },
+        { "path": "$HOME/AppData/Local/Mozilla/**" },
+        { "path": "$HOME/AppData/Local/Vivaldi/**" },
+        { "path": "$HOME/AppData/Roaming/Bitwarden*/**" },
+        { "path": "$HOME/AppData/Roaming/Claude/**" },
+        { "path": "$HOME/AppData/Roaming/Code/**" },
+        { "path": "$HOME/AppData/Roaming/Cursor/**" },
+        { "path": "$HOME/AppData/Roaming/GitHub CLI/**" },
+        { "path": "$HOME/AppData/Roaming/KeePass*/**" },
+        { "path": "$HOME/AppData/Roaming/Microsoft/**" },
+        { "path": "$HOME/AppData/Roaming/Mozilla/**" },
+        { "path": "$HOME/AppData/Roaming/Opera Software/**" },
+        { "path": "$HOME/AppData/Roaming/Telegram Desktop/**" },
+        { "path": "$HOME/AppData/Roaming/discord/**" },
+        { "path": "$HOME/AppData/Roaming/gcloud/**" }
       ]
     },
     {
       "identifier": "fs:allow-read-dir",
       "allow": [
-        {
-          "path": "$APPCACHE/**"
-        },
-        {
-          "path": "$APPCACHE"
-        },
-        {
-          "path": "$APPDATA/**"
-        },
-        {
-          "path": "$APPDATA"
-        },
-        {
-          "path": "$RESOURCE/**"
-        },
-        {
-          "path": "$RESOURCE"
-        },
-        {
-          "path": "$HOME/**"
-        },
-        {
-          "path": "$HOME"
-        },
-        {
-          "path": "$APPLOCALDATA/**"
-        },
-        {
-          "path": "$APPLOCALDATA"
-        },
-        {
-          "path": "C:/**"
-        },
-        {
-          "path": "D:/**"
-        },
-        {
-          "path": "E:/**"
-        },
-        {
-          "path": "F:/**"
-        },
-        {
-          "path": "G:/**"
-        },
-        {
-          "path": "H:/**"
-        },
-        {
-          "path": "I:/**"
-        },
-        {
-          "path": "**"
-        }
+        { "path": "**" }
+      ],
+      "deny": [
+        { "path": "$HOME/.ssh/**" },
+        { "path": "$HOME/.aws/**" },
+        { "path": "$HOME/.azure/**" },
+        { "path": "$HOME/.config/**" },
+        { "path": "$HOME/.docker/**" },
+        { "path": "$HOME/.gnupg/**" },
+        { "path": "$HOME/.kube/**" },
+        { "path": "$HOME/.claude/**" },
+        { "path": "$HOME/.codex/**" },
+        { "path": "$HOME/.git-credentials" },
+        { "path": "$HOME/.gitconfig" },
+        { "path": "$HOME/.netrc" },
+        { "path": "$HOME/.npmrc" },
+        { "path": "$HOME/AppData/Local/1Password/**" },
+        { "path": "$HOME/AppData/Local/BraveSoftware/**" },
+        { "path": "$HOME/AppData/Local/Chromium/**" },
+        { "path": "$HOME/AppData/Local/Google/**" },
+        { "path": "$HOME/AppData/Local/Microsoft/**" },
+        { "path": "$HOME/AppData/Local/Mozilla/**" },
+        { "path": "$HOME/AppData/Local/Vivaldi/**" },
+        { "path": "$HOME/AppData/Roaming/Bitwarden*/**" },
+        { "path": "$HOME/AppData/Roaming/Claude/**" },
+        { "path": "$HOME/AppData/Roaming/Code/**" },
+        { "path": "$HOME/AppData/Roaming/Cursor/**" },
+        { "path": "$HOME/AppData/Roaming/GitHub CLI/**" },
+        { "path": "$HOME/AppData/Roaming/KeePass*/**" },
+        { "path": "$HOME/AppData/Roaming/Microsoft/**" },
+        { "path": "$HOME/AppData/Roaming/Mozilla/**" },
+        { "path": "$HOME/AppData/Roaming/Opera Software/**" },
+        { "path": "$HOME/AppData/Roaming/Telegram Desktop/**" },
+        { "path": "$HOME/AppData/Roaming/discord/**" },
+        { "path": "$HOME/AppData/Roaming/gcloud/**" }
+      ]
+    },
+    {
+      "identifier": "fs:allow-exists",
+      "allow": [
+        { "path": "**" }
+      ]
+    },
+    {
+      "identifier": "fs:allow-stat",
+      "allow": [
+        { "path": "**" }
+      ]
+    },
+    {
+      "identifier": "fs:allow-write-file",
+      "allow": [
+        { "path": "$APPDATA" },
+        { "path": "$APPDATA/**" }
+      ],
+      "deny": [
+        { "path": "$APPDATA/[bB][iI][nN]*/**" },
+        { "path": "$APPDATA/[aA][sS][rR]*/**" },
+        { "path": "$APPDATA/[wW][hH][iI][sS][pP][eE][rR]*/**" }
+      ]
+    },
+    {
+      "identifier": "fs:allow-write-text-file",
+      "allow": [
+        { "path": "$APPDATA" },
+        { "path": "$APPDATA/**" }
+      ],
+      "deny": [
+        { "path": "$APPDATA/[bB][iI][nN]*/**" },
+        { "path": "$APPDATA/[aA][sS][rR]*/**" },
+        { "path": "$APPDATA/[wW][hH][iI][sS][pP][eE][rR]*/**" }
       ]
     },
     {
       "identifier": "fs:allow-mkdir",
       "allow": [
-        {
-          "path": "$APPCACHE/**"
-        },
-        {
-          "path": "$APPCACHE"
-        },
-        {
-          "path": "$APPDATA/**"
-        },
-        {
-          "path": "$APPDATA"
-        },
-        {
-          "path": "$HOME/**"
-        },
-        {
-          "path": "$HOME"
-        }
+        { "path": "$APPDATA" },
+        { "path": "$APPDATA/**" }
+      ],
+      "deny": [
+        { "path": "$APPDATA/[bB][iI][nN]*/**" },
+        { "path": "$APPDATA/[aA][sS][rR]*/**" },
+        { "path": "$APPDATA/[wW][hH][iI][sS][pP][eE][rR]*/**" }
       ]
     },
     {
       "identifier": "fs:allow-remove",
       "allow": [
-        {
-          "path": "$APPCACHE/**"
-        },
-        {
-          "path": "$APPCACHE"
-        },
-        {
-          "path": "$APPDATA/**"
-        },
-        {
-          "path": "$APPDATA"
-        },
-        {
-          "path": "$HOME/**"
-        },
-        {
-          "path": "$HOME"
-        }
+        { "path": "$APPDATA" },
+        { "path": "$APPDATA/**" }
+      ],
+      "deny": [
+        { "path": "$APPDATA/[bB][iI][nN]*/**" },
+        { "path": "$APPDATA/[aA][sS][rR]*/**" },
+        { "path": "$APPDATA/[wW][hH][iI][sS][pP][eE][rR]*/**" }
       ]
     },
     {
       "identifier": "fs:allow-copy-file",
       "allow": [
-        {
-          "path": "$APPCACHE/**"
-        },
-        {
-          "path": "$APPCACHE"
-        },
-        {
-          "path": "$APPDATA/**"
-        },
-        {
-          "path": "$APPDATA"
-        },
-        {
-          "path": "$HOME/**"
-        },
-        {
-          "path": "$HOME"
-        }
+        { "path": "$APPDATA" },
+        { "path": "$APPDATA/**" }
+      ],
+      "deny": [
+        { "path": "$APPDATA/[bB][iI][nN]*/**" },
+        { "path": "$APPDATA/[aA][sS][rR]*/**" },
+        { "path": "$APPDATA/[wW][hH][iI][sS][pP][eE][rR]*/**" }
       ]
     },
     {
       "identifier": "fs:allow-rename",
       "allow": [
-        {
-          "path": "$APPDATA/**"
-        }
+        { "path": "$APPDATA" },
+        { "path": "$APPDATA/**" }
+      ],
+      "deny": [
+        { "path": "$APPDATA/[bB][iI][nN]*/**" },
+        { "path": "$APPDATA/[aA][sS][rR]*/**" },
+        { "path": "$APPDATA/[wW][hH][iI][sS][pP][eE][rR]*/**" }
       ]
     },
-    "shell:default",
     "notification:default",
     "notification:allow-is-permission-granted",
     "notification:allow-request-permission",

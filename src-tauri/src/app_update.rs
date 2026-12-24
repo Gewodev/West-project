@@ -167,14 +167,14 @@ pub fn relaunch_app(app: tauri::AppHandle) {
 /// Download, verify and apply a published update.
 ///
 /// The file is only executed when its SHA-256 matches the fingerprint published
-/// in the channel, and only from an HTTPS address. The installer runs silently
+/// in the channel, and only from an official West release. The installer runs silently
 /// and updates the existing installation in place; a detached helper reopens the
 /// app when the installation finishes.
 #[tauri::command]
 pub async fn apply_update(app: tauri::AppHandle, url: String, sha256: String) -> Result<(), String> {
     let url = url.trim().to_string();
-    if !url.starts_with("https://") {
-        return Err("La actualización debe venir de una dirección segura (https).".into());
+    if !is_allowed_release_url(&url) {
+        return Err("La dirección del instalador no pertenece al canal oficial de West.".into());
     }
     let expected = sha256.trim().to_lowercase();
     if expected.len() != 64 || !expected.chars().all(|c| c.is_ascii_hexdigit()) {
@@ -221,7 +221,8 @@ pub fn is_allowed_release_url(url: &str) -> bool {
     if !trimmed.starts_with(PREFIX) {
         return false;
     }
-    if trimmed.contains("..") || trimmed.contains('?') || trimmed.contains('#') || trimmed.contains('\\') {
+    // `%2e%2e` se normaliza como `..` al pedir la URL y saldría del repositorio.
+    if trimmed.contains("..") || trimmed.contains(['?', '#', '\\', '%']) || trimmed.chars().any(char::is_control) {
         return false;
     }
     trimmed.to_ascii_lowercase().ends_with(".exe")
@@ -471,8 +472,6 @@ pub async fn download_and_apply_release(app: tauri::AppHandle, url: String) -> R
 
 /// Launch the verified installer silently and reopen the app afterwards.
 fn run_installer(installer: &std::path::Path, app: &tauri::AppHandle) -> Result<(), String> {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let executable = std::env::current_exe().map_err(|e| format!("No se pudo localizar la aplicación: {e}"))?;
     let target = executable.to_string_lossy().to_string();
     // The installer closes the running app and updates it in place; the helper
@@ -480,14 +479,10 @@ fn run_installer(installer: &std::path::Path, app: &tauri::AppHandle) -> Result<
     let helper = format!(
         "ping -n 26 127.0.0.1 >nul & start \"\" \"{target}\""
     );
-    let _ = std::process::Command::new("cmd")
-        .args(["/C", &helper])
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn();
-    let mut command = std::process::Command::new(installer);
-    command.args(["/S", "/UPDATE"]);
-    command.creation_flags(CREATE_NO_WINDOW);
-    command.spawn().map_err(|e| format!("No se pudo iniciar la actualización: {e}"))?;
+    let _ = crate::quiet(std::process::Command::new("cmd").args(["/C", &helper])).spawn();
+    crate::quiet(std::process::Command::new(installer).args(["/S", "/UPDATE"]))
+        .spawn()
+        .map_err(|e| format!("No se pudo iniciar la actualización: {e}"))?;
     let _ = app;
     Ok(())
 }
@@ -516,12 +511,6 @@ mod tests {
     }
 
     #[test]
-    fn only_secure_addresses_are_accepted() {
-        assert!(!"http://ejemplo.test/setup.exe".starts_with("https://"));
-        assert!("https://ejemplo.test/setup.exe".starts_with("https://"));
-    }
-
-    #[test]
     fn release_allowlist_accepts_only_official_github_exe() {
         assert!(is_allowed_release_url(
             "https://github.com/Gewodev/West-project/releases/download/v6.37.0/West_6.37.0_x64-setup.exe"
@@ -532,8 +521,8 @@ mod tests {
         assert!(!is_allowed_release_url(
             "https://github.com/Gewodev/West-project/releases/download/v6.37.0/script.ps1"
         ));
-        assert!(!is_allowed_release_url(
-            "https://github.com/Gewodev/West-project/releases/download/../evil.exe"
-        ));
+        for escape in ["../evil.exe", "%2e%2e/%2E%2E/%2e%2e/%2e%2e/otro/repo/releases/download/v1/x.exe", "v1/a.exe?b=.exe", "v1\\..\\x.exe", "v1/\n/x.exe"] {
+            assert!(!is_allowed_release_url(&format!("https://github.com/Gewodev/West-project/releases/download/{escape}")), "{escape}");
+        }
     }
 }

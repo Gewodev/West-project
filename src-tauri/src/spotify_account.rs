@@ -126,7 +126,7 @@ fn load_session(path: &PathBuf) -> Result<Option<SpotifySession>, String> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(_) => return Err("No se pudo leer la sesión de Spotify.".into()),
     };
-    let raw = crate::charvis_vault::open(&data)
+    let raw = crate::charvis_vault::open_session(&data)
         .map_err(|_| "La sesión de Spotify no se puede abrir en esta cuenta de Windows.")?;
     serde_json::from_slice(&raw)
         .map(Some)
@@ -136,7 +136,7 @@ fn load_session(path: &PathBuf) -> Result<Option<SpotifySession>, String> {
 fn save_session(path: &PathBuf, session: &SpotifySession) -> Result<(), String> {
     let bytes = serde_json::to_vec(session).map_err(|_| "No se pudo preparar la sesión de Spotify.")?;
     let encrypted =
-        crate::charvis_vault::seal(&bytes).map_err(|_| "Windows no pudo cifrar la sesión de Spotify.")?;
+        crate::charvis_vault::seal_session(&bytes).map_err(|_| "Windows no pudo cifrar la sesión de Spotify.")?;
     let parent = path.parent().ok_or("Carpeta de sesión no válida.")?;
     std::fs::create_dir_all(parent).map_err(|_| "No se pudo crear la carpeta de West.")?;
     let tmp = path.with_extension("tmp");
@@ -491,15 +491,16 @@ pub async fn spotify_account_connect(
                 let code_slot = code_slot.clone();
                 let expected = expected_state.clone();
                 async move {
+                    // Sin el estado de este intento, otra página podría cancelar o colar una sesión.
+                    if q.state.as_deref() != Some(expected.as_str()) {
+                        return callback_html(false, "Estado de seguridad no válido. Intenta conectar otra vez desde West.")
+                            .into_response();
+                    }
                     if let Some(err) = q.error {
                         if let Some(tx) = code_slot.lock().ok().and_then(|mut g| g.take()) {
                             let _ = tx.send(Err(format!("Spotify canceló la autorización ({err}).")));
                         }
                         return callback_html(false, "Autorización cancelada en Spotify. Ya puedes cerrar esta pestaña.")
-                            .into_response();
-                    }
-                    if q.state.as_deref() != Some(expected.as_str()) {
-                        return callback_html(false, "Estado de seguridad no válido. Intenta conectar otra vez desde West.")
                             .into_response();
                     }
                     if let Some(code) = q.code.filter(|c| !c.is_empty()) {

@@ -45,7 +45,8 @@ import { copyFile, mkdir, exists, readFile, writeFile, writeTextFile, readTextFi
 import { appCacheDir, appConfigDir, appDataDir, appLocalDataDir, appLogDir, resourceDir, join, extname } from '@tauri-apps/api/path';
 import { getVersion, getName, getTauriVersion } from '@tauri-apps/api/app';
 import { updaterStore } from '../../lib/updaterStore';
-import { openPath, openUrl } from '@tauri-apps/plugin-opener';
+import { openUrl } from '@tauri-apps/plugin-opener';
+import { openDocument } from '../../lib/openDocument';
 import { signIn, signOut } from '../../lib/google/index';
 import { cancelWestAccountConnect, connectWestAccount, isWestAuthCancelled, useWestAccount } from '../../lib/westAccount';
 import { getStoredAiKeyOverride, setStoredAiKeyOverride } from '../../lib/westAi';
@@ -2848,7 +2849,7 @@ export default function Ajustes({ isModal = false, onClose }: { isModal?: boolea
                             <div style={{ fontSize: 11, color: 'var(--text-secondary)', fontFamily: 'var(--font-mono)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={d.path}>{d.path}</div>
                           </div>
                           <CopyButton text={d.path} />
-                          <button data-ui-control="" onClick={() => { openPath(d.path).catch(() => addNotification('No se pudo abrir la carpeta', 'error')); }}
+                          <button data-ui-control="" onClick={() => { openDocument(d.path).catch(() => addNotification('No se pudo abrir la carpeta', 'error')); }}
                             title="Abrir en el Explorador" style={{ width: 24, height: 24, borderRadius: 6, flexShrink: 0, background: 'var(--bg-deep)', border: '1px solid var(--border-subtle)', color: 'var(--accent)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                             <FolderOpen size={12} />
                           </button>

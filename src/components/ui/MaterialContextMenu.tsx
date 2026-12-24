@@ -4,7 +4,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Copy, FolderOpen, FolderSearch, ChevronRight, ExternalLink, Check, Palette } from 'lucide-react';
 import { isTauri } from '@tauri-apps/api/core';
-import { revealItemInDir, openPath, openUrl as openUrlSystem } from '@tauri-apps/plugin-opener';
+import { revealItemInDir, openUrl as openUrlSystem } from '@tauri-apps/plugin-opener';
+import { openDocument, SHOWN_IN_FOLDER } from '../../lib/openDocument';
 import { openFileSmart, resolveLocalPath } from '../../lib/openFileSmart';
 import { BrowserIcon, PdfAppIcon } from './BrowserIcons';
 import {
@@ -555,7 +556,7 @@ export function useMaterialMenu(notify?: (msg: string) => void) {
       const loc = toLocal(url);
       if (loc) {
         const resolved = await resolveOrDirect(loc, name);
-        await openPath(resolved);
+        if (!await openDocument(resolved)) notify?.(SHOWN_IN_FOLDER);
       } else {
         await openFileSmart(url, name, { onError: (m) => notify?.(m) });
       }
@@ -571,7 +572,7 @@ export function useMaterialMenu(notify?: (msg: string) => void) {
       const loc = toLocal(url);
       if (loc) {
         const resolved = await resolveOrDirect(loc, name);
-        await openPath(resolved);
+        if (!await openDocument(resolved)) notify?.(SHOWN_IN_FOLDER);
       } else {
         // data:/http → el sistema decide la app PDF
         await openFileSmart(url, name, { onError: (m) => notify?.(m) });

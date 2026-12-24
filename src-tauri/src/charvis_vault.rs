@@ -1,12 +1,17 @@
 //! Private Charvis history is bound to the signed-in Windows account using DPAPI.
 use base64::{engine::general_purpose::STANDARD, Engine};
 #[cfg(windows)]
-fn crypt(bytes: &[u8], protect: bool) -> Result<Vec<u8>, String> {
+fn crypt(bytes: &[u8], protect: bool, purpose: &[u8]) -> Result<Vec<u8>, String> {
     use windows_sys::Win32::{Foundation::LocalFree, Security::Cryptography::*};
     let input = CRYPT_INTEGER_BLOB {
         cbData: bytes.len() as u32,
         pbData: bytes.as_ptr() as *mut u8,
     };
+    let purpose = CRYPT_INTEGER_BLOB {
+        cbData: purpose.len() as u32,
+        pbData: purpose.as_ptr() as *mut u8,
+    };
+    let purpose = if purpose.cbData == 0 { std::ptr::null() } else { &purpose as *const _ };
     let mut output = CRYPT_INTEGER_BLOB {
         cbData: 0,
         pbData: std::ptr::null_mut(),
@@ -16,7 +21,7 @@ fn crypt(bytes: &[u8], protect: bool) -> Result<Vec<u8>, String> {
             CryptProtectData(
                 &input,
                 std::ptr::null(),
-                std::ptr::null(),
+                purpose,
                 std::ptr::null(),
                 std::ptr::null(),
                 CRYPTPROTECT_UI_FORBIDDEN,
@@ -26,7 +31,7 @@ fn crypt(bytes: &[u8], protect: bool) -> Result<Vec<u8>, String> {
             CryptUnprotectData(
                 &input,
                 std::ptr::null_mut(),
-                std::ptr::null(),
+                purpose,
                 std::ptr::null(),
                 std::ptr::null(),
                 CRYPTPROTECT_UI_FORBIDDEN,
@@ -46,14 +51,26 @@ fn crypt(bytes: &[u8], protect: bool) -> Result<Vec<u8>, String> {
     Ok(result)
 }
 #[cfg(not(windows))]
-fn crypt(_bytes: &[u8], _protect: bool) -> Result<Vec<u8>, String> {
+fn crypt(_bytes: &[u8], _protect: bool, _purpose: &[u8]) -> Result<Vec<u8>, String> {
     Err("El almacén nativo protegido requiere Windows.".into())
 }
 pub fn seal(bytes: &[u8]) -> Result<Vec<u8>, String> {
-    crypt(bytes, true)
+    crypt(bytes, true, b"")
 }
 pub fn open(bytes: &[u8]) -> Result<Vec<u8>, String> {
-    crypt(bytes, false)
+    crypt(bytes, false, b"")
+}
+
+/// Account sessions are bound to their own purpose, so the vault that the interface
+/// can use for conversations never opens them.
+const SESSION_PURPOSE: &[u8] = b"west-account-session-v1";
+pub fn seal_session(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    crypt(bytes, true, SESSION_PURPOSE)
+}
+/// Sessions saved by earlier versions had no purpose. They open once more and are
+/// saved in the new form at the next refresh.
+pub fn open_session(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    crypt(bytes, false, SESSION_PURPOSE).or_else(|_| open(bytes))
 }
 #[tauri::command]
 pub async fn charvis_vault(
@@ -89,5 +106,12 @@ mod tests {
         let i = changed.len() / 2;
         changed[i] ^= 1;
         assert!(open(&changed).is_err());
+    }
+    #[test]
+    fn sessions_are_closed_to_the_interface_vault() {
+        let sealed = seal_session(b"token").unwrap();
+        assert!(open(&sealed).is_err());
+        assert_eq!(open_session(&sealed).unwrap(), b"token");
+        assert_eq!(open_session(&seal(b"antigua").unwrap()).unwrap(), b"antigua");
     }
 }
