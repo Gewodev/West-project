@@ -1,0 +1,16 @@
+/* Aplicación de escritorio: los diálogos empiezan debajo de la barra de la ventana.
+   Así se puede mover, minimizar o cerrar West con un diálogo abierto, y ningún
+   botón (por ejemplo, borrar una tarea) queda donde se espera el de cerrar.
+   data-window-maximized solo existe en la app instalada. Solo afecta a los
+   diálogos que cuelgan de body: los de cada vista ya empiezan debajo. */
+html[data-window-maximized] body > :is(
+  [style*="position: fixed"][style*="inset: 0px"],
+  [class*="-backdrop"], .modal-overlay, .notes-modal-overlay
+) {
+  top: 42px !important;
+  height: auto !important;
+}
+
+html[data-window-maximized] body > [style*="position: fixed"] > .task-inspector {
+  top: 42px !important;
+}

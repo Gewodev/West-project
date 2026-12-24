@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { Lock, Unlock, RefreshCw, Pencil } from 'lucide-react';
+import './window-titlebar.css';
 import { isTauri } from '@tauri-apps/api/core';
 import { fmtClock, useAppSlice } from '../../store/AppContext';
 import NotificationBell from './NotificationBell';
