@@ -87,7 +87,7 @@ En **Settings → Secrets and variables → Actions → New repository secret**:
 | Secret | Valor |
 |---|---|
 | `TAURI_SIGNING_PRIVATE_KEY` | El contenido **completo** del archivo `.west-signing/west.key` (es una sola línea en base64 de 348 caracteres). |
-| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | La contraseña con la que se generó el par de claves. En esta entrega: `West-Update-2026!` |
+| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | La contraseña con la que se generó el par de claves. No se escribe en el repositorio. |
 
 `GITHUB_TOKEN` lo aporta el propio workflow; no hay que crearlo.
 
