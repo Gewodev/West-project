@@ -1,5 +1,5 @@
 import { readFile } from '@tauri-apps/plugin-fs';
-import * as mm from 'music-metadata-browser';
+import * as mm from 'music-metadata';
 import { cleanMusicDisplayText } from './textSanitize';
 
 function decodeUtf8OrWin1252(data: Uint8Array): string {
@@ -403,7 +403,7 @@ export async function extractAudioMetadata(
 
     const mimeType = mimeMap[ext] || 'audio/mpeg';
 
-    // music-metadata-browser (silencioso: si falla se usa el parseo manual)
+    // music-metadata (silencioso: si falla se usa el parseo manual)
     let metadata: mm.IAudioMetadata | null = null;
     try {
       const audioFile = new File([data], fileName, { type: mimeType });

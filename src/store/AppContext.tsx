@@ -821,7 +821,6 @@ export interface AppContextType extends AppState {
   triggerDriveBackup: () => Promise<string | null>;
   searchStudyResources: (topic: string) => Promise<{ title: string; url: string; description: string }[]>;
   createStudyQuiz: (courseName: string, topics: string[]) => Promise<string | null>;
-  initFirebaseNotifications: () => Promise<string | null>;
   notifications: AppNotification[];
   addNotification: (message: string, type?: 'success' | 'error' | 'info', action?: AppNotification['action']) => void;
   clearNotifications: () => void;
@@ -5947,15 +5946,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     } catch (e) { console.error('Create quiz failed:', e); return null; }
   }, []);
 
-  const initFirebaseNotificationsCb = useCallback(async (): Promise<string | null> => {
-    try {
-      const { initFirebase, requestNotificationPermission } = await import('../lib/firebase');
-      const ok = initFirebase();
-      if (!ok) return null;
-      return await requestNotificationPermission();
-    } catch (e) { console.error('Firebase init failed:', e); return null; }
-  }, []);
-
   const setQueueSourcePersisted=useCallback((source:{pool:string[];name?:string}|null)=>{
     const prevName=queueSourceRef.current?.name||'';
     const nextName=source?.name||'';
@@ -6090,7 +6080,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     loadGoogleProfile: loadGoogleProfileCb,
     searchStudyResources: searchStudyResourcesCb,
     createStudyQuiz: createStudyQuizCb,
-    initFirebaseNotifications: initFirebaseNotificationsCb,
     triggerDriveBackup,
     notifications, addNotification, removeNotification, clearNotifications, toastMessage,
   };
