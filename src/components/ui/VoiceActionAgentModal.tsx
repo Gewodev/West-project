@@ -23,8 +23,8 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { fmtClock, useApp } from '../../store/AppContext';
-import { recorderBlobToDataUrl, requestRecorderMicrophone } from '../../lib/audioRecorderEngine';
-import { getLightestInstalledVoiceModel, transcribeLocally } from '../../lib/localVoiceTranscription';
+import { requestRecorderMicrophone } from '../../lib/audioRecorderEngine';
+import { transcribeShortAudio } from '../../lib/classTranscription';
 import { DAY_LABELS_FULL } from '../../lib/scheduleProfiles';
 import { DECK_META } from '../views/cursos/ToolDecks';
 import {
@@ -37,7 +37,6 @@ import {
 export interface VoiceActionAgentModalProps {
   mode: 'audio_analysis' | 'quick_order';
   initialTranscript?: string;
-  initialAudioDataUrl?: string;
   sourceTitle?: string;
   onClose: () => void;
 }
@@ -175,7 +174,6 @@ function getActionPreviewText(action: VoiceAppAction): string | null {
 export default function VoiceActionAgentModal({
   mode,
   initialTranscript = '',
-  initialAudioDataUrl,
   sourceTitle,
   onClose,
 }: VoiceActionAgentModalProps) {
@@ -196,7 +194,7 @@ export default function VoiceActionAgentModal({
 
   const captureRef = useRef<CaptureSession | null>(null);
   const transcriptionRef = useRef<AbortController | null>(null);
-  const [retryAudio, setRetryAudio] = useState<{ blob: Blob; action: CaptureAction; model?: string } | null>(null);
+  const [retryAudio, setRetryAudio] = useState<{ blob: Blob; action: CaptureAction } | null>(null);
   const mountedRef = useRef(true);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
@@ -252,24 +250,18 @@ export default function VoiceActionAgentModal({
   );
 
   const runLocalAudio = useCallback(async (
-    audio: Blob | string,
+    audio: Blob,
     action: CaptureAction,
     draft = '',
-    retry?: { model?: string },
   ) => {
     if (transcriptionRef.current) return;
     const controller = new AbortController();
     transcriptionRef.current = controller;
     setTranscribing(true);
     setError(null);
-    let model = retry?.model;
     try {
-      if (!retry) model = await getLightestInstalledVoiceModel();
-      controller.signal.throwIfAborted();
-      const dataUrl = typeof audio === 'string' ? audio : await recorderBlobToDataUrl(audio);
-      const result = await transcribeLocally(dataUrl, model, controller.signal);
+      const transcript = (await transcribeShortAudio(audio, controller.signal)).trim();
       if (!mountedRef.current || controller.signal.aborted) return;
-      const transcript = result.text?.trim();
       if (!transcript) throw new Error('No se reconoció voz. Intenta de nuevo o escribe tu orden.');
       const text = [draft.trim(), transcript].filter(Boolean).join(' ');
       setInputText(text);
@@ -282,7 +274,7 @@ export default function VoiceActionAgentModal({
     } catch (err) {
       if (!mountedRef.current || controller.signal.aborted) return;
       const msg = typeof err === 'string' ? err : err instanceof Error ? err.message : '';
-      if (audio instanceof Blob) setRetryAudio({ blob: audio, action, model });
+      setRetryAudio({ blob: audio, action });
       setError(msg || 'No se pudo transcribir el audio localmente.');
     } finally {
       if (transcriptionRef.current === controller) {
@@ -381,8 +373,6 @@ export default function VoiceActionAgentModal({
     if (mode === 'audio_analysis') {
       if (initialTranscript.trim().length >= 3) {
         void runAnalysis(initialTranscript);
-      } else if (initialAudioDataUrl) {
-        void runLocalAudio(initialAudioDataUrl, 'analyze');
       }
     }
     return () => {
@@ -832,7 +822,7 @@ export default function VoiceActionAgentModal({
                 <button
                   type="button"
                   className="btn-secondary"
-                  onClick={() => void runLocalAudio(retryAudio.blob, retryAudio.action, inputText, retryAudio)}
+                  onClick={() => void runLocalAudio(retryAudio.blob, retryAudio.action, inputText)}
                   style={{ marginTop: 8, fontSize: 12 }}
                 >
                   Reintentar dictado

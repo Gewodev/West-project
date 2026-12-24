@@ -1499,7 +1499,7 @@ export function FrameHabitRingsPlugin() {
 }
 
 // ─── 5. GRABADORA — ESTUDIO DE GRABACIÓN Y TRANSCRIPCIÓN SINCRONIZADA ───
-export { GrabadoraStudio as FrameVoiceRecorderPlugin } from './GrabadoraStudio';
+export { GrabadoraStudio as FrameVoiceRecorderPlugin } from '../recorder/GrabadoraStudio';
 
 // ─── 6. LETRAS SYNC (.LRC & AJUSTE DE DESFASE ±0.5S) ───
 export function FrameLyricsSyncPlugin() {

@@ -559,12 +559,7 @@ pub async fn west_ai_parse_schedule_image(
     Err("No se detectaron bloques de horario válidos en la imagen.".into())
 }
 
-fn build_voice_prompt(mode_hint: &str, today_iso: &str, bounded_context: &str, include_transcript_field: bool) -> String {
-    let transcript_field = if include_transcript_field {
-        "  \"transcript\": \"Transcripción literal y limpia en español de lo que dijo el usuario\",\n"
-    } else {
-        ""
-    };
+fn build_voice_prompt(mode_hint: &str, today_iso: &str, bounded_context: &str) -> String {
     format!(
         "Eres el planificador estructurado interno de la aplicación académica West.\n\
          {mode_hint}\n\
@@ -602,62 +597,10 @@ fn build_voice_prompt(mode_hint: &str, today_iso: &str, bounded_context: &str, i
          - Si el usuario pide crear flashcards, quiz, verdadero/falso, emparejar, completar, secuencias, categorizar o Feynman sobre un tema, genera entre 4 y 8 elementos útiles y verídicos dentro de create_study_tool.\n\
          - Devuelve ÚNICAMENTE JSON válido con esta forma:\n\
          {{\n\
-         {transcript_field}\
            \"summary\": \"Resumen breve y claro en 1 frase de lo que hará West\",\n\
            \"actions\": [ ... ]\n\
          }}"
     )
-}
-
-#[tauri::command]
-pub async fn west_ai_transcribe_voice(
-    window: tauri::WebviewWindow,
-    audio_base64: String,
-    mime_type: String,
-    api_key_override: Option<String>,
-) -> Result<Value, String> {
-    if window.label() != "main" {
-        return Err("Ventana no permitida.".into());
-    }
-    if audio_base64.trim().is_empty() {
-        return Err("No se recibió audio para transcribir.".into());
-    }
-    if audio_base64.len() > 20 * 1024 * 1024 {
-        return Err("El audio supera el límite de 15 MB.".into());
-    }
-
-    let api_key = resolve_api_key(api_key_override.as_deref())?;
-    let (clean_mime, clean_b64) = strip_data_url_prefix(&audio_base64, &mime_type);
-    let normalized_mime = if clean_mime.starts_with("audio/") {
-        clean_mime
-    } else {
-        "audio/webm".to_string()
-    };
-
-    let prompt = "Transcribe fielmente en español (con signos de puntuación naturales y sin añadir comentarios) lo que dice el usuario en este audio. Devuelve ÚNICAMENTE JSON válido con la forma: {\"transcript\": \"...\"}.";
-
-    let body = json!({
-        "contents": [{
-            "role": "user",
-            "parts": [
-                { "text": prompt },
-                { "inline_data": { "mime_type": normalized_mime, "data": clean_b64 } }
-            ]
-        }],
-        "generationConfig": {
-            "maxOutputTokens": 2048,
-            "responseMimeType": "application/json"
-        }
-    });
-
-    let parsed = call_gemini_json(&api_key, body, Some("minimal")).await?;
-    let text = parsed
-        .get("transcript")
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .unwrap_or("")
-        .to_string();
-    Ok(json!({ "transcript": text }))
 }
 
 #[tauri::command]
@@ -678,7 +621,7 @@ pub async fn west_ai_plan_voice_actions(
     }
 
     let api_key = resolve_api_key(api_key_override.as_deref())?;
-    let bounded_transcript: String = clean_transcript.chars().take(24_000).collect();
+    let bounded_transcript: String = clean_transcript.chars().take(200_000).collect();
     let bounded_context: String = context_json.chars().take(12_000).collect();
 
     let mode_hint = if mode == "quick_order" {
@@ -687,68 +630,13 @@ pub async fn west_ai_plan_voice_actions(
         "El usuario grabó un audio o clase (posiblemente indicaciones de un profesor o notas habladas). Extrae TODAS las tareas, entregas, fechas de examen/eventos, apuntes de cursos, notas generales o carpetas nuevas que se mencionen o convenga organizar."
     };
 
-    let base_prompt = build_voice_prompt(mode_hint, &today_iso, &bounded_context, false);
+    let base_prompt = build_voice_prompt(mode_hint, &today_iso, &bounded_context);
     let prompt = format!("{base_prompt}\n\nTranscripción:\n\"\"\"{bounded_transcript}\"\"\"");
 
     let body = json!({
         "contents": [{
             "role": "user",
             "parts": [{ "text": prompt }]
-        }],
-        "generationConfig": {
-            "maxOutputTokens": 4096,
-            "responseMimeType": "application/json"
-        }
-    });
-
-    let parsed = call_gemini_json(&api_key, body, Some("low")).await?;
-    Ok(sanitize_voice_plan(parsed))
-}
-
-#[tauri::command]
-pub async fn west_ai_plan_voice_audio(
-    window: tauri::WebviewWindow,
-    audio_base64: String,
-    mime_type: String,
-    context_json: String,
-    today_iso: String,
-    mode: String,
-    api_key_override: Option<String>,
-) -> Result<Value, String> {
-    if window.label() != "main" {
-        return Err("Ventana no permitida.".into());
-    }
-    if audio_base64.trim().is_empty() {
-        return Err("No se recibió audio para analizar.".into());
-    }
-    if audio_base64.len() > 20 * 1024 * 1024 {
-        return Err("El audio supera el límite de 15 MB para análisis directo.".into());
-    }
-
-    let api_key = resolve_api_key(api_key_override.as_deref())?;
-    let (clean_mime, clean_b64) = strip_data_url_prefix(&audio_base64, &mime_type);
-    let normalized_mime = if clean_mime.starts_with("audio/") {
-        clean_mime
-    } else {
-        "audio/webm".to_string()
-    };
-    let bounded_context: String = context_json.chars().take(12_000).collect();
-
-    let mode_hint = if mode == "quick_order" {
-        "Escucha con atención esta ORDEN RÁPIDA de voz del usuario. Transcríbela fielmente en el campo \"transcript\" y genera las acciones exactas para crear o actualizar lo que pidió en West."
-    } else {
-        "Escucha con atención este audio o grabación académica. Transcribe lo esencial en el campo \"transcript\" y extrae TODAS las tareas, entregas, exámenes, eventos, apuntes de curso, notas o carpetas mencionados."
-    };
-
-    let prompt = build_voice_prompt(mode_hint, &today_iso, &bounded_context, true);
-
-    let body = json!({
-        "contents": [{
-            "role": "user",
-            "parts": [
-                { "text": prompt },
-                { "inline_data": { "mime_type": normalized_mime, "data": clean_b64 } }
-            ]
         }],
         "generationConfig": {
             "maxOutputTokens": 4096,

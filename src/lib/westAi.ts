@@ -581,20 +581,6 @@ export async function parseScheduleImagePathWithAi(
   return raw;
 }
 
-export async function transcribeVoiceAudioWithAi(audioDataUrl: string): Promise<string> {
-  if (!isTauri()) {
-    throw new Error('La transcripción directa por IA requiere West de escritorio.');
-  }
-  const mimeMatch = audioDataUrl.match(/^data:([^;]+);base64,/i);
-  const mimeType = mimeMatch?.[1] || 'audio/webm';
-  const raw = await invoke<{ transcript?: string }>('west_ai_transcribe_voice', {
-    audioBase64: audioDataUrl,
-    mimeType,
-    apiKeyOverride: getStoredAiKeyOverride() ?? null,
-  });
-  return String(raw?.transcript || '').trim();
-}
-
 export async function planVoiceActionsWithAi(
   transcript: string,
   state: {
@@ -611,33 +597,6 @@ export async function planVoiceActionsWithAi(
   }
   const raw = await invoke<unknown>('west_ai_plan_voice_actions', {
     transcript: transcript.trim(),
-    contextJson: JSON.stringify(buildCompactContext(state)),
-    todayIso: todayIsoWithWeekday(),
-    mode,
-    apiKeyOverride: getStoredAiKeyOverride() ?? null,
-  });
-  return sanitizeClientPlan(raw);
-}
-
-export async function planVoiceAudioWithAi(
-  audioDataUrl: string,
-  state: {
-    courses: Course[];
-    noteFolders: NoteFolder[];
-    tasks: Task[];
-    events: ScheduleEvent[];
-    habits?: Habit[];
-  },
-  mode: 'audio_analysis' | 'quick_order'
-): Promise<VoiceActionPlan> {
-  if (!isTauri()) {
-    throw new Error('El análisis directo de voz requiere West de escritorio.');
-  }
-  const mimeMatch = audioDataUrl.match(/^data:([^;]+);base64,/i);
-  const mimeType = mimeMatch?.[1] || 'audio/webm';
-  const raw = await invoke<unknown>('west_ai_plan_voice_audio', {
-    audioBase64: audioDataUrl,
-    mimeType,
     contextJson: JSON.stringify(buildCompactContext(state)),
     todayIso: todayIsoWithWeekday(),
     mode,
