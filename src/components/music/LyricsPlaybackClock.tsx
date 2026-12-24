@@ -19,6 +19,7 @@ export default function LyricsPlaybackClock({
   trackId,
   externalTime,
   revision,
+  timeRef,
 }: {
   lines: LyricLine[];
   duration: number;
@@ -32,6 +33,8 @@ export default function LyricsPlaybackClock({
   trackId: string;
   externalTime?: () => number;
   revision?: number;
+  /** Lets the panel ask for the exact second that is sounding. */
+  timeRef?: { current: (() => number) | null };
 }) {
   const getSnapshot = useAppSnapshot();
   const pausedProgress = useAppSelector(state => enabled ? null : state.musicProgress);
@@ -72,6 +75,8 @@ export default function LyricsPlaybackClock({
       if (usesYouTubeIframe) return getSnapshot().musicProgress * duration;
       return globalAudio.currentTime;
     };
+
+    if (timeRef) timeRef.current = () => readTime(performance.now());
 
     const update = () => {
       const now = performance.now();

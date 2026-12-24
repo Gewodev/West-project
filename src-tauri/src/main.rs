@@ -338,6 +338,11 @@ async fn stream_youtube_audio(app_handle:tauri::AppHandle,url:String,proxy_mode:
     stream_youtube_audio_info(app_handle,url,proxy_mode,proxy_url,force_refresh,quality).await.map(|info|info.url)
 }
 #[tauri::command]
+async fn read_comparison_audio(window:tauri::WebviewWindow,video_id:String,proxy_mode:Option<String>,proxy_url:Option<String>)->Result<tauri::ipc::Response,String>{
+    if window.label()!="main"{return Err("El audio de comparación solo se lee desde la ventana principal".into());}
+    youtube_stream::fetch_comparison_audio(&video_id,proxy_mode.as_deref(),proxy_url.as_deref()).await.map(tauri::ipc::Response::new)
+}
+#[tauri::command]
 async fn warm_youtube_stream(proxy_mode: Option<String>, proxy_url: Option<String>) {
     youtube_stream::warm_visitor_session(proxy_mode.as_deref(), proxy_url.as_deref()).await;
 }
@@ -1456,6 +1461,7 @@ fn main() {
             stream_youtube_audio,
             stream_youtube_audio_info,
             warm_youtube_stream,
+            read_comparison_audio,
             get_youtube_video_canvas_stream,
             get_youtube_metadata,
             search_youtube,

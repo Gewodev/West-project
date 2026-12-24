@@ -37,6 +37,8 @@ import {
 } from '../../lib/lyrics';
 import type { LyricGapState, DirectWordTiming } from '../../lib/lyricsTiming';
 import { buildDirectWordTimings } from '../../lib/lyricsTiming';
+import { placeLyrics } from '../../lib/lyricsPlacement';
+import { youtubeVideoId } from '../../lib/youtubeRecording';
 import {
   translateLyricsLines,
   type LyricsTranslateTarget,
@@ -629,7 +631,8 @@ function LyricsPanel({
       online,
       controller.signal,
       retryTrack.current === track.id,
-      track.id
+      track.id,
+      youtubeVideoId(track)
     )
       .then(value => {
         if (!controller.signal.aborted) {
@@ -641,6 +644,14 @@ function LyricsPanel({
             retry,
           };
           setLyrics(value);
+          // Another cut of the song is playing: listen to both and move the verses.
+          if (value?.reference && !value.isOverride) {
+            void placeLyrics(track, value)
+              .then(placed => {
+                if (!controller.signal.aborted) setLyrics(current => (current === value ? placed : current));
+              })
+              .catch(() => {});
+          }
         }
       })
       .catch(() => {
@@ -926,9 +937,25 @@ function LyricsPanel({
 
   const songTitle = track?.title || '';
   const songArtist = track?.artist || '';
+  const playbackTime = useRef<(() => number) | null>(null);
+  const applyOffset = useCallback(
+    (value: number) => {
+      if (!track) return;
+      const next = Math.max(-30, Math.min(30, Math.round(value * 10) / 10));
+      setLocalOffset(next);
+      savePersistedLyricsOffset(next, track.id, track.title, track.artist);
+      void a.updateTrack(track.id, { lyricsOffsetSeconds: next }, true);
+    },
+    [track, a.updateTrack]
+  );
   const handleSeekLine = useCallback(
     (t: number) => {
       userScrollingRef.current = false;
+      if (syncTrayOpen && playbackTime.current) {
+        // People press a moment after they hear the verse start.
+        applyOffset(playbackTime.current() - 0.15 - t);
+        return;
+      }
       if (videoPlayback) {
         videoPlayback.seek(Math.max(0, t + offset));
         return;
@@ -936,29 +963,25 @@ function LyricsPanel({
       if (!seekDuration) return;
       a.setMusicProgress(Math.max(0, Math.min(1, (t + offset) / seekDuration)));
     },
-    [a.setMusicProgress, offset, seekDuration, videoPlayback]
+    [a.setMusicProgress, applyOffset, offset, seekDuration, syncTrayOpen, videoPlayback]
   );
 
-  const nudgeOffset = useCallback(
-    (delta: number) => {
-      if (!track) return;
-      const next = Math.max(
-        -30,
-        Math.min(30, Math.round((offset + delta) * 10) / 10)
-      );
-      setLocalOffset(next);
-      savePersistedLyricsOffset(next, track.id, track.title, track.artist);
-      void a.updateTrack(track.id, { lyricsOffsetSeconds: next }, true);
-    },
-    [track, offset, a.updateTrack]
+  const syncTray = (
+    <div className="lyrics-sync-pill" role="group" aria-label="Sincronización fina de letra">
+      <button type="button" onClick={() => applyOffset(offset - 0.1)} title="Adelantar la letra 0,1 s" aria-label="Adelantar la letra">−</button>
+      <button
+        type="button"
+        className="lyrics-sync-readout"
+        disabled={!offset}
+        onClick={() => applyOffset(0)}
+        title={offset ? 'Volver a la sincronización original' : 'Sincronización original'}
+      >
+        {offset > 0 ? '+' : ''}{offset.toFixed(1)} s
+      </button>
+      <button type="button" onClick={() => applyOffset(offset + 0.1)} title="Retrasar la letra 0,1 s" aria-label="Retrasar la letra">+</button>
+      <span className="lyrics-sync-hint">Toca el verso que suena ahora</span>
+    </div>
   );
-
-  const resetOffset = useCallback(() => {
-    if (!track) return;
-    setLocalOffset(0);
-    savePersistedLyricsOffset(0, track.id, track.title, track.artist);
-    void a.updateTrack(track.id, { lyricsOffsetSeconds: 0 }, true);
-  }, [track, a.updateTrack]);
 
   const handleAudioEnergy = useCallback((rms: number, bass: number, db = rms, vocalIntensity = rms) => {
     const pane = paneRef.current;
@@ -1049,6 +1072,7 @@ function LyricsPanel({
           duration={videoPlayback?.duration || a.musicDuration || duration}
           externalTime={videoPlayback?.time}
           revision={videoPlayback?.revision}
+          timeRef={playbackTime}
           offset={offset}
           onActive={setActive}
           onGapChange={setInterlude}
@@ -1116,15 +1140,7 @@ function LyricsPanel({
       </header>
 
       {!fullscreen && syncTrayOpen && track && lyrics?.lines.length ? (
-        <div className="lyrics-sync-pill" role="group" aria-label="Sincronización fina de letra" style={{ margin: '0 0 8px' }}>
-          <button type="button" onClick={() => nudgeOffset(-0.5)} title="Adelantar 0.5 s">-0.5s</button>
-          <button type="button" onClick={() => nudgeOffset(-0.1)} title="Adelantar 0.1 s">-0.1s</button>
-          <button type="button" className="lyrics-sync-readout" onClick={resetOffset} title="Clic para restablecer a 0.0 s">
-            {offset === 0 ? '0.0s' : offset > 0 ? `+${offset.toFixed(1)}s` : `${offset.toFixed(1)}s`}
-          </button>
-          <button type="button" onClick={() => nudgeOffset(0.1)} title="Retrasar 0.1 s">+0.1s</button>
-          <button type="button" onClick={() => nudgeOffset(0.5)} title="Retrasar 0.5 s">+0.5s</button>
-        </div>
+        <div className="lyrics-sync-inline">{syncTray}</div>
       ) : null}
 
       {track && (
@@ -1337,30 +1353,7 @@ function LyricsPanel({
           className={`lyrics-hover-dock-zone ${syncTrayOpen || fixModalOpen ? 'is-pinned' : ''}`}
           aria-label="Controles de letra"
         >
-          {syncTrayOpen && lyrics?.lines.length ? (
-            <div className="lyrics-sync-pill" role="group" aria-label="Sincronización fina de letra">
-              <button type="button" onClick={() => nudgeOffset(-0.5)} title="Adelantar 0.5 s">
-                -0.5s
-              </button>
-              <button type="button" onClick={() => nudgeOffset(-0.1)} title="Adelantar 0.1 s">
-                -0.1s
-              </button>
-              <button
-                type="button"
-                className="lyrics-sync-readout"
-                onClick={resetOffset}
-                title="Clic para restablecer a 0.0 s"
-              >
-                {offset === 0 ? '0.0s' : offset > 0 ? `+${offset.toFixed(1)}s` : `${offset.toFixed(1)}s`}
-              </button>
-              <button type="button" onClick={() => nudgeOffset(0.1)} title="Retrasar 0.1 s">
-                +0.1s
-              </button>
-              <button type="button" onClick={() => nudgeOffset(0.5)} title="Retrasar 0.5 s">
-                +0.5s
-              </button>
-            </div>
-          ) : null}
+          {syncTrayOpen && lyrics?.lines.length ? syncTray : null}
 
           <div className="lyrics-hover-dock">
             {lyrics?.lines.length ? (
