@@ -1,365 +1,136 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { BookOpen, Check, Sparkles, X } from 'lucide-react';
+import { Copy, X } from 'lucide-react';
+import toast from 'react-hot-toast';
+import { useDialogFocus } from '../../hooks/useDialogFocus';
 import {
-  DAY_LABELS_FULL,
-  normalizeScheduleCourseName,
-  type ParsedScheduleImportResult,
-  type ScheduleImportMode,
-  type ScheduleStoreState,
+  NEW_SCHEDULE_ID, normalizeScheduleCourseName, parseScheduleJsonImport, SCHEDULE_PROMPT_TEMPLATE,
+  type ParsedScheduleImportResult, type ScheduleImportMode, type ScheduleStoreState,
 } from '../../lib/scheduleProfiles';
+import ScheduleWeek from '../views/planificacion/ScheduleWeek';
+import { Button, IconButton, Segmented } from './kit';
+import WestSelect from './WestSelect';
+import '../views/planificacion/planner.css';
 
-type ParsedSuccess = Extract<ParsedScheduleImportResult, { ok: true }>;
+type Parsed = Extract<ParsedScheduleImportResult, { ok: true }>;
+type CourseRef = { id: string; name: string; color?: string };
+const CREATE = '__create__';
 
-export default function ScheduleImportPreviewModal({
-  parsed,
-  fallbackName,
-  courses = [],
-  store,
-  onCancel,
-  onConfirm,
-}: {
-  parsed: ParsedSuccess;
+/** Takes the answer of an AI chat. Works offline, without any key. */
+export function SchedulePasteDialog({ courses, onClose, onParsed }: {
+  courses: readonly CourseRef[]; onClose: () => void; onParsed: (parsed: Parsed) => void;
+}) {
+  const ref = useRef<HTMLElement>(null);
+  const [text, setText] = useState('');
+  const [error, setError] = useState('');
+  useDialogFocus(ref, true, onClose);
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(SCHEDULE_PROMPT_TEMPLATE); toast.success('Instrucciones copiadas'); }
+    catch { toast.error('No se pudieron copiar las instrucciones.'); }
+  };
+  const submit = () => {
+    const parsed = parseScheduleJsonImport(text, courses);
+    if (parsed.ok) onParsed(parsed);
+    else setError(parsed.error);
+  };
+  return createPortal(
+    <div className="wp-backdrop" onPointerDown={event => { if (event.target === event.currentTarget) onClose(); }}>
+      <section ref={ref} className="wp-dialog" role="dialog" aria-modal="true" aria-label="Pegar respuesta de una IA" style={{ width: 520 }}>
+        <header><h2>Pegar respuesta de una IA</h2><IconButton label="Cerrar" size={30} variant="ghost" onClick={onClose}><X size={16} /></IconButton></header>
+        <div className="wp-dialog-body">
+          <ol className="wp-steps">
+            <li><span>Copia las instrucciones y envíalas con tu horario a ChatGPT, Claude o Gemini.</span><Button size="sm" onClick={() => void copy()}><Copy size={13} />Copiar instrucciones</Button></li>
+            <li><span>Pega aquí lo que te responda.</span></li>
+          </ol>
+          <textarea className="input-base wp-paste" rows={8} autoFocus value={text} spellCheck={false} aria-label="Respuesta de la IA"
+            onChange={event => { setText(event.target.value); setError(''); }} placeholder="{ &quot;blocks&quot;: [ … ] }" />
+          {error && <p role="alert" className="wp-error">{error}</p>}
+        </div>
+        <footer><Button variant="primary" disabled={!text.trim()} onClick={submit}>Ver horario</Button></footer>
+      </section>
+    </div>, document.body);
+}
+
+export default function ScheduleImportPreviewModal({ parsed, fallbackName, initialTargetId, courses = [], store, onCancel, onConfirm }: {
+  parsed: Parsed;
   fallbackName?: string;
-  courses?: readonly { id: string; name: string; color?: string }[];
+  /** Schedule the photo belongs to. Without it, a non-empty schedule is never the default target. */
+  initialTargetId?: string;
+  courses?: readonly CourseRef[];
   store: ScheduleStoreState;
   onCancel: () => void;
-  onConfirm: (createMissingCourses: boolean, courseAssignments: Record<string, string>, targetProfileId: string, mode: ScheduleImportMode) => void;
+  onConfirm: (courseAssignments: Record<string, string>, targetProfileId: string, mode: ScheduleImportMode) => void;
 }) {
-  const [targetId, setTargetId] = useState(store.activeProfileId);
-  const [mode, setMode] = useState<ScheduleImportMode>('append');
+  const ref = useRef<HTMLElement>(null);
+  useDialogFocus(ref, true, onCancel);
+  const active = store.profiles.find(profile => profile.id === store.activeProfileId);
+  const [targetId, setTargetId] = useState(() => store.profiles.some(profile => profile.id === initialTargetId)
+    ? initialTargetId! : active && !active.blocks.length ? active.id : NEW_SCHEDULE_ID);
   const target = store.profiles.find(profile => profile.id === targetId);
-  const hasBlocks = Boolean(target?.blocks.length);
-  const [createCourses, setCreateCourses] = useState(true);
-  const [assignments, setAssignments] = useState<Record<string, string>>(() => {
-    const initial: Record<string, string> = {};
-    for (const c of parsed.detectedCourses) {
-      const key = normalizeScheduleCourseName(c.name);
-      if (!key) continue;
-      initial[key] = c.matchedCourseId ? c.matchedCourseId : '__create__';
-    }
-    return initial;
-  });
+  const [mode, setMode] = useState<ScheduleImportMode>(initialTargetId ? 'replace' : 'append');
+  const [assignments, setAssignments] = useState<Record<string, string>>(() => Object.fromEntries(parsed.detectedCourses
+    .map(course => [normalizeScheduleCourseName(course.name), course.matchedCourseId || CREATE])
+    .filter(([key]) => key)));
 
-  useEffect(() => {
-    setAssignments(() => {
-      const next: Record<string, string> = {};
-      for (const c of parsed.detectedCourses) {
-        const key = normalizeScheduleCourseName(c.name);
-        if (!key) continue;
-        next[key] = c.matchedCourseId ? c.matchedCourseId : '__create__';
-      }
-      return next;
-    });
-  }, [parsed]);
-
-  const effectiveAssignments = useMemo(() => {
-    const out: Record<string, string> = {};
-    for (const c of parsed.detectedCourses) {
-      const key = normalizeScheduleCourseName(c.name);
-      if (!key) continue;
-      const val = assignments[key] ?? (c.matchedCourseId || '__create__');
-      out[key] = val === '__create__' && !createCourses ? '' : val;
-    }
-    return out;
-  }, [parsed.detectedCourses, assignments, createCourses]);
-
-  const linkedCount = useMemo(
-    () => Object.values(effectiveAssignments).filter(v => v && v !== '__create__').length,
-    [effectiveAssignments]
-  );
-  const newCoursesCount = useMemo(
-    () => parsed.detectedCourses.filter(c => {
-      const key = normalizeScheduleCourseName(c.name);
-      return (assignments[key] ?? (c.matchedCourseId || '__create__')) === '__create__';
-    }).length,
-    [parsed.detectedCourses, assignments]
-  );
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        onCancel();
-      }
-    };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, [onCancel]);
-
-  if (typeof document === 'undefined') return null;
+  const created = Object.values(assignments).filter(value => value === CREATE).length;
+  const blocks = useMemo(() => parsed.blocks.map(block => {
+    const assigned = assignments[block.detectedCourseKey || normalizeScheduleCourseName(block.title)];
+    return assigned === undefined ? block : { ...block, courseId: assigned && assigned !== CREATE ? assigned : undefined };
+  }), [parsed.blocks, assignments]);
+  const newName = parsed.name || fallbackName || 'Horario';
 
   return createPortal(
-    <div
-      style={{
-        position: 'fixed',
-        inset: 0,
-        zIndex: 9900,
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: 16,
-        background: 'rgba(6, 8, 12, 0.56)',
-        backdropFilter: 'blur(6px)',
-      }}
-      onClick={onCancel}
-    >
-      <section
-        role="dialog"
-        aria-modal="true"
-        aria-label="Vista previa del horario detectado"
-        className="bento-card"
-        onClick={e => e.stopPropagation()}
-        style={{
-          width: 'min(560px, calc(100vw - 32px))',
-          maxHeight: 'min(86vh, calc(100dvh - 36px))',
-          display: 'flex',
-          flexDirection: 'column',
-          overflow: 'hidden',
-          padding: 0,
-          borderRadius: 14,
-          border: '1px solid var(--line-strong)',
-          background: 'var(--canvas)',
-          boxShadow: '0 24px 64px rgba(0,0,0,0.44)',
-        }}
-      >
-        <header
-          style={{
-            padding: '16px 20px',
-            borderBottom: '1px solid var(--line)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 12,
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-            <span
-              style={{
-                width: 30,
-                height: 30,
-                borderRadius: 8,
-                background: 'color-mix(in srgb, var(--accent) 14%, var(--surface-1))',
-                color: 'var(--accent)',
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                flexShrink: 0,
-              }}
-            >
-              <Sparkles size={15} />
-            </span>
-            <div style={{ minWidth: 0 }}>
-              <h3 style={{ margin: 0, fontSize: 15.5, fontWeight: 650, color: 'var(--ink)' }}>
-                Horario detectado
-              </h3>
-              <p style={{ margin: '2px 0 0', fontSize: 12, color: 'var(--ink-3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                {parsed.name || fallbackName || 'Horario semanal'} · {parsed.blocks.length} bloques encontrados
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            aria-label="Cerrar vista previa"
-            onClick={onCancel}
-            style={{
-              width: 28,
-              height: 28,
-              borderRadius: 7,
-              border: '1px solid var(--line)',
-              background: 'transparent',
-              color: 'var(--ink-3)',
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              cursor: 'pointer',
-            }}
-          >
-            <X size={14} />
-          </button>
+    <div className="wp-backdrop" onPointerDown={event => { if (event.target === event.currentTarget) onCancel(); }}>
+      <section ref={ref} className="wp-dialog wp-import" role="dialog" aria-modal="true" aria-label="Vista previa del horario detectado" tabIndex={-1}>
+        <header>
+          <div><h2>{newName}</h2><p>{blocks.length} {blocks.length === 1 ? 'clase' : 'clases'} por semana</p></div>
+          <IconButton label="Cerrar vista previa" size={30} variant="ghost" onClick={onCancel}><X size={16} /></IconButton>
         </header>
-
-        <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '16px 20px', display: 'grid', gap: 14 }}>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
-            <label style={{ display: 'grid', gap: 5, flex: '1 1 160px', fontSize: 12 }}>
-              Horario de destino
-              <select className="input-base" value={targetId} onChange={e => { setTargetId(e.target.value); setMode('append'); }}>
-                {!target && <option value={targetId} disabled>El horario ya no existe</option>}
-                {store.profiles.map(profile => <option key={profile.id} value={profile.id}>{profile.name}</option>)}
-              </select>
-            </label>
-            {hasBlocks && (
-              <label style={{ display: 'grid', gap: 5, flex: '1 1 160px', fontSize: 12 }}>
-                Acción de importación
-                <select className="input-base" value={mode} onChange={e => setMode(e.target.value === 'replace' ? 'replace' : 'append')}>
-                  <option value="append">Añadir a los {target?.blocks.length} bloques</option>
-                  <option value="replace">Reemplazar los {target?.blocks.length} bloques</option>
-                </select>
-              </label>
+        <div className="wp-import-body">
+          <div className="wp-import-week"><ScheduleWeek label="Clases detectadas" blocks={blocks} /></div>
+          <aside>
+            <div className="wp-field">
+              <span>Guardar en</span>
+              <WestSelect ariaLabel="Horario de destino" value={target ? targetId : NEW_SCHEDULE_ID} style={{ width: '100%' }}
+                onChange={id => { setTargetId(id); setMode('append'); }}
+                options={[{ value: NEW_SCHEDULE_ID, label: 'Un horario nuevo' }, ...store.profiles.map(profile => ({ value: profile.id, label: profile.name }))]} />
+            </div>
+            {!!target?.blocks.length && (
+              <Segmented block label="Qué hacer con las clases actuales" value={mode} onChange={setMode} options={[
+                { value: 'append', label: `Sumar a las ${target.blocks.length}` }, { value: 'replace', label: 'Reemplazar' },
+              ]} />
             )}
-          </div>
-          {parsed.detectedCourses.length > 0 && (
-            <div style={{ display: 'grid', gap: 8, padding: '12px 14px', borderRadius: 10, border: '1px solid var(--line)', background: 'var(--surface-1)' }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 11.5, fontWeight: 620, color: 'var(--ink-2)' }}>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                  <BookOpen size={13} /> Cursos reconocidos ({parsed.detectedCourses.length})
-                </span>
-                {linkedCount > 0 && (
-                  <span style={{ color: '#10B981', fontWeight: 600 }}>
-                    {linkedCount} vinculado{linkedCount === 1 ? '' : 's'}
-                  </span>
-                )}
+            {parsed.detectedCourses.length > 0 && (
+              <div className="wp-field">
+                <span>Cursos</span>
+                <ul className="wp-import-courses">
+                  {parsed.detectedCourses.map(course => {
+                    const key = normalizeScheduleCourseName(course.name);
+                    const value = assignments[key] ?? '';
+                    const color = courses.find(item => item.id === value)?.color || course.color;
+                    return (
+                      <li key={key || course.name}>
+                        <i className="wp-dot" style={{ background: color }} />
+                        <span title={course.name}>{course.name}</span>
+                        <WestSelect compact ariaLabel={`Curso para ${course.name}`} value={value} style={{ width: 132 }}
+                          onChange={next => setAssignments(current => ({ ...current, [key]: next }))}
+                          options={[{ value: CREATE, label: 'Crear curso' }, { value: '', label: 'Sin curso' }, ...courses.map(item => ({ value: item.id, label: item.name, color: item.color }))]} />
+                      </li>
+                    );
+                  })}
+                </ul>
               </div>
-              <div style={{ display: 'grid', gap: 6, maxHeight: 170, overflowY: 'auto' }}>
-                {parsed.detectedCourses.map(course => {
-                  const key = normalizeScheduleCourseName(course.name);
-                  const currentVal = assignments[key] ?? (course.matchedCourseId || '__create__');
-                  const matchedExisting = courses.find(c => c.id === currentVal);
-                  return (
-                    <div
-                      key={course.name}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: 10,
-                        padding: '6px 10px',
-                        borderRadius: 8,
-                        border: `1px solid ${matchedExisting ? 'rgba(16,185,129,0.34)' : 'var(--line-soft)'}`,
-                        background: matchedExisting ? 'rgba(16,185,129,0.08)' : 'var(--canvas)',
-                      }}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0, flex: 1 }}>
-                        <i style={{ width: 8, height: 8, borderRadius: '50%', background: matchedExisting?.color || course.color, flexShrink: 0, display: 'inline-block' }} />
-                        <span style={{ fontSize: 12, fontWeight: 560, color: 'var(--ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {course.name}
-                        </span>
-                        {course.code && (
-                          <small style={{ fontSize: 10, color: 'var(--ink-3)', fontFamily: 'var(--font-mono)', flexShrink: 0 }}>
-                            {course.code}
-                          </small>
-                        )}
-                      </div>
-                      <select
-                        aria-label={`Curso para ${course.name}`}
-                        value={currentVal}
-                        onChange={e => {
-                          const val = e.target.value;
-                          setAssignments(prev => ({ ...prev, [key]: val }));
-                        }}
-                        style={{
-                          height: 28,
-                          maxWidth: 210,
-                          minWidth: 145,
-                          padding: '0 8px',
-                          borderRadius: 7,
-                          border: '1px solid var(--line)',
-                          background: 'var(--surface-1)',
-                          color: 'var(--ink)',
-                          fontSize: 11.5,
-                          fontFamily: 'var(--font-primary)',
-                          cursor: 'pointer',
-                        }}
-                      >
-                        <option value="__create__">+ Crear curso nuevo</option>
-                        <option value="">Sin vincular</option>
-                        {courses.map(ex => (
-                          <option key={ex.id} value={ex.id}>
-                            Vincular: {ex.name}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  );
-                })}
-              </div>
-              {newCoursesCount > 0 && (
-                <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4, fontSize: 12, color: 'var(--ink)', cursor: 'pointer' }}>
-                  <input
-                    type="checkbox"
-                    checked={createCourses}
-                    onChange={e => setCreateCourses(e.target.checked)}
-                    style={{ width: 15, height: 15, accentColor: 'var(--accent)', margin: 0 }}
-                  />
-                  <span>
-                    Crear {newCoursesCount} {newCoursesCount === 1 ? 'curso nuevo' : 'cursos nuevos'} en Cursos y vincularlos
-                  </span>
-                </label>
-              )}
-            </div>
-          )}
-
-          <div style={{ display: 'grid', gap: 6 }}>
-            <div style={{ fontSize: 11.5, fontWeight: 620, color: 'var(--ink-2)' }}>
-              Bloques detectados ({parsed.blocks.length})
-            </div>
-            <div style={{ display: 'grid', gap: 6, maxHeight: 220, overflowY: 'auto' }}>
-              {parsed.blocks.slice(0, 14).map((b, i) => (
-                <div
-                  key={`${b.day}-${b.startTime}-${i}`}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 10,
-                    padding: '8px 11px',
-                    borderRadius: 8,
-                    border: '1px solid var(--line-soft)',
-                    borderLeft: `3px solid ${b.color}`,
-                    background: 'var(--surface-1)',
-                    fontSize: 12,
-                  }}
-                >
-                  <div style={{ minWidth: 0 }}>
-                    <div style={{ fontWeight: 600, color: 'var(--ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {b.title}
-                    </div>
-                    {(b.room || b.teacher) && (
-                      <div style={{ fontSize: 11, color: 'var(--ink-3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {[b.room, b.teacher].filter(Boolean).join(' · ')}
-                      </div>
-                    )}
-                  </div>
-                  <div style={{ textAlign: 'right', flexShrink: 0, fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--ink-2)' }}>
-                    <div>{DAY_LABELS_FULL[b.day]}</div>
-                    <div>{b.startTime}–{b.endTime}</div>
-                  </div>
-                </div>
-              ))}
-              {parsed.blocks.length > 14 && (
-                <p style={{ margin: 0, fontSize: 11.5, color: 'var(--ink-3)' }}>
-                  … y {parsed.blocks.length - 14} bloques más listos para importar.
-                </p>
-              )}
-            </div>
-          </div>
+            )}
+            {parsed.skipped.length > 0 && (
+              <p className="wp-error" role="status">No se leyó bien el día o la hora de: {parsed.skipped.join(', ')}. Añádelas a mano después.</p>
+            )}
+          </aside>
         </div>
-
-        <footer
-          style={{
-            padding: '13px 20px',
-            borderTop: '1px solid var(--line)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'flex-end',
-            gap: 8,
-          }}
-        >
-          <button type="button" className="btn-secondary" onClick={onCancel} style={{ height: 34, padding: '0 14px', fontSize: 12.5 }}>
-            Cancelar
-          </button>
-          <button
-            type="button"
-            className="btn-primary"
-            disabled={!target}
-            onClick={() => onConfirm(createCourses, effectiveAssignments, targetId, hasBlocks ? mode : 'replace')}
-            style={{ height: 34, padding: '0 16px', fontSize: 12.5, fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 6 }}
-          >
-            <Check size={14} /> Aplicar horario
-          </button>
+        <footer>
+          {created > 0 && <span className="wp-hint">Se {created === 1 ? 'creará 1 curso' : `crearán ${created} cursos`}.</span>}
+          <Button onClick={onCancel}>Cancelar</Button>
+          <Button variant="primary" onClick={() => onConfirm(assignments, target ? targetId : NEW_SCHEDULE_ID, target?.blocks.length ? mode : 'replace')}>Guardar horario</Button>
         </footer>
       </section>
-    </div>,
-    document.body
-  );
+    </div>, document.body);
 }

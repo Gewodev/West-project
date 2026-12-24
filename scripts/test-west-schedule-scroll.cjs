@@ -18,9 +18,9 @@ async function run() {
       localStorage.setItem('owa_sched_images_v3', JSON.stringify([{id:'qa',title:'Horario de prueba',dataUrl:'data:image/svg+xml,'+encodeURIComponent(svg)}]));
     });
     await page.goto(base, { waitUntil:'domcontentloaded' });
-    const sheet = page.locator('.west-schedule-sheet');
+    const sheet = page.locator('.wp-image');
     await sheet.getByRole('img',{name:'Horario de prueba'}).waitFor();
-    await page.waitForFunction(() => document.querySelector('.west-schedule-sheet img')?.naturalHeight === 1450);
+    await page.waitForFunction(() => document.querySelector('.wp-image img')?.naturalHeight === 1450);
     const state = await sheet.evaluate(element => ({
       overflow:getComputedStyle(element).overflowY, required:element.scrollHeight, available:element.clientHeight,
     }));
@@ -28,15 +28,15 @@ async function run() {
     assert.ok(state.required > state.available + 200, JSON.stringify(state));
     await sheet.hover();
     await page.mouse.wheel(0,1200);
-    await page.waitForFunction(() => document.querySelector('.west-schedule-sheet').scrollTop > 100);
+    await page.waitForFunction(() => document.querySelector('.wp-image').scrollTop > 100);
     await page.getByRole('button',{name:'Ampliar imagen'}).click();
     await sheet.hover();
     await page.mouse.wheel(600,0);
-    await page.waitForFunction(() => document.querySelector('.west-schedule-sheet').scrollLeft > 40);
+    await page.waitForFunction(() => document.querySelector('.wp-image').scrollLeft > 40);
     await sheet.focus();
     await page.keyboard.press('End');
     await page.waitForFunction(() => {
-      const area = document.querySelector('.west-schedule-sheet');
+      const area = document.querySelector('.wp-image');
       return area.scrollTop >= area.scrollHeight - area.clientHeight - 2;
     });
     assert.equal(await page.getByRole('button',{name:'Configurar bloques'}).count(), 0);

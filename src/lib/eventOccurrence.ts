@@ -14,7 +14,9 @@ export function nextOccurrence<T extends OccurrenceEvent>(event: T, now = new Da
   const candidates: T[] = [];
   const future = (e: T) => e.date >= today && (e.allDay || !e.startTime || new Date(e.date+'T'+e.startTime).getTime() >= now.getTime());
   const add = (date: string) => {
-    if (event.exceptions?.includes(date)) return;
+    // Older versions also listed a moved day as an exception; the move wins.
+    const movedTo = overrides[date]?.date;
+    if (event.exceptions?.includes(date) && !(movedTo && movedTo !== date)) return;
     const value = { ...event, date, ...overrides[date], id: event.id } as T;
     if (future(value)) candidates.push(value);
   };

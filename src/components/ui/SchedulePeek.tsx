@@ -1,77 +1,100 @@
-import React,{useEffect,useRef,useState} from 'react';
-import {createPortal} from 'react-dom';
-import {get} from 'idb-keyval';
-import {CalendarDays,X,ChevronLeft,ChevronRight} from 'lucide-react';
-import {useDialogFocus} from '../../hooks/useDialogFocus';
-import {isShortcutCapturingOrCommitted} from '../../lib/commandShortcuts';
-import {readScheduleShortcut,matchesScheduleShortcut,SCHEDULE_COMMAND_EVENT,SCHEDULE_SHORTCUT_EVENT} from '../../lib/scheduleShortcut';
-import {
-  SCHEDULE_IMAGE_CHANGE_EVENT,
-  hydrateActiveScheduleImageRef,
-  readActiveScheduleImageRef,
-  resolveActiveScheduleImageIndex,
-  saveActiveScheduleImageRef,
-  type ActiveScheduleImageRef,
-} from '../../lib/scheduleProfiles';
-type ImageItem={id:string;title:string;dataUrl:string};
-function Panel({onClose,onConfigure}:{onClose:()=>void;onConfigure:()=>void}){
- const ref=useRef<HTMLElement>(null),[images,setImages]=useState<ImageItem[]>([]),imagesRef=useRef<ImageItem[]>([]),activeRef=useRef<ActiveScheduleImageRef>(readActiveScheduleImageRef()),[index,setIndex]=useState(()=>activeRef.current.index),[loading,setLoading]=useState(true),[error,setError]=useState('');
- imagesRef.current=images;
- useDialogFocus(ref,true,onClose);
- useEffect(()=>{
-  let live=true;
-  const applyRef=(nextRef:ActiveScheduleImageRef)=>{
-    activeRef.current=nextRef;
-    const list=imagesRef.current;
-    if(list.length>0)setIndex(resolveActiveScheduleImageIndex(list,nextRef));
-    else setIndex(nextRef.index);
-  };
-  (async()=>{
-   try{
-    let items=await get<ImageItem[]>('owa_sched_images_v3');
-    if(!items?.length){try{items=JSON.parse(localStorage.getItem('owa_sched_images_v3')||'[]');}catch{}}
-    const hydratedRef=await hydrateActiveScheduleImageRef();
-    if(hydratedRef)activeRef.current=hydratedRef;
-    if(live){
-     const safeList=Array.isArray(items)?items:[];
-     imagesRef.current=safeList;
-     setImages(safeList);
-     setIndex(resolveActiveScheduleImageIndex(safeList,activeRef.current));
-    }
-   }catch{
-    if(live)setError('No se pudo leer el horario guardado. Tus imágenes se conservan.');
-   }finally{
-    if(live)setLoading(false);
-   }
-  })().catch(()=>{});
-  const onImageRefChanged=(ev:Event)=>{
-   const detail=(ev as CustomEvent<ActiveScheduleImageRef>).detail;
-   applyRef(detail&&typeof detail.index==='number'?detail:readActiveScheduleImageRef());
-  };
-  window.addEventListener(SCHEDULE_IMAGE_CHANGE_EVENT,onImageRefChanged);
-  return()=>{
-   live=false;
-   window.removeEventListener(SCHEDULE_IMAGE_CHANGE_EVENT,onImageRefChanged);
-  };
- },[]);
- const stepTo=(nextIdx:number)=>{
-  const list=imagesRef.current;
-  if(!list.length)return;
-  const clamped=Math.max(0,Math.min(nextIdx,list.length-1));
-  activeRef.current=saveActiveScheduleImageRef(clamped,list[clamped]?.id);
-  setIndex(clamped);
- };
- const safeIdx=images.length>0?Math.max(0,Math.min(index,images.length-1)):0;
- const image=images[safeIdx];
- return createPortal(<div className="schedule-peek-backdrop" onPointerDown={e=>{if(e.target===e.currentTarget)onClose();}}><section ref={ref} className="schedule-peek schedule-peek-compact" role="dialog" aria-modal="true" aria-label="Horario rápido" tabIndex={-1} onKeyDown={e=>{if(images.length<=1)return;if(e.key==='ArrowLeft'){e.preventDefault();stepTo(safeIdx-1);}else if(e.key==='ArrowRight'){e.preventDefault();stepTo(safeIdx+1);}}}>
- <header><div><span><CalendarDays size={16}/>Horario</span><h2>{image?.title||'Tu horario a mano'}</h2></div><button aria-label="Cerrar horario" onClick={onClose}><X size={18}/></button></header>
- <div className="schedule-peek-body">{loading?<p>Cargando horario…</p>:error?<p role="alert">{error}</p>:image?<img src={image.dataUrl} alt={image.title||'Horario'} decoding="async"/>:<div className="schedule-peek-empty"><CalendarDays size={30}/><h3>Aún no hay un horario</h3><p>Añade tu imagen desde Planificador → Horario.</p><button className="btn-secondary" onClick={()=>{onClose();onConfigure();}}>Ir al planificador</button></div>}</div>
- {images.length>1&&<footer><button aria-label="Horario anterior" disabled={safeIdx===0} onClick={()=>stepTo(safeIdx-1)}><ChevronLeft size={16}/></button><span>{safeIdx+1} de {images.length}</span><button aria-label="Horario siguiente" disabled={safeIdx>=images.length-1} onClick={()=>stepTo(safeIdx+1)}><ChevronRight size={16}/></button></footer>}
- </section></div>,document.body);
+import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { CalendarDays, ChevronLeft, ChevronRight, Pencil, X } from 'lucide-react';
+import { useDialogFocus } from '../../hooks/useDialogFocus';
+import { useScheduleImages, useScheduleStore } from '../../hooks/useScheduleStore';
+import { isShortcutCapturingOrCommitted } from '../../lib/commandShortcuts';
+import { imageForSchedule } from '../../lib/scheduleImages';
+import type { ScheduleBlock } from '../../lib/scheduleProfiles';
+import { readScheduleShortcut, matchesScheduleShortcut, SCHEDULE_COMMAND_EVENT, SCHEDULE_SHORTCUT_EVENT } from '../../lib/scheduleShortcut';
+import ScheduleWeek from '../views/planificacion/ScheduleWeek';
+import { Button, IconButton, Segmented } from './kit';
+import '../views/planificacion/planner.css';
+
+type Entry = { id: string; title: string; blocks: readonly ScheduleBlock[]; dataUrl?: string };
+
+function Panel({ onClose, onConfigure }: { onClose: () => void; onConfigure: () => void }) {
+  const ref = useRef<HTMLElement>(null);
+  const store = useScheduleStore();
+  const { images, status } = useScheduleImages();
+  const [chosen, setChosen] = useState(store.activeProfileId);
+  const [view, setView] = useState<'week' | 'image'>('week');
+  useDialogFocus(ref, true, onClose);
+
+  const used = new Set<string>();
+  const entries: Entry[] = store.profiles.flatMap(profile => {
+    const image = imageForSchedule(profile, images, store.profiles);
+    if (image) used.add(image.id);
+    return profile.blocks.length || image ? [{ id: profile.id, title: profile.name, blocks: profile.blocks, dataUrl: image?.dataUrl }] : [];
+  });
+  // Photos from before each one had its own schedule.
+  for (const image of images) if (!used.has(image.id)) entries.push({ id: image.id, title: image.title || 'Horario', blocks: [], dataUrl: image.dataUrl });
+
+  const index = Math.max(0, entries.findIndex(item => item.id === chosen));
+  const entry = entries[index];
+  const step = (by: number) => { const next = entries[index + by]; if (next) setChosen(next.id); };
+  const showImage = !!entry?.dataUrl && (view === 'image' || !entry.blocks.length);
+
+  return createPortal(
+    <div className="wp-backdrop wp-peek-backdrop" onPointerDown={event => { if (event.target === event.currentTarget) onClose(); }}>
+      <section ref={ref} className="wp-dialog wp-peek" role="dialog" aria-modal="true" aria-label="Horario rápido" tabIndex={-1} data-empty={!entry || undefined}
+        onKeyDown={event => {
+          if ((event.target as Element).closest('.wp-grid, [role="radiogroup"]')) return;
+          if (event.key === 'ArrowLeft') step(-1); else if (event.key === 'ArrowRight') step(1);
+        }}>
+        <header>
+          <div><h2>{entry?.title || 'Horario'}</h2></div>
+          <div className="wp-bar-actions">
+            {entry?.dataUrl && entry.blocks.length > 0 && (
+              <Segmented label="Vista del horario" size="sm" value={view} onChange={setView} options={[{ value: 'week', label: 'Semana' }, { value: 'image', label: 'Imagen' }]} />
+            )}
+            {entries.length > 1 && <>
+              <IconButton label="Horario anterior" size={30} variant="ghost" disabled={index === 0} onClick={() => step(-1)}><ChevronLeft size={17} /></IconButton>
+              <IconButton label="Horario siguiente" size={30} variant="ghost" disabled={index === entries.length - 1} onClick={() => step(1)}><ChevronRight size={17} /></IconButton>
+            </>}
+            {entry && <IconButton label="Editar horario" size={30} variant="ghost" onClick={() => { onClose(); onConfigure(); }}><Pencil size={15} /></IconButton>}
+            <IconButton label="Cerrar horario" size={30} variant="ghost" onClick={onClose}><X size={17} /></IconButton>
+          </div>
+        </header>
+        <div className="wp-peek-body">
+          {showImage ? <img src={entry.dataUrl} alt={entry.title} decoding="async" />
+            : entry ? <ScheduleWeek label={entry.title} blocks={entry.blocks} />
+            : status === 'loading' ? <p className="wp-hint">Cargando horario…</p>
+            : status === 'error' ? <p className="wp-error" role="alert">No se pudo leer el horario guardado. Tus imágenes se conservan.</p>
+            : (
+              <div className="wp-image-empty">
+                <CalendarDays size={26} aria-hidden="true" />
+                <h3>Aún no hay un horario</h3>
+                <p>Carga una foto o añade tus clases y lo verás aquí.</p>
+                <Button variant="primary" onClick={() => { onClose(); onConfigure(); }}>Crear horario</Button>
+              </div>
+            )}
+        </div>
+      </section>
+    </div>, document.body);
 }
-export default function SchedulePeek({onConfigure}:{onConfigure:()=>void}){
- const [open,setOpen]=useState(false),[shortcut,setShortcut]=useState(readScheduleShortcut);
- useEffect(()=>{const changed=()=>setShortcut(readScheduleShortcut()),toggle=()=>setOpen(v=>!v);window.addEventListener(SCHEDULE_COMMAND_EVENT,toggle);window.addEventListener(SCHEDULE_SHORTCUT_EVENT,changed);return()=>{window.removeEventListener(SCHEDULE_COMMAND_EVENT,toggle);window.removeEventListener(SCHEDULE_SHORTCUT_EVENT,changed);};},[]);
- useEffect(()=>{const key=(event:KeyboardEvent)=>{if(event.defaultPrevented||!matchesScheduleShortcut(event,shortcut))return;if(isShortcutCapturingOrCommitted(event.code))return;if((event.target as Element)?.closest?.('input,textarea,[contenteditable=true],select'))return;if(document.querySelector('[role=dialog][aria-modal=true]:not(.schedule-peek):not(.angu-settings-backdrop)'))return;event.preventDefault();setOpen(v=>!v);};window.addEventListener('keydown',key);return()=>window.removeEventListener('keydown',key);},[shortcut]);
- return open?<Panel onClose={()=>setOpen(false)} onConfigure={onConfigure}/>:null;
+
+export default function SchedulePeek({ onConfigure }: { onConfigure: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [shortcut, setShortcut] = useState(readScheduleShortcut);
+  useEffect(() => {
+    const changed = () => setShortcut(readScheduleShortcut());
+    const toggle = () => setOpen(value => !value);
+    window.addEventListener(SCHEDULE_COMMAND_EVENT, toggle);
+    window.addEventListener(SCHEDULE_SHORTCUT_EVENT, changed);
+    return () => { window.removeEventListener(SCHEDULE_COMMAND_EVENT, toggle); window.removeEventListener(SCHEDULE_SHORTCUT_EVENT, changed); };
+  }, []);
+  useEffect(() => {
+    const key = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || !matchesScheduleShortcut(event, shortcut)) return;
+      if (isShortcutCapturingOrCommitted(event.code)) return;
+      if ((event.target as Element)?.closest?.('input,textarea,[contenteditable=true],select')) return;
+      if (document.querySelector('[role=dialog][aria-modal=true]:not(.wp-peek):not(.angu-settings-backdrop)')) return;
+      event.preventDefault();
+      setOpen(value => !value);
+    };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [shortcut]);
+  return open ? <Panel onClose={() => setOpen(false)} onConfigure={onConfigure} /> : null;
 }

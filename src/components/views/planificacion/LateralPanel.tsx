@@ -9,7 +9,8 @@ import { format } from 'date-fns';
 import { es } from 'date-fns/locale';
 import { PlanEvent } from './EventModal';
 import type { ScheduleClass } from './ScheduleBuilder';
-import ScheduleManagerSettings from '../../ui/ScheduleManagerSettings';
+import ScheduleBlockEditor from './ScheduleBlockEditor';
+import { useScheduleStore } from '../../../hooks/useScheduleStore';
 import { fmtTimeRange, useApp } from '../../../store/AppContext';
 import { openFileSmart } from '../../../lib/openFileSmart';
 import { GoogleClassroomIcon, GoogleDriveIcon, GoogleDocsIcon, GoogleSheetsIcon, GoogleSlidesIcon, GoogleFormsIcon, WordIcon, ExcelIcon, PowerPointIcon } from '../../ui/GoogleIcons';
@@ -125,10 +126,11 @@ function ScheduleDetails({ item, onClose, timeFormat }: { item: Extract<Selected
   const { block, date } = item;
   const { courses, navigateToCourse } = useAppSlice(['courses', 'navigateToCourse']);
   const course = courses.find(c => c.id === block.courseId);
+  const saved = useScheduleStore().profiles.find(profile => profile.id === block.source?.profileId)?.blocks.find(item => item.id === block.source?.blockId);
   const [editing, setEditing] = useState(false);
 
-  if (editing && block.source) {
-    return <ScheduleManagerSettings editTarget={block.source} onEditCancel={() => setEditing(false)} onEditSaved={onClose} />;
+  if (editing && block.source && saved) {
+    return <ScheduleBlockEditor profileId={block.source.profileId} block={saved} onDone={onClose} />;
   }
 
   return (
@@ -145,7 +147,7 @@ function ScheduleDetails({ item, onClose, timeFormat }: { item: Extract<Selected
       )}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
         {course && <button type="button" className="btn-secondary" onClick={() => { onClose(); navigateToCourse(course.id); }}><BookOpen size={13} aria-hidden="true" /> Abrir {course.name}</button>}
-        {block.source && <button type="button" className="btn-secondary" onClick={() => setEditing(true)}><Pencil size={13} aria-hidden="true" /> Editar bloque</button>}
+        {saved && <button type="button" className="btn-secondary" onClick={() => setEditing(true)}><Pencil size={13} aria-hidden="true" /> Editar bloque</button>}
       </div>
     </div>
   );

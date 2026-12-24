@@ -35,7 +35,8 @@ import {
 import EventModal, { PlanEvent } from './planificacion/EventModal';
 import ScheduleBuilder, { ScheduleClass } from './planificacion/ScheduleBuilder';
 import { SCHEDULE_EDITOR_EVENT } from '../../lib/scheduleShortcut';
-import { getPlannerScheduleProfileIds, hydrateScheduleStoreFromBackup, loadScheduleStore, SCHEDULE_STORE_EVENT, type ScheduleStoreState } from '../../lib/scheduleProfiles';
+import { getPlannerScheduleProfileIds } from '../../lib/scheduleProfiles';
+import { useScheduleStore } from '../../hooks/useScheduleStore';
 import HabitsView from './planificacion/HabitsView';
 import LateralPanel, { SelectedItem } from './planificacion/LateralPanel';
 import { fuzzyMatch } from '../../lib/fuzzy';
@@ -169,21 +170,7 @@ export default function Planificacion() {
 
   const [events, setEvents]    = useState<PlanEvent[]>([]);
   const [classes, setClasses]  = useState<ScheduleClass[]>([]);
-  const [scheduleStore, setScheduleStore] = useState(loadScheduleStore);
-  useEffect(() => {
-    let alive = true;
-    const sync = (event: Event) => {
-      setScheduleStore((event as CustomEvent<ScheduleStoreState>).detail || loadScheduleStore());
-    };
-    window.addEventListener(SCHEDULE_STORE_EVENT, sync);
-    window.addEventListener('storage', sync);
-    void hydrateScheduleStoreFromBackup().then(store => { if (alive && store) setScheduleStore(store); });
-    return () => {
-      alive = false;
-      window.removeEventListener(SCHEDULE_STORE_EVENT, sync);
-      window.removeEventListener('storage', sync);
-    };
-  }, []);
+  const scheduleStore = useScheduleStore();
 
   const classesByDay = useMemo(() => {
     const courseColors = new Map(courses.map(course => [course.id, course.color]));
@@ -291,8 +278,6 @@ export default function Planificacion() {
     useSensor(PointerSensor, { activationConstraint: { delay: 200, tolerance: 6 } })
   );
 
-  const imgInputRef = useRef<HTMLInputElement>(null);
-  const [scheduleImageUrl, setScheduleImageUrl] = useState<string | null>(null);
   const [showScheduleBuilder, setShowScheduleBuilder] = useState(() => {
     try { return localStorage.getItem('owa_show_schedule') === 'true'; } catch { return false; }
   });
@@ -757,8 +742,8 @@ export default function Planificacion() {
       {showScheduleBuilder || showHabits ? (
         <div style={{ display:'flex', flex:1, gap:16, minHeight:0, overflow:'hidden' }}>
           {showScheduleBuilder && (
-            <div className="west-planner-schedule">
-              <ScheduleBuilder scheduleImageUrl={scheduleImageUrl} onSetScheduleImage={setScheduleImageUrl} imgInputRef={imgInputRef} />
+            <div className="wp-fill">
+              <ScheduleBuilder />
             </div>
           )}
           {showHabits && (
@@ -1799,8 +1784,6 @@ export default function Planificacion() {
         </div>, document.body
       )}
 
-      <input ref={imgInputRef} type="file" accept="image/*" style={{ display:'none' }}
-        onChange={e=>{ const f=e.target.files?.[0]; if(f){const url=URL.createObjectURL(f);setScheduleImageUrl(url);} }}/>
 
       {confirmDeleteSession && showPlanModal && createPortal(
         <div style={{
