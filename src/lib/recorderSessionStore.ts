@@ -152,8 +152,10 @@ function nameFor(date: Date, timeFormat?: '12h' | '24h'): string {
 /** Held while a recording is alive: the next start knows which drafts have no owner. */
 function lockDraft(id: string): () => void {
   let release = () => {};
-  void navigator.locks?.request(`west-recording:${id}`, () => new Promise<void>(resolve => { release = resolve; })).catch(() => {});
-  return () => release();
+  const released = new Promise<void>(resolve => { release = resolve; });
+  // Released before it is granted, it lets go as soon as it arrives.
+  void navigator.locks?.request(`west-recording:${id}`, () => released).catch(() => {});
+  return release;
 }
 
 function draftOf(current: Session): RecordingDraft {
@@ -375,6 +377,8 @@ async function reconnect(options: RecordingOptions, title: string) {
     if (!state.saving && !state.savePending) {
       try {
         await open({ ...options, deviceId: undefined }, `${base} · parte ${part}`);
+        // "Detener" while the microphone was opening.
+        if (!wantsReconnect) return recorderSessionStore.stopAndSave();
         toast.success('La grabación sigue con otro micrófono.');
         wantsReconnect = false;
         return;
@@ -403,8 +407,10 @@ export function recoverRecordings(): Promise<number> {
         }
         await deleteRecordingDraft(draft.id);
       };
-      if (!navigator.locks) await recover();
-      else await navigator.locks.request(`west-recording:${draft.id}`, { ifAvailable: true }, lock => (lock ? recover() : undefined));
+      try {
+        if (!navigator.locks) await recover();
+        else await navigator.locks.request(`west-recording:${draft.id}`, { ifAvailable: true }, lock => (lock ? recover() : undefined));
+      } catch { /* this draft stays for the next start; the others are still recovered */ }
     }
     if (recovered > 0) {
       toast.success(recovered === 1 ? 'Se recuperó una grabación que quedó a medias.' : `Se recuperaron ${recovered} grabaciones que quedaron a medias.`);
@@ -439,7 +445,7 @@ export const recorderSessionStore = {
     return () => { levelListeners.delete(listener); };
   },
   getLiveLevel: () => level,
-  /** Last minute of levels, oldest first. Negative values are noise without voice. */
+  /** Last minute of levels in a ring: level number n is at n % length. Negative values are noise without voice. */
   recentLevels: () => ({ values: recent, count: recentCount, secondsEach: BLOCK_SEC }),
 
   setStudioMounted(studioMounted: boolean) {
@@ -447,7 +453,7 @@ export const recorderSessionStore = {
   },
 
   async startRecording(options: RecordingOptions): Promise<boolean> {
-    if (state.starting || state.recording || state.saving || state.savePending) return false;
+    if (state.starting || state.recording || state.saving || state.savePending || state.reconnecting) return false;
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
       toast.error('Este equipo no permite grabar audio.');
       return false;

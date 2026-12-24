@@ -9,7 +9,7 @@ import {
 } from '../../lib/audioRecorderEngine';
 import { classTranscription, exportAudio, isDesktop, type TranscriptionState } from '../../lib/classTranscription';
 import {
-  hasTranscript, loadVoiceClipAudio, loadVoiceTranscript, patchVoiceClip, saveVoiceTranscript, type VoiceClipMeta,
+  addClipBookmark, hasTranscript, loadVoiceClipAudio, loadVoiceTranscript, patchVoiceClip, saveVoiceTranscript, type VoiceClipMeta,
 } from '../../lib/voiceClipStore';
 import { Button, IconButton, Segmented } from '../ui/kit';
 import { megabytes } from './EnginePanel';
@@ -163,11 +163,7 @@ export function ClipView({ clip, player, transcription, view, onView, onAddNote,
     }
   };
 
-  const addMark = () => {
-    const bookmarks = clip.bookmarks ?? [];
-    const next = [...bookmarks, { id: `bm-${Date.now()}`, sec: Math.floor(player.time()), label: `Marca ${bookmarks.length + 1}` }];
-    void patchVoiceClip(clip.id, { bookmarks: next.sort((a, b) => a.sec - b.sec) }).catch(() => toast.error('No se pudo guardar la marca.'));
-  };
+  const addMark = () => void addClipBookmark(clip.id, Math.floor(player.time())).catch(() => toast.error('No se pudo guardar la marca.'));
 
   return (
     <article className="rec-clip" data-clip-id={clip.id}>

@@ -5,7 +5,7 @@ import { formatClock, type CaptureMode } from '../../lib/audioRecorderEngine';
 import { classTranscription, isDesktop } from '../../lib/classTranscription';
 import { usePluginsStore } from '../../lib/pluginsStore';
 import { recorderSessionStore } from '../../lib/recorderSessionStore';
-import { deleteVoiceClip, hasTranscript, patchVoiceClip, type VoiceClipMeta } from '../../lib/voiceClipStore';
+import { addClipBookmark, deleteVoiceClip, hasTranscript, type VoiceClipMeta } from '../../lib/voiceClipStore';
 import { useAppSlice } from '../../store/AppContext';
 import { Button, IconButton, Ring, Segmented } from '../ui/kit';
 import VoiceActionAgentModal from '../ui/VoiceActionAgentModal';
@@ -100,7 +100,8 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
       const key = event.key.toLowerCase();
       if (shortcut && event.ctrlKey && event.shiftKey && key === 'f') {
         event.preventDefault();
-        if (recorderSessionStore.snapshot().recording) recorderSessionStore.stopAndSave();
+        const current = recorderSessionStore.snapshot();
+        if (current.recording || current.reconnecting) recorderSessionStore.stopAndSave();
         else now.start();
         return;
       }
@@ -111,12 +112,8 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
       else if (key === ' ') now.player.toggle();
       else if (key === 'arrowleft') now.player.seek(now.player.time() - 5);
       else if (key === 'arrowright') now.player.seek(now.player.time() + 5);
-      else if (key === 'b') {
-        const bookmarks = now.selected.bookmarks ?? [];
-        void patchVoiceClip(now.selected.id, {
-          bookmarks: [...bookmarks, { id: `bm-${Date.now()}`, sec: Math.floor(now.player.time()), label: `Marca ${bookmarks.length + 1}` }].sort((a, b) => a.sec - b.sec),
-        }).catch(() => toast.error('No se pudo guardar la marca.'));
-      } else return;
+      else if (key === 'b' && !event.repeat) void addClipBookmark(now.selected.id, Math.floor(now.player.time())).catch(() => toast.error('No se pudo guardar la marca.'));
+      else return;
       event.preventDefault();
     };
     window.addEventListener('keydown', onKey);
@@ -252,7 +249,7 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
               <AudioLines size={30} />
               <h2>Graba tu primera clase</h2>
               <p>West guarda el audio cada pocos segundos{isDesktop() ? ' y lo convierte en texto en tu equipo' : ''}. Puedes seguir usando el resto de la app mientras graba.</p>
-              <Button size="lg" variant="primary" onClick={start}><Mic size={16} />Grabar ahora</Button>
+              <Button size="lg" variant="primary" disabled={session.savePending} onClick={start}><Mic size={16} />Grabar ahora</Button>
             </div>
           )}
       </main>

@@ -124,6 +124,16 @@ export function patchVoiceClip(id: string, patch: Partial<VoiceClipMeta>) {
     : index);
 }
 
+/** Built on the marks the clip has when it is saved, so two quick ones both stay. */
+export function addClipBookmark(id: string, sec: number) {
+  return withIndex(index => index.map(clip => {
+    if (clip.id !== id) return clip;
+    const bookmarks = clip.bookmarks ?? [];
+    const mark = { id: `bm-${Date.now()}-${bookmarks.length}`, sec, label: `Marca ${bookmarks.length + 1}` };
+    return { ...clip, bookmarks: [...bookmarks, mark].sort((a, b) => a.sec - b.sec) };
+  }));
+}
+
 export function deleteVoiceClip(id: string) {
   return withIndex((index, store) => {
     store.delete(audioKey(id));

@@ -397,6 +397,9 @@ fn push(id: &str, audio: Vec<u8>) -> Result<(), String> {
     let Some(job) = jobs.as_mut().and_then(|jobs| jobs.get_mut(id)) else {
         return Err("La transcripción en vivo ya terminó.".into());
     };
+    if job.live.is_none() {
+        return Err("La transcripción en vivo ya terminó.".into());
+    }
     if job.waiting.fetch_add(audio.len(), Ordering::Relaxed) + audio.len() > MAX_WAITING_BYTES {
         job.stop(json!({ "type": "error", "message": LIVE_IS_LATE }));
         return Err(LIVE_IS_LATE.into());

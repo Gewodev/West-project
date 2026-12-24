@@ -348,7 +348,9 @@ fn join(words: &[Word]) -> String {
 }
 
 fn key(text: &str) -> String {
-    text.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+    let letters: String = text.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect();
+    // Punctuation on its own is only a repeat of the same punctuation.
+    if letters.is_empty() { text.to_string() } else { letters }
 }
 
 /// A recognizer that loses the thread repeats the same few words. People repeat

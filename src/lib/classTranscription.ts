@@ -137,7 +137,7 @@ async function transcribeBlob(
   }
 }
 
-let running: { clipId: string; controller: AbortController } | null = null;
+let running: { clipId: string; controller: AbortController; download?: VoiceModelId } | null = null;
 
 async function work(clipId: string) {
   const controller = new AbortController();
@@ -146,7 +146,13 @@ async function work(clipId: string) {
     const clip = (await loadVoiceClips()).find(item => item.id === clipId);
     if (!clip) return;
     const model = state.model;
-    if (!isReady(model)) await prepare(model);
+    if (!isReady(model)) {
+      // A download asked for in the panel is not this job's to cancel.
+      if (preparation?.model !== model) running.download = model;
+      await Promise.race([prepare(model), new Promise<never>((_, reject) => {
+        controller.signal.addEventListener('abort', () => reject(new Cancelled()), { once: true });
+      })]);
+    }
     if (controller.signal.aborted) throw new Cancelled();
     const audio = await loadVoiceClipAudio(clipId);
     if (!audio?.size) throw new Error('No se encontró el audio de esta grabación.');
@@ -171,7 +177,7 @@ async function work(clipId: string) {
         }
       });
     } catch (error) {
-      if (!replaces && segments.length > 0) await saveVoiceTranscript(clipId, segments, { untilSec, complete: false, engine });
+      if (!replaces && segments.length > 0) await saveVoiceTranscript(clipId, segments, { untilSec, complete: false, engine }).catch(() => {});
       throw error;
     }
     if (segments.length === 0) throw new Error('No se reconoció voz en esta grabación.');
@@ -258,7 +264,7 @@ export const classTranscription = {
     if (state.queue.includes(clipId)) update({ queue: state.queue.filter(id => id !== clipId) });
     if (running?.clipId !== clipId) return;
     running.controller.abort();
-    classTranscription.cancelPreparation();
+    if (running.download && preparation?.model === running.download) classTranscription.cancelPreparation();
   },
 
   dismissFailure: () => update({ failure: null }),
