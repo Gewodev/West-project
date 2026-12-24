@@ -88,3 +88,32 @@ export function plainTextToHtml(text: string): string {
     "<p>" + par.split("\n").map(l => l || "<br>").join("<br>") + "</p>"
   ).join("");
 }
+
+// Lo guardado conserva su formato completo, pero puede venir de un respaldo o de
+// otra app: se quita solo lo que ejecuta código o saca datos de la ventana. Si no
+// hay nada de eso devuelve el mismo texto, para que el editor no vea un cambio.
+const ACTIVE_TAGS = /^(script|iframe|frame|frameset|object|embed|applet|link|meta|base|form|foreignobject|set|animate\w*|noscript|noembed|noframes|xmp|plaintext|template)$/i;
+const ACTIVE_ATTRS = /^(on.*|srcdoc|formaction|action|ping)$/i;
+export function safeStoredHtml(html: string | null | undefined, passes = 4): string {
+  if (!html || !html.includes("<")) return html || "";
+  const doc = new DOMParser().parseFromString(`<body>${html}</body>`, "text/html");
+  let changed = false;
+  for (const el of Array.from(doc.querySelectorAll("*"))) {
+    if (ACTIVE_TAGS.test(el.localName) || (el.localName === "style" && el.namespaceURI !== doc.documentElement.namespaceURI)) {
+      if (el.localName === "form") el.replaceWith(...Array.from(el.childNodes));
+      else el.remove();
+      changed = true;
+      continue;
+    }
+    for (const name of el.getAttributeNames()) {
+      const value = (el.getAttribute(name) || "").replace(/[\u0000-\u0020]/g, "").slice(0, 40);
+      const runs = /(^|:)(href|src)$/i.test(name) && /^(javascript:|vbscript:|data:text\/)/i.test(value);
+      if (!runs && !ACTIVE_ATTRS.test(name)) continue;
+      el.removeAttribute(name);
+      changed = true;
+    }
+  }
+  // Al quitar algo, el texto resultante puede leerse de otra forma: se revisa de nuevo.
+  if (!changed) return html;
+  return passes > 1 ? safeStoredHtml(doc.body.innerHTML, passes - 1) : (doc.body.textContent || "").replace(/&/g, "&amp;").replace(/</g, "&lt;");
+}

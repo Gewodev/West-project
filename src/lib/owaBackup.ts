@@ -13,7 +13,11 @@ import { parseSavedArtists, persistSavedArtists, SAVED_ARTISTS_KEY } from './sav
 import type { Track } from '../store/AppContext';
 
 const STATE_KEY = 'owa_studio_data';
-const SECRET_RE = /token|secret|credential|google|supabase/i;
+const SECRET_RE = /token|secret|credential|google|supabase|api_?key|_key(_|$)/i;
+/** Lo único que un respaldo lleva y puede escribir: datos de West, nunca claves ni permisos. */
+export function isBackupKey(key:string):boolean{
+  return /^(owa|apheka|west|pohu)_/.test(key)&&!key.startsWith('apheka_mcp_')&&key!=='owa_charvis_providers_v1'&&!SECRET_RE.test(key);
+}
 function withoutLegacySecrets(value:unknown):unknown{
   if(!value||typeof value!=='object'||Array.isArray(value))return value;
   const state=value as Record<string,unknown>,settings=state.settings;
@@ -48,10 +52,7 @@ function lsEntries(): Record<string, string> {
   const out: Record<string, string> = {};
   for (let i = 0; i < localStorage.length; i++) {
     const k = localStorage.key(i);
-    if (!k) continue;
-    if (!k.startsWith('owa_')&&!k.startsWith('apheka_')&&!k.startsWith('west_')&&!k.startsWith('pohu_')) continue;
-    if(k.startsWith('apheka_mcp_')||k==='owa_charvis_providers_v1')continue;
-    if (SECRET_RE.test(k)) continue;
+    if (!k || !isBackupKey(k)) continue;
     const value=localStorage.getItem(k)||'';
     if(k===STATE_KEY){try{out[k]=JSON.stringify(withoutLegacySecrets(JSON.parse(value)));}catch{out[k]=value;}}else out[k]=value;
   }
@@ -142,7 +143,7 @@ export async function applyBackup(backup: OwaBackupFile): Promise<{ ok: boolean;
   try { sessionStorage.setItem(RESTORE_MARKER, '1'); } catch { /* noop */ }
   const ls = backup.localStorage || {};
   for (const [k, v] of Object.entries(ls)) {
-    if (k === SAVED_ARTISTS_KEY) continue;
+    if (k === SAVED_ARTISTS_KEY || typeof v !== 'string' || !isBackupKey(k)) continue;
     // safeSet con auto-liberación: con la cuota llena el setItem crudo fallaba
     // en silencio y el planificador quedaba sin sus eventos (solo se veían
     // las tareas, que viajan por IDB). Compat v1: misma lectura.

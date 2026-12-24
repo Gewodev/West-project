@@ -1882,7 +1882,7 @@ export default function ExcalidrawBoard() {
       .filter(el => el.text && el.text.trim())
       .map(el => `<li>${el.text!.replace(/</g, '&lt;')}</li>`)
       .join('');
-    const html = `<h2>${activeBoard.title}</h2><p><em>Diagrama de Pizarra con ${activeBoard.elements.length} elementos</em></p>${textItems ? `<ul>${textItems}</ul>` : '<p>Elementos gráficos guardados.</p>'}`;
+    const html = `<h2>${activeBoard.title.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</h2><p><em>Diagrama de Pizarra con ${activeBoard.elements.length} elementos</em></p>${textItems ? `<ul>${textItems}</ul>` : '<p>Elementos gráficos guardados.</p>'}`;
     addNote({
       title: `Pizarra: ${activeBoard.title}`,
       subtitle: `${activeBoard.elements.length} elementos`,

@@ -56,7 +56,7 @@ import { renderMathAtCaret, editMathSource, prepareMathClipboard } from '../../l
 import { fuzzyMatch } from '../../lib/fuzzy';
 import { usePlannerDay } from '../../lib/plannerDay';
 import { useMaterialMenu } from '../ui/MaterialContextMenu';
-import { normalizeEditorHtml, sanitizePastedHtml, plainTextToHtml } from '../../lib/editorHtml';
+import { normalizeEditorHtml, sanitizePastedHtml, safeStoredHtml, plainTextToHtml } from '../../lib/editorHtml';
 import ImageEditorModal from '../ui/ImageEditorModal';
 import { DeckEditorModal, DeckRunner, DECK_META, type ToolDeckMode } from './cursos/ToolDecks';
 
@@ -1153,7 +1153,7 @@ function NoteEditor({ note, courseColor, onSave, editable, toolbarEnd, hideToolb
       const detail=(event as CustomEvent).detail;
       if(detail?.args?.entity!=='notes'||detail.args.id!==note.id)return;
       if(saveDelay.current){clearTimeout(saveDelay.current);saveDelay.current=null;}
-      if(editorRef.current)editorRef.current.innerHTML=note.content||'';
+      if(editorRef.current)editorRef.current.innerHTML=safeStoredHtml(note.content);
       dirtyRef.current=false;histRef.current.reset();
     };
     window.addEventListener('apheka:mcp-committed',sync);
@@ -1162,7 +1162,7 @@ function NoteEditor({ note, courseColor, onSave, editable, toolbarEnd, hideToolb
   useLayoutEffect(() => {
     const editor=editorRef.current;
     if(!editor)return;
-    editor.innerHTML=note?.content || '';
+    editor.innerHTML=safeStoredHtml(note?.content);
     dirtyRef.current=false;
     histRef.current.reset();
     return()=>{
@@ -1173,7 +1173,9 @@ function NoteEditor({ note, courseColor, onSave, editable, toolbarEnd, hideToolb
   }, [note.id]);
   useEffect(()=>{
     const editor=editorRef.current;
-    if(editor && !dirtyRef.current && document.activeElement!==editor && editor.innerHTML!==note.content) editor.innerHTML=note.content || '';
+    if(!editor || dirtyRef.current || document.activeElement===editor)return;
+    const stored=safeStoredHtml(note.content);
+    if(editor.innerHTML!==stored)editor.innerHTML=stored;
   },[note.content]);
 
   // Historial undo/redo propio: se reinicia SOLO al cambiar de apunte
@@ -1826,7 +1828,7 @@ export default function Cursos({ initialCourseId, initialTab = 'overview', onNav
       if(args?.entity!=='notes'||args.id!==editingNoteId)return;
       const note=notes.find(n=>n.id===editingNoteId&&!n.deletedAt);
       if(!note){setEditingNoteId(null);return;}
-      if(editContentRef.current)editContentRef.current.innerHTML=note.content||'';
+      if(editContentRef.current)editContentRef.current.innerHTML=safeStoredHtml(note.content);
       setEditContent(note.content||'');
     };
     window.addEventListener('apheka:mcp-committed',sync);
@@ -2604,7 +2606,7 @@ const saveCourseNoteContent = (id: string, html: string) => {
     const note = filteredCourseNotes.find(n => n.id === selectedOverviewNoteId);
     if (!note || !note.content) { setShowImagePreview(false); return; }
     const temp = document.createElement('div');
-    temp.innerHTML = note.content;
+    temp.innerHTML = safeStoredHtml(note.content);
     const imgs = temp.querySelectorAll('img');
     for (const img of imgs) {
       if (img.getAttribute('src') === previewImageSrc) {

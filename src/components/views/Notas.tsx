@@ -67,7 +67,7 @@ import { restrictToParentElement, snapCenterToCursor } from '@dnd-kit/modifiers'
 import { format } from "date-fns";
 import { es } from "date-fns/locale";
 import toast from "react-hot-toast";
-import { normalizeEditorHtml, sanitizePastedHtml, plainTextToHtml } from "../../lib/editorHtml";
+import { normalizeEditorHtml, sanitizePastedHtml, safeStoredHtml, plainTextToHtml } from "../../lib/editorHtml";
 import NotificationBell from '../ui/NotificationBell';
 
 type ViewMode = "estante" | "lista";
@@ -1795,8 +1795,9 @@ const noteLiveAtts = useMemo(
         titleRef.current.value = selectedNote.title || "";
       }
       try { document.execCommand('defaultParagraphSeparator', false, 'p'); } catch { /* noop */ }
-      if (editorRef.current.innerHTML !== (selectedNote.content || "")) {
-        editorRef.current.innerHTML = selectedNote.content || "";
+      const stored = safeStoredHtml(selectedNote.content);
+      if (editorRef.current.innerHTML !== stored) {
+        editorRef.current.innerHTML = stored;
         editorRef.current.querySelectorAll('a').forEach(a => {
           const href = a.getAttribute('href');
           if (href && href !== a.getAttribute('title')) {
@@ -1830,7 +1831,7 @@ const noteLiveAtts = useMemo(
       if(!selectedNote || selectedNote.deletedAt){setSelectedNoteId(null);setIsEditing(false);return;}
       if(saveTimeoutRef.current){clearTimeout(saveTimeoutRef.current);saveTimeoutRef.current=null;}
       draftNotesRef.current.set(selectedNote.id,{title:selectedNote.title,content:selectedNote.content});
-      if(editorRef.current?.dataset.noteId===selectedNote.id)editorRef.current.innerHTML=selectedNote.content||'';
+      if(editorRef.current?.dataset.noteId===selectedNote.id)editorRef.current.innerHTML=safeStoredHtml(selectedNote.content);
       if(titleRef.current?.dataset.noteId===selectedNote.id)titleRef.current.value=selectedNote.title;
       lastSavedSigRef.current=`${selectedNote.id}|${selectedNote.title}|${selectedNote.content}`;
       histRef.current.reset();setSaveStatus('saved');
