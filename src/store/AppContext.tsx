@@ -31,7 +31,8 @@ import {reorderNoteSubset} from '../lib/noteOrder';
 import { remainingToDeadline } from '../lib/timerSchedule';
 import { playStudyAlarm } from '../lib/studyAlarm';
 import { taskLinkUnavailable, sessionLinkUnavailable } from '../lib/linkEligibility';
-import { snapshotScore, isStateSnapshot } from '../lib/stateSnapshot';
+import { readStartupCopies, type StartupIssue, type StartupSource } from '../lib/startupCopies';
+import { saveRescueCopy } from '../lib/rescueCopy';
 import { normalizeTimerLink, changeTimerLink, linkedStudyTitle } from '../lib/timerLink';
 import React, { createContext, useContext, useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo, useSyncExternalStore, ReactNode, Dispatch, SetStateAction } from 'react';
 import {createSelectionStore} from '../lib/selectionStore';
@@ -39,7 +40,7 @@ import {PlaybackRecovery} from '../lib/playbackRecovery';
 import { emit as nativeEmit, listen as nativeListen } from '@tauri-apps/api/event';
 import { convertFileSrc, invoke, isTauri } from '@tauri-apps/api/core';
 import { musicConnection } from '../lib/musicNetwork';
-import { copyFile, mkdir, exists, readFile, writeFile, readDir, BaseDirectory } from '@tauri-apps/plugin-fs';
+import { copyFile, mkdir, exists, readFile, writeFile, rename, readDir } from '@tauri-apps/plugin-fs';
 import { get, set, del } from 'idb-keyval';
 import { extractAudioMetadata } from '../lib/audioMetadata';
 import { format, parseISO, subDays, addDays } from 'date-fns';
@@ -784,6 +785,9 @@ export interface AppContextType extends AppState {
   setCourseDeepLink: (link: { courseId: string; groupId?: string; topicId?: string } | null) => void;
   navigateToCourse: (courseId: string, groupId?: string, topicId?: string) => void;
   hydrated: boolean;
+  /** Los datos guardados tardan o no se pueden leer; mientras exista no se guarda nada. */
+  startupIssue: StartupIssue | null;
+  openStartupAnyway: () => void;
   focusedTaskId: string | null;
   setFocusedTaskId: (id: string | null) => void;
   focusedEventId: string | null;
@@ -905,6 +909,8 @@ const defaultFolders: NoteFolder[] = [];
 
 
 const STORAGE_KEY = 'owa_studio_data';
+/** Espera antes de avisar que los datos guardados tardan en responder. */
+const STARTUP_PATIENCE_MS = 6000;
 const MUSIC_STATS_KEY = 'owa_music_stats';
 const MUSIC_TRACKS_KEY = 'owa_music_tracks';
 
@@ -966,6 +972,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [studySessions, setStudySessions] = useState<StudySession[]>([]);
   const [plannedSessions, setPlannedSessions] = useState<PlannedSession[]>([]);
   const [hydrated, setHydrated] = useState(false);
+  const [startupIssue, setStartupIssue] = useState<StartupIssue | null>(null);
+  const [startupChoice] = useState(() => {
+    let open = () => {};
+    const promise = new Promise<void>(resolve => { open = resolve; });
+    return { promise, open };
+  });
   const musicMetadataLoadedRef=useRef(false);
   const tracksMutationCountRef = useRef(0);
   const collectionsMutationCountRef = useRef(0);
@@ -985,7 +997,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const write=diskWritesRef.current.catch(()=>{}).then(async()=>{
       const path=await join(await appDataDir(),'owa_studio_data.json');
       if(sessionStorage.getItem('owa_restore_pending'))return;
-      await writeFile(path,new TextEncoder().encode(json));
+      // Se escribe aparte y se reemplaza al final: cerrar a mitad no deja el archivo cortado.
+      const draft=path+'.tmp';
+      await writeFile(draft,new TextEncoder().encode(json));
+      await rename(draft,path);
     });
     diskWritesRef.current=write;return write;
   },[]);
@@ -1468,83 +1483,48 @@ export function AppProvider({ children }: { children: ReactNode }) {
       let oldTracks: Track[] | undefined;
       let loadedData: any = null;
       const savedArtistLoad = withTimeout(loadSavedArtists(), 1800, null);
-      let stored: string | null | undefined = null;
+      let stored: string | null = null;
       let source = '';
-      let storageReadFailed = false;
       try {
-        const hasRealData = (raw: string | null | undefined): raw is string => {
-          if (!raw) return false;
-          try {
-            const d = JSON.parse(fixMojibake(raw));
-            if (!d || typeof d !== 'object') return false;
-            return isStateSnapshot(d);
-          } catch { return false; }
-        };
-        let sources: { name: string; read: () => Promise<string | null> }[] = [
+        const sources: StartupSource[] = [
           {
             name: 'idb',
-            read: async () =>
-              withTimeout(
-                get(STORAGE_KEY).then(data => (data == null ? null : typeof data === 'string' ? data : JSON.stringify(data))).catch(() => {
-                  storageReadFailed = true;
-                  return null;
-                }),
-                2800,
-                null
-              ),
+            read: async () => {
+              const data = await get(STORAGE_KEY);
+              return data == null ? null : typeof data === 'string' ? data : JSON.stringify(data);
+            },
           },
-          { name: 'local', read: async () => { try { return localStorage.getItem(STORAGE_KEY); } catch { return null; } } },
-          { name: 'backup', read: async () => { try { return localStorage.getItem('owa_studio_data_backup'); } catch { return null; } } },
+          { name: 'local', read: async () => localStorage.getItem(STORAGE_KEY) },
+          { name: 'backup', read: async () => localStorage.getItem('owa_studio_data_backup') },
         ];
         if (isTauri()) {
           sources.push({
             name: 'disk',
-            read: async () =>
-              withTimeout(
-                (async () => {
-                  try {
-                    const diskPath = await join(await appDataDir(), 'owa_studio_data.json');
-                    const bytes = await readFile(diskPath);
-                    return new TextDecoder().decode(bytes);
-                  } catch {
-                    try {
-                      const bytes = await readFile('owa_studio_data.json', { baseDir: BaseDirectory.AppData });
-                      return new TextDecoder().decode(bytes);
-                    } catch {
-                      return null;
-                    }
-                  }
-                })(),
-                3500,
-                null
-              ),
+            read: async () => {
+              const diskPath = await join(await appDataDir(), 'owa_studio_data.json');
+              if (!(await exists(diskPath))) return null;
+              return new TextDecoder().decode(await readFile(diskPath));
+            },
           });
         }
-        // Puntuación de frescura: la fecha ISO más reciente de cualquier dato del
-        // snapshot. La capa MÁS FRESCA gana: si IDB quedó viejo (cuota excedida en
-        // un guardado silencioso) o la app se cerró antes del debounce, las sesiones
-        // recientes se restauran desde localStorage/backup/disco en vez de perderse.
-        const freshScore = (raw: string): number => {
-          try { return snapshotScore(JSON.parse(fixMojibake(raw))); } catch { return 0; }
-        };
-        const candidates: { name: string; raw: string; score: number }[] = [];
-        for (const src of sources) {
-          const raw = await src.read();
-          if (hasRealData(raw)) {
-            const r = raw as string;
-            candidates.push({ name: src.name, raw: r, score: freshScore(r) });
-          }
+        // La capa MÁS FRESCA gana: si IDB quedó viejo (cuota excedida en un guardado
+        // silencioso) o la app se cerró antes del debounce, lo reciente se recupera de
+        // las otras copias. Una copia que no responde nunca cuenta como «sin datos».
+        const { best, damaged } = await readStartupCopies(sources, {
+          repair: fixMojibake,
+          patienceMs: STARTUP_PATIENCE_MS,
+          onIssue: setStartupIssue,
+          openAnyway: startupChoice.promise,
+          onLateCopy: copy => {
+            void saveRescueCopy(copy.raw).then(() => addNotification('Encontramos una copia de tus datos más reciente que la que abriste. La guardamos aparte: impórtala desde Ajustes si te falta algo.', 'info'));
+          },
+        });
+        await Promise.all(damaged.map(copy => saveRescueCopy(copy.raw)));
+        if (best) {
+          stored = best.raw;
+          source = best.name;
         }
-        candidates.sort((a, b) => (b.score - a.score) || ((a.name === 'local' ? 0 : 1) - (b.name === 'local' ? 0 : 1)));
-        const winner = candidates[0];
-        if (!winner && storageReadFailed) {
-          console.warn('[West] IndexedDB unavailable during startup; continuing with clean hydrated shell.');
-        }
-        if (winner) {
-          stored = winner.raw;
-          source = winner.name;
-        }
-        if (stored && source !== 'idb') { void withTimeout(set(STORAGE_KEY, stored).catch(() => {}), 2000, undefined); }
+        if (stored && source !== 'idb') { void set(STORAGE_KEY, stored).catch(() => {}); }
         if (stored) {
           const data = JSON.parse(fixMojibake(stored));
           if (typeof data?._savedAt === 'number' && Number.isFinite(data._savedAt)) {
@@ -1786,7 +1766,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
         }
       } catch (e) {
         console.error('Error loading data:', e);
+        // Se cargó solo una parte: se conserva el original antes de guardar encima.
+        if (stored) {
+          await saveRescueCopy(stored);
+          addNotification('Una parte de tus datos no se pudo cargar. Guardamos una copia completa aparte antes de continuar.', 'error');
+        }
       }
+      // Los datos principales ya están: si la música tarda, la app se muestra igual.
+      failsafe = window.setTimeout(() => setHydrated(true), 5500);
       // Load tracks from ALL available stores and merge richly so manual artists,
       // manual covers, favorites, and playlist-referenced IDs are never shadowed by disk_* records.
       try {
@@ -2233,7 +2220,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       try { sessionStorage.removeItem('owa_restore_pending'); } catch { /* noop */ }
       setHydrated(true);
     }
-    const failsafe = window.setTimeout(() => setHydrated(true), 5500);
+    let failsafe: number | undefined;
     loadData().finally(() => {
       window.clearTimeout(failsafe);
       setHydrated(true);
@@ -5989,7 +5976,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       await saveBeforeUnloadRef.current?.(undefined, true);
     },
     tasks, habits, notes, noteFolders, courses, events, tracks, studySessions, plannedSessions,
-    hydrated,
+    hydrated, startupIssue, openStartupAnyway: startupChoice.open,
     settings, sessionTime, sessionType, weeklyStudyTime, dailyStudyTime, pomodoroSessions,
     activeTaskId, activeSubtaskId, timerLocked, isTimerActive, roundsCompleted, showCompletion,
     showRestPrompt, setShowRestPrompt, handlePomodoroBannerClick,

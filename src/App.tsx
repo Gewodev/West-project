@@ -17,6 +17,7 @@ import {useWallpaperPalette} from './hooks/useWallpaperPalette';
 import {useAppSlice,useAppSnapshot,globalAudio,selectGlobalAudioSource} from './store/AppContext';
 import {useWorkspaceNavigation} from './hooks/useWorkspaceNavigation';
 import {useAutoDock} from './hooks/useAutoDock';
+import { StartupStatus } from './components/ui/StartupStatus';
 import WorkspaceLauncher from './components/ui/WorkspaceLauncher';
 import AnimatedWallpaper from './components/AnimatedWallpaper';
 import EditorBlockMenu from './components/ui/EditorBlockMenu';
@@ -1599,7 +1600,7 @@ export function AppContent() {
           </div>
         )}
         <div className="desktop-stage">
-        {!hydrated ? (<div className="desktop-startup" role="status"><Loader2 size={20} className="spin"/><span>Preparando tu espacio…</span></div>) : isOAuthCallback ? (
+        {!hydrated ? <StartupStatus/> : isOAuthCallback ? (
           <OAuthCallback />
         ) : activeView !== 'estudio' ? (
           <div key={activeView === 'mapas' || activeView === 'excalidraw' || activeView === 'pizarra' ? 'lienzo' : activeView === 'marketplace' ? 'plugins' : activeView} data-apheka-view={activeView} className="fade-in-animation" style={{ flex: 1, minHeight: 0, height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
