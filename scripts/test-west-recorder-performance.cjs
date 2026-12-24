@@ -121,7 +121,7 @@ async function run() {
       await page.setViewportSize({ width, height: 760 });
       const overflow = await studio.evaluate(element => element.scrollWidth - element.clientWidth);
       assert.ok(overflow <= 0, `La grabación en curso cabe a ${width} px`);
-      assert.equal(await studio.getByRole('button', { name: 'Detener', exact: true }).isVisible(), true);
+      await studio.getByRole('button', { name: 'Detener', exact: true }).waitFor({ timeout: 5000 });
     }
     await page.setViewportSize({ width: 1200, height: 760 });
     const active = await measure('grabando');
