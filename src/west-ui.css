@@ -21,8 +21,8 @@
   --w-fill-2: color-mix(in srgb, var(--ink) 8.5%, transparent);
   --w-fill-3: color-mix(in srgb, var(--ink) 14%, transparent);
   --w-sep: color-mix(in srgb, var(--ink) 9%, transparent);
-  --w-card: color-mix(in srgb, var(--ink) 4.2%, var(--bg-base));
-  --w-raised: color-mix(in srgb, var(--ink) 9%, var(--bg-base));
+  --w-card: color-mix(in srgb, var(--ink) 6.5%, var(--bg-base));
+  --w-raised: color-mix(in srgb, var(--ink) 11%, var(--bg-base));
   --w-pop-shadow: 0 18px 50px rgb(0 0 0 / .34), 0 2px 8px rgb(0 0 0 / .18);
 
   /* Motion */

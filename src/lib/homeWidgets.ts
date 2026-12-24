@@ -45,7 +45,13 @@ export type BentoWidgetId =
   | 'progreso_semanal'
   | 'agua_ejercicio'
   | 'entregas_semana'
-  | 'orden_rapida';
+  | 'orden_rapida'
+  | 'calendario_mes'
+  | 'reloj_analogico'
+  | 'carga_semana'
+  | 'estudio_cursos'
+  | 'repaso_tarjetas'
+  | 'captura_rapida';
 
 export type BentoSize = 'S' | 'M' | 'L' | 'XL';
 export type BentoHeight = 'compact' | 'normal' | 'tall';
@@ -406,6 +412,72 @@ export const BENTO_WIDGET_CATALOG: BentoWidgetCatalogEntry[] = [
     maxH: 3,
     defaultEnabled: false,
     defaultRect: { x: 6, y: 16, w: 6, h: 2 },
+  },
+  {
+    id: 'calendario_mes',
+    title: 'Calendario',
+    description: 'El mes de un vistazo, con entregas y eventos en cada día.',
+    minW: 3,
+    maxW: 8,
+    minH: 4,
+    maxH: 7,
+    defaultEnabled: false,
+    defaultRect: { x: 0, y: 18, w: 4, h: 5 },
+  },
+  {
+    id: 'reloj_analogico',
+    title: 'Reloj',
+    description: 'Hora actual con manecillas, fecha y próximo bloque.',
+    minW: 2,
+    maxW: 5,
+    minH: 2,
+    maxH: 5,
+    defaultEnabled: false,
+    defaultRect: { x: 4, y: 18, w: 2, h: 3 },
+  },
+  {
+    id: 'carga_semana',
+    title: 'Carga de la semana',
+    description: 'Cuánto trabajo tienes cada día entre clases, eventos y tareas.',
+    minW: 3,
+    maxW: 12,
+    minH: 3,
+    maxH: 6,
+    defaultEnabled: false,
+    defaultRect: { x: 6, y: 18, w: 6, h: 4 },
+  },
+  {
+    id: 'estudio_cursos',
+    title: 'Estudio por curso',
+    description: 'En qué cursos se fue tu tiempo esta semana.',
+    minW: 3,
+    maxW: 8,
+    minH: 3,
+    maxH: 6,
+    defaultEnabled: false,
+    defaultRect: { x: 0, y: 23, w: 4, h: 4 },
+  },
+  {
+    id: 'repaso_tarjetas',
+    title: 'Repaso de tarjetas',
+    description: 'Repasa tus flashcards sin salir de Inicio.',
+    minW: 3,
+    maxW: 8,
+    minH: 3,
+    maxH: 6,
+    defaultEnabled: false,
+    defaultRect: { x: 4, y: 23, w: 4, h: 4 },
+  },
+  {
+    id: 'captura_rapida',
+    title: 'Captura rápida',
+    description: 'Escribe una tarea o una nota en un segundo.',
+    minW: 3,
+    maxW: 12,
+    minH: 2,
+    maxH: 4,
+    defaultEnabled: false,
+    defaultRect: { x: 8, y: 23, w: 4, h: 2 },
   },
 ];
 
