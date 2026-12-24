@@ -103,9 +103,10 @@ export default function WestUsageBridge() {
     };
 
     let consentLoading = false;
+    let answeredWhileLoading = false;
     const email = account.email;
     const readConsent = () => {
-      if (consentLoading) return;
+      if (consentLoading) { answeredWhileLoading = true; return; }
       // Sin respuesta no se envía nada, aunque una versión anterior lo activara sola.
       if (!usageAnswered(email)) {
         consent = false;
@@ -115,11 +116,13 @@ export default function WestUsageBridge() {
       setAsking(false);
       consentLoading = true;
       void westAccountData<boolean>('west_usage_consent').then(enabled => {
-        if (!active) return;
+        // Una respuesta dada durante la lectura manda sobre el valor anterior.
+        if (!active || answeredWhileLoading) return;
         consent = Boolean(enabled);
         if (consent) void publish(true);
       }).catch(() => {}).finally(() => {
         consentLoading = false;
+        if (active && answeredWhileLoading) { answeredWhileLoading = false; readConsent(); }
       });
     };
 
