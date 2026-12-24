@@ -1,4 +1,4 @@
-import { cleanTitle, extractVariantTokens, recordingMatch, titleMatch } from './recordingMatch';
+import { cleanTitle, extractVariantTokens, recordingMatch, titleMatch, withoutArtist } from './recordingMatch';
 import { musicText } from './musicSearch';
 import { findOfficialRecording, recordingById, searchRecordings, type YouTubeRecording } from './youtubeRecording';
 
@@ -86,17 +86,6 @@ export function displayTitle(raw: string, artists: string[] = []): string {
     .replace(/\s+/g, ' ')
     .trim();
   return clean || raw.trim();
-}
-
-/** A video title often repeats the artist: "Shakira - Antología (Official Video)". */
-function withoutArtist(title: string, artists: string[]): string {
-  const parts = title.split(/\s+[-–—|]\s+/);
-  if (parts.length < 2) return title;
-  const names = new Set([...artists.flatMap(words), 'ft', 'feat', 'x', 'y', 'and', 'con']);
-  const own = (part: string) => words(part).length > 0 && words(part).every(word => names.has(word));
-  if (own(parts[0])) return parts.slice(1).join(' - ');
-  if (own(parts[parts.length - 1])) return parts.slice(0, -1).join(' - ');
-  return title;
 }
 
 const identity = (recording: YouTubeRecording, proof: OfficialIdentity['proof']): OfficialIdentity => ({

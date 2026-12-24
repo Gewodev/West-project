@@ -1,5 +1,5 @@
 import { catalogFetch } from './musicNetwork';
-import { recordingMatch, type RecordingIdentity } from './recordingMatch';
+import { artistMatch, recordingMatch, withoutArtist, type RecordingIdentity } from './recordingMatch';
 import type { LyricLine } from './lyrics';
 
 /**
@@ -46,7 +46,42 @@ function remember<T>(key: string, load: () => Promise<T>, signal: AbortSignal): 
   });
 }
 
+const AT_ONCE = 4;
+const SPACING_MS = 90;
+const REST_MS = 45_000;
+let running = 0;
+let lastStart = 0;
+let restUntil = 0;
+const queue: Array<() => void> = [];
+
+/** A whole library asks at once when it is normalized; YouTube blocks whoever asks too fast. */
+async function takeTurn(): Promise<void> {
+  if (running >= AT_ONCE) await new Promise<void>(resolve => queue.push(resolve));
+  running++;
+  const wait = Math.max(0, lastStart + SPACING_MS - Date.now());
+  lastStart = Date.now() + wait;
+  if (wait) await new Promise(resolve => setTimeout(resolve, wait));
+}
+
+const giveTurn = () => {
+  running--;
+  queue.shift()?.();
+};
+
+/** True while YouTube is refusing requests from this connection. */
+export const youtubeIsResting = () => Date.now() < restUntil;
+
 async function request(endpoint: 'next' | 'browse' | 'search', client: object, body: object): Promise<any> {
+  if (youtubeIsResting()) throw Error('YouTube Music pidió esperar un momento.');
+  await takeTurn();
+  try {
+    return await send(endpoint, client, body);
+  } finally {
+    giveTurn();
+  }
+}
+
+async function send(endpoint: string, client: object, body: object): Promise<any> {
   const response = await catalogFetch(`https://music.youtube.com/youtubei/v1/${endpoint}?prettyPrint=false`, {
     method: 'POST',
     // Without a browser agent YouTube answers 200 with an empty page.
@@ -59,8 +94,15 @@ async function request(endpoint: 'next' | 'browse' | 'search', client: object, b
     body: JSON.stringify({ context: { client }, ...body }),
     signal: AbortSignal.timeout(9000),
   });
+  if (response.status === 429 || response.status === 403) restUntil = Date.now() + REST_MS;
   if (!response.ok) throw Error(`YouTube Music respondió ${response.status}.`);
-  return response.json();
+  const text = await response.text();
+  // Its "we're sorry" page arrives as a normal answer.
+  if (text.trimStart().startsWith('<')) {
+    restUntil = Date.now() + REST_MS;
+    throw Error('YouTube Music pidió esperar un momento.');
+  }
+  return JSON.parse(text);
 }
 
 /** Walks the response because YouTube nests the same renderer at changing depths. */
@@ -189,6 +231,29 @@ export async function findOfficialRecording(
     if (score > (best?.score || 0)) best = { recording, score };
   }
   return best;
+}
+
+/**
+ * Videos of this very song made or uploaded by its artist, best first. A
+ * lyric video, a concert, a cover or someone else's copy is not one of them.
+ */
+export async function findOfficialVideos(wanted: RecordingIdentity & { artist: string }, signal: AbortSignal): Promise<YouTubeRecording[]> {
+  const rows = await searchRecordings(`${wanted.title} ${wanted.artist}`, 'video', signal);
+  return rows
+    .map(recording => {
+      const artists = recording.artists.map(artist => artist.name);
+      const own = recording.kind === 'video' || (recording.kind === 'upload' && artistMatch(wanted.artist, artists) >= 0.99);
+      if (!own || (recording.kind === 'upload' && /\b(?:letras?|lyrics?|audio|visuali[sz]er|karaoke|cover|en vivo|live|mix|teaser|trailer|detr[aá]s|behind)\b/i.test(recording.title))) return { recording, score: 0 };
+      // A video may open and close with a scene of its own, but it is not half or twice the song.
+      const score = recordingMatch({ ...wanted, duration: undefined }, { title: withoutArtist(recording.title, artists), artist: artists });
+      const longer = wanted.duration && recording.duration ? recording.duration - wanted.duration : 0;
+      if (!score || longer < -45 || longer > 150) return { recording, score: 0 };
+      return { recording, score: score + (recording.kind === 'video' ? 0.3 : 0) - Math.abs(longer) / 600 };
+    })
+    .filter(entry => entry.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 3)
+    .map(entry => entry.recording);
 }
 
 export function timedLyrics(lyricsId: string, signal: AbortSignal): Promise<LyricLine[]> {

@@ -11,30 +11,16 @@ async function main() {
     page.on('pageerror', error => errors.push(error.message));
     await page.route('**/*', route => {
       const url = route.request().url();
-      if (url.startsWith('https://www.youtube.com/youtubei/v1/search')) {
+      if (url.startsWith('https://music.youtube.com/youtubei/v1/next')) {
         return route.fulfill({
           headers: { 'access-control-allow-origin': '*' },
           json: {
-            contents: {
-              twoColumnSearchResultsRenderer: {
-                primaryContents: {
-                  sectionListRenderer: {
-                    contents: [{
-                      itemSectionRenderer: {
-                        contents: [{
-                          videoRenderer: {
-                            videoId: 'dQw4w9WgXcQ',
-                            title: { simpleText: 'Artista de prueba - Sala de prueba (Video Oficial)' },
-                            ownerText: { runs: [{ text: 'Artista de prueba' }] },
-                            lengthText: { simpleText: '3:25' },
-                            ownerBadges: [{ metadataBadgeRenderer: { tooltip: 'Official Artist Channel' } }],
-                          },
-                        }],
-                      },
-                    }],
-                  },
-                },
-              },
+            playlistPanelVideoRenderer: {
+              videoId: 'dQw4w9WgXcQ',
+              title: { runs: [{ text: 'Artista de prueba - Sala de prueba (Video Oficial)' }] },
+              longBylineText: { runs: [{ text: 'Artista de prueba', navigationEndpoint: { browseEndpoint: { browseId: 'UCprueba' } } }] },
+              lengthText: { runs: [{ text: '3:25' }] },
+              navigationEndpoint: { watchEndpoint: { watchEndpointMusicSupportedConfigs: { watchEndpointMusicConfig: { musicVideoType: 'MUSIC_VIDEO_TYPE_OMV' } } } },
             },
           },
         });

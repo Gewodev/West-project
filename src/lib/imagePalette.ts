@@ -1,135 +1,140 @@
 const hex = (rgb: number[]) => '#' + rgb.map(v => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('');
 
-function rgbToHsl(r: number, g: number, b: number): [number, number, number] {
-    const rn = r / 255, gn = g / 255, bn = b / 255;
-    const max = Math.max(rn, gn, bn), min = Math.min(rn, gn, bn);
-    const l = (max + min) / 2;
-    if (max === min) return [0, 0, l];
-    const d = max - min;
-    const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
-    let h = 0;
-    if (max === rn) h = ((gn - bn) / d + (gn < bn ? 6 : 0)) / 6;
-    else if (max === gn) h = ((bn - rn) / d + 2) / 6;
-    else h = ((rn - gn) / d + 4) / 6;
-    return [h, s, l];
-}
+type Lab = [number, number, number];
 
-function hslToRgb(h: number, s: number, l: number): [number, number, number] {
-    if (s <= 0.0001) {
-        const v = Math.round(l * 255);
-        return [v, v, v];
-    }
-    const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
-    const p = 2 * l - q;
-    const hue2rgb = (t: number) => {
-        let tn = t;
-        if (tn < 0) tn += 1;
-        if (tn > 1) tn -= 1;
-        if (tn < 1 / 6) return p + (q - p) * 6 * tn;
-        if (tn < 1 / 2) return q;
-        if (tn < 2 / 3) return p + (q - p) * (2 / 3 - tn) * 6;
-        return p;
-    };
+const toLinear = (v: number) => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+const toSrgb = (c: number) => 255 * (c <= 0.0031308 ? 12.92 * c : 1.055 * Math.max(0, c) ** (1 / 2.4) - 0.055);
+
+/** OKLab: equal steps look equally different, so colours can be compared and lightened without changing hue. */
+function rgbToLab(r: number, g: number, b: number): Lab {
+    const lr = toLinear(r), lg = toLinear(g), lb = toLinear(b);
+    const l = Math.cbrt(0.4122214708 * lr + 0.5363325363 * lg + 0.0514459929 * lb);
+    const m = Math.cbrt(0.2119034982 * lr + 0.6806995451 * lg + 0.1073969566 * lb);
+    const s = Math.cbrt(0.0883024619 * lr + 0.2817188376 * lg + 0.6299787005 * lb);
     return [
-        Math.round(hue2rgb(h + 1 / 3) * 255),
-        Math.round(hue2rgb(h) * 255),
-        Math.round(hue2rgb(h - 1 / 3) * 255),
+        0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+        1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+        0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
     ];
 }
 
-/** A bounded, one-shot monochromatic adaptive palette. No image sampling runs during playback or scrolling. */
-export function paletteFromPixels(pixels: Uint8ClampedArray, dark = true) {
-    const bins = new Map<number, { count: number; score: number; sum: number[] }>();
-    let fallbackSum = [0, 0, 0];
-    let fallbackCount = 0;
+function labToLinear([L, a, b]: Lab): number[] {
+    const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+    const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+    const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
+    return [
+        4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+        -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+        -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
+    ];
+}
+
+/** The same hue at another lightness, with only as much colour as the screen can show. */
+function tone([, a, b]: Lab, lightness: number, chroma: number): string {
+    const own = Math.hypot(a, b);
+    let scale = own > 0.001 ? chroma / own : 0;
+    let linear = labToLinear([lightness, a * scale, b * scale]);
+    for (let step = 0; step < 14 && linear.some(v => v < -0.002 || v > 1.002); step++) {
+        scale *= 0.88;
+        linear = labToLinear([lightness, a * scale, b * scale]);
+    }
+    return hex(linear.map(toSrgb));
+}
+
+type CoverColor = { lab: Lab; share: number; chroma: number };
+
+const apart = (x: Lab, y: Lab) => Math.hypot((x[0] - y[0]) * 0.8, x[1] - y[1], x[2] - y[2]);
+
+/** The colours that are really in the picture, with how much of it each one fills. */
+function coverColors(pixels: Uint8ClampedArray): CoverColor[] {
+    const points: Lab[] = [];
     for (let i = 0; i < Math.min(pixels.length, 64 * 64 * 4); i += 4) {
-        if (pixels[i + 3] < 128) continue;
-        const r = pixels[i], g = pixels[i + 1], b = pixels[i + 2];
-        fallbackSum[0] += r; fallbackSum[1] += g; fallbackSum[2] += b; fallbackCount++;
-        const max = Math.max(r, g, b), min = Math.min(r, g, b);
-        if (max < 22 || min > 238) continue;
-        const chroma = max - min;
-        if (chroma < 14) continue;
-        const key = (r >> 5) * 64 + (g >> 5) * 8 + (b >> 5);
-        const bin = bins.get(key) || { count: 0, score: 0, sum: [0, 0, 0] };
-        const satBoost = 1 + (chroma / 255) * 1.4;
-        bin.count++;
-        bin.score += satBoost;
-        bin.sum[0] += r; bin.sum[1] += g; bin.sum[2] += b;
-        bins.set(key, bin);
+        if (pixels[i + 3] >= 128) points.push(rgbToLab(pixels[i], pixels[i + 1], pixels[i + 2]));
     }
-    const sortedBins = [...bins.values()].sort((a, b) => b.score - a.score);
-    const dominant = sortedBins[0];
-    const baseRgb = dominant
-        ? dominant.sum.map(v => v / dominant.count)
-        : (fallbackCount > 0 ? fallbackSum.map(v => v / fallbackCount) : [76, 98, 114]);
-
-    const [h, s, l] = rgbToHsl(baseRgb[0], baseRgb[1], baseRgb[2]);
-
-    // Extract up to 5 hue-diverse symbiote colors from the cover artwork so each fluid mass
-    // carries a genuinely distinct hue sampled from the cover (calibrated for a deep, very opaque aura).
-    const pickedHsl: [number, number, number][] = [];
-    const hueDist = (a: number, b: number) => {
-        const d = Math.abs(a - b);
-        return Math.min(d, 1 - d);
-    };
-    for (const bin of sortedBins) {
-        if (pickedHsl.length >= 5) break;
-        const avgR = bin.sum[0] / bin.count;
-        const avgG = bin.sum[1] / bin.count;
-        const avgB = bin.sum[2] / bin.count;
-        const [bh, bs, bl] = rgbToHsl(avgR, avgG, avgB);
-        if (bs < 0.09) continue;
-        const minGap = pickedHsl.length < 3 ? 0.085 : 0.055;
-        if (pickedHsl.every(([ph]) => hueDist(ph, bh) >= minGap)) {
-            pickedHsl.push([bh, bs, bl]);
+    if (!points.length) return [];
+    // Farthest-first start: a small vivid detail gets its own group instead of tinting a big one.
+    const centers: Lab[] = [points[points.length >> 1]];
+    const nearest = points.map(point => apart(point, centers[0]));
+    while (centers.length < 10) {
+        let far = 0;
+        for (let i = 1; i < points.length; i++) if (nearest[i] > nearest[far]) far = i;
+        if (nearest[far] < 0.05) break;
+        centers.push(points[far]);
+        for (let i = 0; i < points.length; i++) nearest[i] = Math.min(nearest[i], apart(points[i], points[far]));
+    }
+    let groups: Array<{ sum: Lab; count: number }> = [];
+    for (let round = 0; round < 7; round++) {
+        groups = centers.map(() => ({ sum: [0, 0, 0], count: 0 }));
+        for (const point of points) {
+            let best = 0;
+            for (let c = 1; c < centers.length; c++) if (apart(point, centers[c]) < apart(point, centers[best])) best = c;
+            const group = groups[best];
+            group.sum[0] += point[0]; group.sum[1] += point[1]; group.sum[2] += point[2]; group.count++;
         }
+        groups.forEach((group, c) => { if (group.count) centers[c] = group.sum.map(v => v / group.count) as Lab; });
     }
-    // Fill any remaining slots with harmonious tonal variations of the cover's actual palette
-    const fallbackOffsets = [0, 0.09, -0.11, 0.22, -0.24];
-    let offsetIdx = 0;
-    while (pickedHsl.length < 5) {
-        const shift = fallbackOffsets[offsetIdx++ % fallbackOffsets.length];
-        const nh = (h + shift + 1) % 1;
-        const ns = Math.min(0.84, Math.max(0.32, s * (0.86 + offsetIdx * 0.08)));
-        const nl = Math.min(0.52, Math.max(0.24, l * 0.68 + 0.16));
-        pickedHsl.push([nh, ns, nl]);
-    }
-    const symbioteColors = pickedHsl.map(([sh, ss, sl], idx) => {
-        const tunedS = Math.min(0.92, Math.max(0.38, ss * 1.18));
-        const tunedL = idx === 0
-            ? Math.min(0.46, Math.max(0.24, sl * 0.66 + 0.16))
-            : Math.min(0.56, Math.max(0.28, sl * 0.74 + 0.18));
-        return hex(hslToRgb(sh, tunedS, tunedL));
-    });
+    const colors: CoverColor[] = [];
+    groups
+        .map((group, c) => ({ lab: centers[c], share: group.count / points.length, chroma: Math.hypot(centers[c][1], centers[c][2]) }))
+        .filter(color => color.share >= 0.012)
+        .sort((x, y) => y.share - x.share)
+        .forEach(color => {
+            const twin = colors.find(other => apart(other.lab, color.lab) < 0.055);
+            if (twin) twin.share += color.share;
+            else colors.push(color);
+        });
+    return colors;
+}
 
-    // Perceptual monochromatic scale: luminous cover-derived wash + rich mid-tone + high-contrast lyrics ink
-    const monoSat = s < 0.08 ? 0.08 : Math.min(0.68, Math.max(0.28, s * 0.88));
-    const surfaceRgb = dark
-        ? hslToRgb(h, Math.min(0.58, monoSat), Math.min(0.22, Math.max(0.12, l * 0.28 + 0.08)))
-        : hslToRgb(h, Math.min(0.22, monoSat * 0.5), 0.94);
-    const secondaryRgb = dark
-        ? hslToRgb(h, Math.min(0.64, monoSat * 1.08), Math.min(0.34, Math.max(0.20, l * 0.38 + 0.14)))
-        : hslToRgb(h, Math.min(0.32, monoSat * 0.65), 0.86);
-    const accentRgb = dark
-        ? hslToRgb(h, Math.min(0.68, monoSat * 1.15), 0.76)
-        : hslToRgb(h, Math.min(0.62, monoSat), 0.34);
-    const lyricActiveRgb = dark
-        ? hslToRgb(h, Math.min(0.28, monoSat * 0.45), 0.97)
-        : hslToRgb(h, Math.min(0.30, monoSat * 0.45), 0.14);
-    const lyricSecondaryRgb = dark
-        ? hslToRgb(h, Math.min(0.26, monoSat * 0.48), 0.78)
-        : hslToRgb(h, Math.min(0.24, monoSat * 0.4), 0.38);
+/**
+ * A palette made only of colours that are in the picture. Hues are never
+ * invented: a grey cover gives greys, and when there are few colours the
+ * remaining places are lighter or darker versions of them.
+ */
+export function paletteFromPixels(pixels: Uint8ClampedArray, dark = true) {
+    const colors = coverColors(pixels);
+    if (!colors.length) colors.push({ lab: rgbToLab(76, 98, 114), share: 1, chroma: 0.03 });
+    // What someone would call "the colour of this cover": large areas count, vivid ones count more.
+    const weight = (color: CoverColor) => Math.sqrt(color.share) * (0.12 + Math.min(color.chroma, 0.22) * 6) * (color.lab[0] < 0.14 || color.lab[0] > 0.97 ? 0.35 : 1);
+    const ranked = [...colors].sort((x, y) => weight(y) - weight(x));
+    const main = ranked[0];
+    const chroma = main.chroma;
+
+    const symbioteColors: string[] = [];
+    const keep = (color: CoverColor, lift = 0) => symbioteColors.push(
+        dark ? tone(color.lab, Math.min(0.68, Math.max(0.3, color.lab[0] * 0.86)) + lift, Math.min(0.2, color.chroma)) : tone(color.lab, color.lab[0], color.chroma)
+    );
+    for (const color of ranked.slice(0, 5)) keep(color);
+    for (let i = 0; symbioteColors.length < 5; i++) keep(ranked[i % ranked.length], i < ranked.length ? -0.09 : 0.09);
 
     return {
-        accentColor: hex(accentRgb),
-        secondaryColor: hex(secondaryRgb),
-        surfaceColor: hex(surfaceRgb),
-        lyricActiveColor: hex(lyricActiveRgb),
-        lyricSecondaryColor: hex(lyricSecondaryRgb),
+        accentColor: dark ? tone(main.lab, 0.8, Math.min(chroma, 0.13)) : tone(main.lab, 0.46, Math.min(chroma, 0.15)),
+        secondaryColor: dark ? tone(main.lab, 0.36, Math.min(chroma, 0.09)) : tone(main.lab, 0.9, Math.min(chroma, 0.04)),
+        surfaceColor: dark ? tone(main.lab, 0.24, Math.min(chroma, 0.055)) : tone(main.lab, 0.96, Math.min(chroma, 0.015)),
+        lyricActiveColor: dark ? tone(main.lab, 0.985, Math.min(chroma, 0.008)) : tone(main.lab, 0.26, Math.min(chroma, 0.04)),
+        lyricSecondaryColor: dark ? tone(main.lab, 0.84, Math.min(chroma, 0.03)) : tone(main.lab, 0.48, Math.min(chroma, 0.04)),
         symbioteColors,
         useThreeColors: true,
     };
+}
+
+const luminance = (r: number, g: number, b: number) => 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
+
+/**
+ * How dark the veil over a picture must be for white text to read well on its
+ * brightest areas (contrast 4.5 or more), and no darker than that.
+ */
+export function readableVeil(pixels: Uint8ClampedArray, veil: [number, number, number] = [8, 9, 12]): number {
+    const bright: Array<{ r: number; g: number; b: number; light: number }> = [];
+    for (let i = 0; i < pixels.length; i += 4) bright.push({ r: pixels[i], g: pixels[i + 1], b: pixels[i + 2], light: luminance(pixels[i], pixels[i + 1], pixels[i + 2]) });
+    if (!bright.length) return 0.5;
+    bright.sort((x, y) => x.light - y.light);
+    const { r, g, b } = bright[Math.floor(bright.length * 0.95)];
+    for (let alpha = 0.18; alpha < 0.8; alpha += 0.02) {
+        const mix = (value: number, dark: number) => value * (1 - alpha) + dark * alpha;
+        if (1.05 / (luminance(mix(r, veil[0]), mix(g, veil[1]), mix(b, veil[2])) + 0.05) >= 6) return Number(alpha.toFixed(2));
+    }
+    return 0.8;
 }
 
 export async function paletteFromImage(src: string, dark = true) {

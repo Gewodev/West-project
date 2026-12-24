@@ -106,3 +106,24 @@
 @media (prefers-reduced-motion: reduce) {
   .msc-bars b, .msc-sheet, .msc-sheet-back { animation: none; }
 }
+
+/* ── Listening room: the cover itself, blurred ── */
+.msc-backdrop { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; contain: strict; background: var(--album-surface); }
+.msc-backdrop-layer, .msc-backdrop-live { position: absolute; inset: 0; animation: msc-back-in 900ms ease both; }
+.msc-backdrop-layer :is(canvas, img), .msc-backdrop-live { width: 100%; height: 100%; object-fit: cover; }
+.msc-backdrop-layer > span { position: absolute; inset: -6%; display: block; animation: msc-back-drift 46s ease-in-out infinite alternate; animation-play-state: paused; }
+.msc-backdrop[data-drift='true'] .msc-backdrop-layer > span { animation-play-state: running; will-change: transform; }
+.msc-backdrop-layer > img { position: absolute; inset: 0; filter: blur(44px) saturate(1.18); transform: scale(1.15); }
+.msc-backdrop-layer::after { content: ''; position: absolute; inset: 0; background: rgb(8 9 12); opacity: var(--veil, .55); }
+.msc-backdrop-live { opacity: .8; animation-duration: 1600ms; }
+@keyframes msc-back-in { from { opacity: 0; } }
+@keyframes msc-back-drift { from { transform: scale(1.02) translate3d(-1.2%, 1%, 0); } to { transform: scale(1.09) translate3d(1.4%, -1.4%, 0); } }
+@media (prefers-reduced-motion: reduce) { .msc-backdrop-layer > span { animation: none; } }
+.music-listening-room.quiet-room[role=dialog] .quiet-room-details h2 { color: var(--room-text) !important; opacity: 1; letter-spacing: -.022em; }
+.music-listening-room.quiet-room[role=dialog] .quiet-room-details p { color: color-mix(in srgb, var(--room-text) 78%, transparent) !important; opacity: 1; font-size: 14px !important; }
+.music-listening-room.quiet-room[role=dialog] .music-inline-timeline > div { font: 450 12px/1.4 var(--font-primary) !important; font-variant-numeric: tabular-nums; color: color-mix(in srgb, var(--room-text) 72%, transparent) !important; }
+/* Lines still to come fade with distance, but stay readable over any cover. */
+.music-listening-room.quiet-room[role=dialog] .lyrics-lines button.lyrics-row[data-state=upcoming] { opacity: .68 !important; }
+.music-listening-room.quiet-room[role=dialog] .lyrics-lines button.lyrics-row[data-state=past] { opacity: .4 !important; }
+.music-listening-room.quiet-room[role=dialog] .lyrics-lines button.lyrics-row[data-active=false]:is([data-dist="3"], [data-dist="4"]) { opacity: .44 !important; }
+.music-listening-room.quiet-room[role=dialog] .lyrics-lines button.lyrics-row[data-active=false]:hover { opacity: .94 !important; }

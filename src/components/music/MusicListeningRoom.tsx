@@ -1,6 +1,6 @@
 import { createPortal } from 'react-dom';
 import { useDialogFocus } from '../../hooks/useDialogFocus';
-import React, { useRef, useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useRef, useState, useEffect, useCallback } from 'react';
 import toast from 'react-hot-toast';
 import {
   Music,
@@ -20,33 +20,34 @@ import { globalAudio, useAppSlice, useAppSnapshot } from '../../store/AppContext
 import { useCoverPalette } from '../../hooks/useCoverPalette';
 import { useLiveAudioQuality } from '../../lib/audioQualityState';
 import { extractVideoSceneTheme, type paletteFromPixels, type VideoSceneTheme } from '../../lib/imagePalette';
+import { getCachedOfficialArtwork } from '../../lib/trackMetadataEnrich';
 import { useMusicTransport } from '../../lib/musicTransport';
 import { cleanMusicDisplayText } from '../../lib/textSanitize';
 import SongArtwork from './SongArtwork';
 import LyricsPanel from './LyricsPanel';
 import MusicTimeline from './MusicTimeline';
-import SymbioteAuraBackground, { type RoomBackdropMode } from './SymbioteAuraBackground';
+import CoverBackdrop from './CoverBackdrop';
 import MusicRoomVideo, { type RoomVideoPlayer } from './MusicRoomVideo';
 import MusicRoomCanvasClip from './MusicRoomCanvasClip';
 import { extractYouTubeId, generalYtControl } from '../../lib/ytEngine';
 import {
+  forgetCanvasClip,
   getCachedCanvasClip,
   resolveTrackCanvasClip,
   type CanvasClipResult,
 } from '../../lib/canvasClip';
 
-type RoomEffect = RoomBackdropMode;
+type RoomEffect = 'cover' | 'still' | 'clear';
 type VideoSession = { id: string; trackId: string; start: number; resumeAudio: boolean };
 
 export default function MusicListeningRoom({ onBack }: { onBack: () => void }) {
   const [lyrics, setLyrics] = useState(() => sessionStorage.getItem('apheka_room_lyrics') === 'true');
   const [splitTranslation, setSplitTranslation] = useState(false);
   const [effect] = useState<RoomEffect>(() => {
-    const saved = localStorage.getItem('west_room_effect') as RoomBackdropMode | null;
-    return saved === 'still' || saved === 'clear' || saved === 'ambient' || saved === 'reactive' || saved === 'mesh'
-      ? saved
-      : 'mesh';
+    const saved = localStorage.getItem('west_room_effect');
+    return saved === 'still' || saved === 'clear' ? saved : 'cover';
   });
+  const canvasVideo = useRef<HTMLVideoElement>(null);
   const [isHalfScreen, setIsHalfScreen] = useState(() =>
     typeof window !== 'undefined' ? window.matchMedia('(max-width: 980px)').matches : false
   );
@@ -250,7 +251,11 @@ export default function MusicListeningRoom({ onBack }: { onBack: () => void }) {
   }, [a.isPlayingMusic, closeVideo]);
   const closeRoom = useCallback(() => { closeVideo(); onBack(); }, [closeVideo, onBack]);
   const cover = track?.coverImage || track?.coverUrl;
-  const palette = useCoverPalette(cover, true);
+  // The same picture the big cover shows: the official one when only a video still was saved.
+  const roomCover = cover && !/i\.ytimg\.com|img\.youtube\.com/.test(cover) ? cover
+    : (track && getCachedOfficialArtwork(track.title, track.artist, track.duration, track.url)) || cover ||
+      (candidateVideoId ? `https://i.ytimg.com/vi/${candidateVideoId}/hqdefault.jpg` : undefined);
+  const palette = useCoverPalette(roomCover, true);
   const paletteVideoId =
     iframeVideoMode ? video?.id : canvasVideoMode && effectiveClip?.kind === 'clip' ? effectiveClip.paletteVideoId : undefined;
   const clipArtwork = canvasVideoMode && effectiveClip?.kind === 'clip' ? effectiveClip.paletteArtworkUrl : undefined;
@@ -275,24 +280,7 @@ export default function MusicListeningRoom({ onBack }: { onBack: () => void }) {
 
   const activeVideoTheme = videoMode ? videoTheme : null;
   const activePalette = activeFramePalette || activeVideoTheme || (videoMode && videoArtworkPalette) || palette;
-  const activeAuraSurface = activePalette?.surfaceColor;
-  const activeAuraColors = activeFramePalette?.symbioteColors || activeVideoTheme?.palettes[0] || (videoMode && videoArtworkPalette?.symbioteColors) || palette?.symbioteColors;
-
-  const blendedAuraFrames = useMemo(() => {
-    if (activeFramePalette) return [activeFramePalette.symbioteColors];
-    if (videoMode && videoTheme?.palettes.length) {
-      return videoTheme.palettes.slice(0, 4);
-    }
-    const base = activeAuraColors;
-    if (base && base.length >= 4) {
-      return [
-        base,
-        [base[0], base[2], base[4] || base[1], base[1], base[3]],
-      ];
-    }
-    return undefined;
-  }, [activeAuraColors, activeFramePalette, videoMode, videoTheme]);
-
+  const activeSurface = activePalette?.surfaceColor;
   const transport = useMusicTransport();
   const dialog = useRef<HTMLElement>(null);
   const [dockTarget, setDockTarget] = useState<HTMLElement | null>(null);
@@ -407,7 +395,7 @@ export default function MusicListeningRoom({ onBack }: { onBack: () => void }) {
       }}
       style={
         {
-          '--album-surface': activeAuraSurface || '#0c0f14',
+          '--album-surface': activeSurface || '#0c0f14',
           '--album-secondary': activePalette?.secondaryColor || activePalette?.accentColor || '#1c2430',
           '--album-accent': activePalette?.accentColor || '#dce4ea',
           '--room-text': activePalette?.lyricActiveColor || '#f5f7f8',
@@ -415,13 +403,11 @@ export default function MusicListeningRoom({ onBack }: { onBack: () => void }) {
         } as React.CSSProperties
       }
     >
-      {effect !== 'clear' && <SymbioteAuraBackground
-        colors={activeAuraColors}
-        paletteFrames={blendedAuraFrames}
-        surfaceColor={activeAuraSurface}
-        isPlaying={roomPlaying}
-        visible={visible}
-        mode={effect}
+      {effect !== 'clear' && <CoverBackdrop
+        cover={videoMode ? videoArtwork || roomCover : roomCover}
+        live={canvasVideoMode ? canvasVideo : undefined}
+        moving={visible && roomPlaying}
+        still={effect === 'still'}
       />}
 
       <div className="room-close-zone">
@@ -471,8 +457,11 @@ export default function MusicListeningRoom({ onBack }: { onBack: () => void }) {
               onFramePalette={(url, palette) => setFramePalette({ url, palette })}
               onStageClick={a.toggleMusicPlayback}
               onStageContextMenu={openContextMenu}
+              videoRef={canvasVideo}
               onFallback={() => {
-                setResolvedClipState({ trackId: track.id, result: { kind: 'none' } });
+                forgetCanvasClip({ trackId: track.id, title: track.title, artist: track.artist, duration: track.duration, directVideoId });
+                setResolvedClipState(null);
+                toast('El video dejó de estar disponible. Puedes volver a abrirlo.');
                 setCanvasModeEnabled(false);
               }}
             />

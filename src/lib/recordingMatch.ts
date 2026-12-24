@@ -107,6 +107,19 @@ export function artistMatch(a: string | string[], b: string | string[]): number 
   return best;
 }
 
+const words = (value: string) => musicText(value).split(' ').filter(Boolean);
+
+/** A video title often repeats the artist: "Shakira - Antología (Official Video)". */
+export function withoutArtist(title: string, artists: string[]): string {
+  const parts = title.split(/\s+[-–—|]\s+/);
+  if (parts.length < 2) return title;
+  const names = new Set([...artists.flatMap(words), 'ft', 'feat', 'x', 'y', 'and', 'con']);
+  const own = (part: string) => words(part).length > 0 && words(part).every(word => names.has(word));
+  if (own(parts[0])) return parts.slice(1).join(' - ');
+  if (own(parts[parts.length - 1])) return parts.slice(0, -1).join(' - ');
+  return title;
+}
+
 export type RecordingIdentity = { title: string; artist: string | string[]; duration?: number; album?: string };
 
 /**
