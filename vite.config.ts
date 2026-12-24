@@ -41,7 +41,7 @@ export default defineConfig(async () => ({
           "markdown": ["marked", "katex"],
           "tauri": ["@tauri-apps/api", "@tauri-apps/plugin-dialog", "@tauri-apps/plugin-fs", "@tauri-apps/plugin-notification", "@tauri-apps/plugin-opener"],
           "anim": ["framer-motion"],
-          "audio-meta": ["music-metadata-browser"],
+          "audio-meta": ["music-metadata"],
           "storage": ["idb-keyval"],
           "date": ["date-fns"],
         },
