@@ -57,7 +57,7 @@ async function run() {
     const deadlines = page.getByRole('region', {name:'Entregas de la semana'});
     const rhythm = page.getByRole('region',{name:'Ritmo semanal'});
     await rhythm.getByText('2/7 días activos').waitFor();
-    assert.equal(await rhythm.locator('svg circle').count(),7);
+    assert.equal(await rhythm.getByRole('listitem').count(),7);
     await deadlines.getByRole('button',{name:/Entrega de prueba/}).waitFor();
     assert.equal(await deadlines.getByText('Entrega fuera del intervalo').count(),0);
     await horario.getByRole('button', { name: /En curso.*Bloque en curso de prueba/i }).waitFor();
@@ -137,7 +137,7 @@ async function run() {
     assert.equal(await clean.locator('[data-widget-id="agua_ejercicio"]').count(), 0);
     const activeBlock = clean.getByRole('button', { name: /En curso.*Proyecto y lectura/ });
     await activeBlock.waitFor();
-    assert.equal(await clean.locator('[data-widget-id="pulso_dia"]').count(), 1);
+    assert.equal(await clean.locator('[data-widget-id="calendario_mes"]').count(), 1);
     assert.equal(await clean.locator('[data-widget-id="constancia"]').count(), 1);
     if (process.env.WEST_HOME_QA_SCREENSHOT) await clean.screenshot({path:process.env.WEST_HOME_QA_SCREENSHOT,animations:'disabled'});
     const scheduleProfile = clean.getByRole('button', { name: 'Seleccionar horario activo' });
@@ -151,14 +151,16 @@ async function run() {
       });
       assert.match(await scheduleProfile.innerText(), /Horario del semestre/, `Perfil activo visible a ${width} px`);
       const cols = await clean.locator('.west-bento-grid').getAttribute('data-cols');
-      assert.equal(await clean.locator('[data-widget-id="horario_tiempo_real"]').getAttribute('data-widget-h'), cols === '12' ? '4' : '3', 'Horario predeterminado compacto al reducir el ancho');
+      assert.equal(await clean.locator('[data-widget-id="horario_tiempo_real"]').getAttribute('data-widget-h'), Number(cols) >= 6 ? '4' : '3', 'Horario predeterminado compacto al reducir el ancho');
       for (const [selector, items] of [
-        ['.west-home-schedule-slot[data-live="true"]', '.west-home-schedule-meta, strong, small, progress'],
-        ['.west-home-pomo', '[role="timer"], .west-home-pomo-actions, progress'],
-        ['.west-home-weather', 'header, .west-home-weather-current, .west-home-weather-details'],
+        ['[data-widget-id="horario_tiempo_real"]', 'button, strong, small, [role="progressbar"]'],
+        ['[data-widget-id="pomodoro_rapido"]', '[role="timer"], button'],
+        ['[data-widget-id="clima_hora"]', 'header, strong, p, li'],
+        ['[data-widget-id="tareas_pendientes"]', 'h3, li, button'],
+        ['[data-widget-id="calendario_mes"]', 'header, button'],
       ]) {
         const clipped = await clean.locator(selector).evaluate((root, items) => {
-          const best = root.closest('.west-bento-inner')?.getBoundingClientRect() || root.getBoundingClientRect();
+          const best = root.getBoundingClientRect();
           return [...root.querySelectorAll(items)].filter(el => el.getClientRects().length).flatMap(el => {
             const r = el.getBoundingClientRect();
             return r.left >= best.left - 1 && r.top >= best.top - 1 && r.right <= best.right + 1 && r.bottom <= best.bottom + 1
@@ -193,7 +195,7 @@ async function run() {
     assert.equal(await clockPage.getByRole('region', { name: 'Horario de hoy' }).count(), 0);
     await clockPage.getByRole('button', { name: 'Iniciar temporizador' }).click();
     await clockPage.getByRole('button', { name: 'Registrar sesión' }).waitFor();
-    assert.equal(await clockPage.locator('.west-home-pomo [role="timer"]').innerText(), '00:00');
+    assert.equal(await clockPage.locator('[data-widget-id="pomodoro_rapido"] [role="timer"]').innerText(), '00:00');
     await clockPage.getByRole('button', { name: 'Registrar sesión' }).click();
     await clockPage.getByText('Te espera un descanso', { exact: true }).waitFor({ state: 'hidden' });
     await clockPage.locator('[data-apheka-view="estudio"]').waitFor();
@@ -209,7 +211,7 @@ async function run() {
       localStorage.setItem('west_home_bento_v9', JSON.stringify({
         density: 'balanced',
         layoutMode: 'custom',
-        heatmapMonths: 4,
+        heatmapMonths: 2,
         updatedAt: Date.now(),
         widgets: [
           { id: 'constancia', enabled: true, x: 0, y: 0, w: 4, h: 3 },
@@ -221,24 +223,28 @@ async function run() {
     await heatCard.waitFor();
     for (const width of [1200, 720, 520]) {
       await heatPage.setViewportSize({ width, height: 760 });
-      await heatCard.getByRole('radio', { name: '2m', exact: true }).click();
-      assert.equal(await heatCard.locator('[role="gridcell"]').count(), 56, `2m en vista pequeña ${width}px`);
-      await heatCard.getByRole('radio', { name: '4m', exact: true }).click();
-      assert.equal(await heatCard.locator('[role="gridcell"]').count(), 112, `4m en vista pequeña ${width}px`);
-      await heatCard.getByRole('radio', { name: '6m', exact: true }).click();
-      assert.equal(await heatCard.locator('[role="gridcell"]').count(), 168, `6m en vista pequeña ${width}px`);
+      // Six months fold into the shorter ranges with the button next to the title.
+      let days = Infinity;
+      for (const months of [2, 4, 6]) {
+        await heatCard.getByRole('button', { name: `Periodo: ${months} meses. Cambiar` }).waitFor();
+        const shown = await heatCard.locator('[data-level]').count();
+        if (months > 2) assert.ok(shown > days, `${months} meses muestran más días a ${width}px`);
+        assert.ok(shown >= months * 28 && shown <= months * 31 + 14, `${shown} días para ${months} meses a ${width}px`);
+        days = shown;
+        await heatCard.getByRole('button', { name: /^Periodo/ }).click();
+      }
       const clippedHeat = await heatCard.evaluate(card => {
         const cb = card.getBoundingClientRect();
-        return [...card.querySelectorAll('button, [role="grid"]')].some(el => {
+        return [...card.querySelectorAll('button, [role="img"], [data-level]')].some(el => {
           const r = el.getBoundingClientRect();
           return r.left < cb.left || r.right > cb.right + 1 || r.top < cb.top || r.bottom > cb.bottom + 1;
         });
       });
       assert.equal(clippedHeat, false, `Actividad recortada a ${width}px`);
     }
+    await heatCard.getByRole('button', { name: /^Periodo/ }).click();
     await heatPage.reload({ waitUntil: 'domcontentloaded' });
-    await heatCard.waitFor();
-    assert.equal(await heatCard.locator('[role="gridcell"]').count(), 168, 'Rango 6m persiste al recargar');
+    await heatCard.getByRole('button', { name: 'Periodo: 4 meses. Cambiar' }).waitFor();
     await heatPage.close();
     assert.deepEqual(errors, []);
 

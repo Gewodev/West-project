@@ -1,4 +1,5 @@
 import { memo, useMemo, type CSSProperties } from 'react';
+import { ChevronsUpDown } from 'lucide-react';
 import { useAppSlice } from '../../../../store/AppContext';
 import { durationText } from '../../data/format';
 import { useStudy } from '../../data/study';
@@ -8,14 +9,16 @@ import { WidgetCard } from '../../WidgetCard';
 import { goalMet, heatBands, heatLayout } from './calc';
 import { useBox } from './parts';
 
+const NEXT = { 2: 4, 4: 6, 6: 2 } as const;
 const WEEKDAYS = ['L', '', 'X', '', 'V', '', 'D'];
 
 export const Constancia = memo(function Constancia(_: WidgetProps) {
   const { setNavigateTo } = useAppSlice(['setNavigateTo']);
   const { today, goalOf, secondsOf } = useStudy();
-  const { config } = useHomeConfig();
+  const { config, update } = useHomeConfig();
   const [ref, { width, height }] = useBox<HTMLDivElement>();
-  const range = Math.round((config.heatmapMonths || 6) * 4.35);
+  const months = config.heatmapMonths || 6;
+  const range = Math.round(months * 4.35);
   const layout = useMemo(() => (width && height ? heatLayout(width, height, range) : null), [width, height, range]);
   const bands = useMemo(() => (layout ? heatBands(today, layout.weeks, layout.bands, goalOf, secondsOf) : []), [layout, today, goalOf, secondsOf]);
   const totals = useMemo(() => {
@@ -34,7 +37,7 @@ export const Constancia = memo(function Constancia(_: WidgetProps) {
     [String(totals.met), totals.met === 1 ? 'meta cumplida' : 'metas cumplidas'],
   ];
   return (
-    <WidgetCard title="Actividad" aside={`${Math.round((layout?.weeks ?? range) / 4.35)} meses`} onOpen={() => setNavigateTo('estudio')} openLabel="Actividad de estudio. Abrir Estudio" className="wt-heat">
+    <WidgetCard title="Actividad" aside={<button type="button" className="unstyled-btn wt-range wh-above" aria-label={`Periodo: ${months} meses. Cambiar`} title="Cambiar periodo" onClick={() => update(current => ({ ...current, heatmapMonths: NEXT[months] }))}>{months} meses<ChevronsUpDown size={11} aria-hidden="true" /></button>} onOpen={() => setNavigateTo('estudio')} openLabel="Actividad de estudio. Abrir Estudio" className="wt-heat">
       <div ref={ref} className="wt-heat-box" data-info={layout?.info}>
         {layout && (
           <div className="wt-heat-map wh-above" style={{ '--cw': `${layout.cellWidth}px`, '--ch': `${layout.cellHeight}px`, '--gap': `${layout.gap}px`, '--cols': layout.columns } as CSSProperties}>

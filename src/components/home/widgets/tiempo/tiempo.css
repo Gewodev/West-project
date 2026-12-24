@@ -215,6 +215,9 @@
 
 /* ── Activity map ───────────────────────────────────────────────────── */
 .wt-heat .wh-head { margin-bottom: 6px; }
+.wt-range { display: inline-flex; align-items: center; gap: 4px; margin: -4px -7px; padding: 4px 7px; border-radius: 8px !important; color: var(--ink-2); font-size: 12px; cursor: pointer; }
+.wt-range:hover { background: var(--w-fill-1); color: var(--ink); }
+.wt-range:focus-visible { outline: 2px solid var(--accent); }
 .wt-heat-box { display: flex; flex: 1; flex-direction: column; justify-content: space-between; gap: 8px; min-width: 0; min-height: 0; }
 .wt-heat-box[data-info='side'] { flex-direction: row; align-items: stretch; gap: 26px; }
 .wt-heat-box[data-info='top'] { flex-direction: column-reverse; }

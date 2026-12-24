@@ -88,7 +88,6 @@ export const HEAT_AXIS = 18;
 export const HEAT_MONTHS = 17;
 const FOOT = 28;
 const SIDE = 124;
-const YEAR = 53;
 
 /** Picks weeks, strips and cell size so that the map and its totals fill width × height. */
 export function heatLayout(width: number, height: number, range: number): HeatLayout {
@@ -104,17 +103,15 @@ export function heatLayout(width: number, height: number, range: number): HeatLa
     if (other.y >= 9 && Math.abs(Math.log(other.x / other.y)) + 0.15 < Math.abs(Math.log(best.x / best.y))) best = other;
   }
   let { bands, columns, x, y } = best;
-  let weeks = range;
+  const weeks = range;
   let info: HeatLayout['info'] = foot ? 'foot' : 'none';
   const widest = y * 1.7;
   if (bands === 1 && x > widest) {
-    // Too wide: totals on the side, and more weeks if even so there is room to spare.
+    // Too wide: totals on the side.
     const spare = plotWidth - widest * weeks;
     if (spare >= SIDE) {
       info = 'side';
       if (foot) y = fold(1, weeks, height).y;
-      weeks = Math.max(range, Math.min(YEAR, Math.floor((plotWidth - 250) / (y * 1.7))));
-      columns = weeks;
       x = Math.min(y * 1.7, (plotWidth - SIDE) / columns);
     }
   } else if (y > x * 1.25) {
