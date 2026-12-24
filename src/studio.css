@@ -8,7 +8,6 @@
 .studio-environment .workspace-header {border-color:var(--studio-line);padding-bottom:18px;margin-bottom:22px;gap:20px}
 .studio-environment .workspace-heading h1 {font-family:var(--font-primary)!important;font-weight:500!important;font-size:29px!important;letter-spacing:-.035em!important}
 .studio-environment .workspace-heading p {font-weight:400;color:var(--text-tertiary);font-size:12.5px}
-.studio-environment :is(.btn-primary,.btn-secondary) {box-shadow:none!important;border-radius:8px!important;font-weight:500}
 .desktop-bar {position:relative;z-index:40;display:grid;grid-template-columns:minmax(0,1fr) minmax(150px,300px) minmax(0,1fr);align-items:center;gap:16px;height:54px;min-height:54px;margin:8px 12px 10px;padding:0 8px;border:1px solid var(--studio-line);border-radius:12px;background:var(--studio-fill)}
 .desktop-bar button {display:inline-flex;align-items:center;justify-content:center;gap:7px;min-width:30px;min-height:30px;padding:6px;border:1px solid transparent;border-radius:7px;background:none;color:var(--text-secondary);font:12px/1.3 var(--font-primary);cursor:pointer}
 .desktop-bar button:hover {background:var(--bg-hover);color:var(--text-primary)}

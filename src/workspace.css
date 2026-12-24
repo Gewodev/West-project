@@ -32,10 +32,6 @@ body { font-size:13px; }
 .workspace-toolbar { display:flex; justify-content:space-between; align-items:center; gap:20px; margin-bottom:24px; }
 .workspace-toolbar-label, .workspace-eyebrow { font:500 11px/1.4 var(--font-mono); letter-spacing:.04em; color:var(--text-secondary); text-transform:uppercase; }
 .workspace-actions { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
-:is(.app-layout,.task-inspector,.apheka-event-dialog) :is(.btn-primary,.btn-secondary) { display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:38px; padding:0 16px; border-radius:5px !important; font:600 12px/1.3 var(--font-primary); text-transform:none; letter-spacing:0; transition:background-color 140ms,border-color 140ms,box-shadow 140ms; }
-:is(.app-layout,.task-inspector,.apheka-event-dialog) .btn-primary { background:var(--accent) !important; border:1px solid color-mix(in oklch,var(--accent) 85%,var(--text-primary)) !important; box-shadow:2px 2px 0 var(--workspace-line) !important; }
-:is(.app-layout,.task-inspector,.apheka-event-dialog) .btn-secondary { background:var(--workspace-surface); border:1px solid var(--workspace-line); color:var(--text-primary); box-shadow:2px 2px 0 var(--workspace-line); }
-:is(.app-layout,.task-inspector,.apheka-event-dialog) :is(.btn-primary,.btn-secondary):active { box-shadow:none !important; }
 :is(.app-layout,.task-inspector,.apheka-event-dialog) button:disabled { cursor:not-allowed; opacity:.45; }
 .app-layout .input-base { min-height:38px; background:var(--bg-base); border:1px solid var(--workspace-line); border-radius:5px; font-size:13px; box-shadow:none; }
 [data-apheka-view] .bento-card { background-color:var(--workspace-surface) !important; background-image:none !important; border:1px solid var(--workspace-line) !important; border-radius:var(--workspace-radius) !important; box-shadow:var(--workspace-shadow) !important; }
@@ -43,7 +39,6 @@ body { font-size:13px; }
 [data-apheka-view] .bento-card:hover { box-shadow:var(--workspace-shadow) !important; }
 [data-apheka-view] .bento-card h3 { font-family:var(--font-heading); font-weight:600; }
 [data-apheka-view] button { font-family:var(--font-primary); }
-[data-apheka-view] .btn-ghost { border-radius:5px; }
 [data-apheka-view] :is(input,textarea,select):focus-visible,.task-inspector :is(input,textarea,select):focus-visible { outline:2px solid var(--accent) !important; outline-offset:3px; }
 /* Settings is a workspace with category tabs and a contents index. */
 .settings-category-nav { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); margin-bottom:30px; border-bottom:1px solid var(--workspace-line); flex-shrink:0; }

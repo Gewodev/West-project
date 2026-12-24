@@ -12,7 +12,7 @@
 .workspace-header .workspace-heading h1 { font-size:31px !important; letter-spacing:-.025em; }
 .workspace-heading p { font-size:13px; line-height:1.6; }
 .workspace-clock time { font-size:25px; letter-spacing:-.035em; }
-[data-ui-control] { border-radius:5px !important; font-family:var(--font-primary) !important; line-height:1.4; letter-spacing:0 !important; text-transform:none; box-shadow:none !important; }
+[data-ui-control] { font-family:var(--font-primary) !important; line-height:1.4; letter-spacing:0 !important; text-transform:none; box-shadow:none !important; }
 [data-ui-control]:hover { transform:none !important; filter:none !important; }
 [data-ui-control]:focus-visible { outline:2px solid color-mix(in oklch,var(--accent) 70%,var(--text-primary)); outline-offset:3px; }
 [data-ui-control]:disabled { cursor:not-allowed !important; opacity:.45 !important; }
@@ -148,7 +148,6 @@
 /* Soft desktop finish: preserve the familiar composition, use calm surfaces. */
 :root { --workspace-line:color-mix(in oklch,var(--text-primary) 13%,var(--bg-base)); --workspace-shadow:none; --workspace-radius:9px; }
 [data-theme='claro'] { --workspace-line:#d2d7df; --workspace-shadow:none; }
-[data-ui-control] { border-radius:7px !important; }
 [data-apheka-view] .bento-card,.workspace-dialog { box-shadow:none !important; border-radius:9px !important; }
 .sidebar-nav-btn.active { box-shadow:none; border-color:var(--workspace-line); }
 .workspace-select-trigger,.workspace-select-popup { border-radius:7px; }

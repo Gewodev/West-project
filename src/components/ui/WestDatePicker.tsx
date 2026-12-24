@@ -2,6 +2,7 @@ import { usePickerLayer } from '../../hooks/usePickerLayer';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Calendar, ChevronLeft, ChevronRight, X } from 'lucide-react';
+import { Button, IconButton } from './kit';
 
 export interface WestDatePickerProps {
   value: string; // 'YYYY-MM-DD' or ''
@@ -175,28 +176,18 @@ export default function WestDatePicker({
       <button
         ref={triggerRef}
         type="button"
-        data-ui-control=""
         aria-label={ariaLabel}
         onClick={e => {
           e.stopPropagation();
           setOpen(o => !o);
         }}
+        className="unstyled-btn input-base west-date-trigger"
+        aria-expanded={open}
         style={{
-          display: 'inline-flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 7,
           height: compact ? 30 : 34,
-          padding: compact ? '0 9px' : '0 11px',
-          borderRadius: 8,
-          border: open ? '1px solid var(--accent)' : '1px solid var(--line)',
-          background: 'var(--surface-1)',
-          color: label ? 'var(--ink)' : 'var(--ink-3)',
-          fontSize: compact ? 12 : 12.5,
-          fontWeight: label ? 540 : 450,
-          cursor: 'pointer',
-          transition: 'border-color 140ms ease, background 140ms ease',
+          minHeight: compact ? 30 : 34,
           minWidth: compact ? 116 : 138,
+          color: label ? 'var(--ink)' : 'var(--ink-3)',
           ...style,
         }}
       >
@@ -215,17 +206,9 @@ export default function WestDatePicker({
               e.stopPropagation();
               onChange('');
             }}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              width: 16,
-              height: 16,
-              borderRadius: 4,
-              color: 'var(--ink-3)',
-            }}
+            className="west-date-clear"
           >
-            <X size={11} />
+            <X size={12} />
           </span>
         )}
       </button>
@@ -236,195 +219,54 @@ export default function WestDatePicker({
             ref={popRef}
             popover="manual"
             data-west-picker=""
-            data-ui-control=""
             onPointerDown={e => e.stopPropagation()}
             onMouseDown={e => e.stopPropagation()}
             onClick={e => e.stopPropagation()}
-            style={{
-              position: 'fixed', right: 'auto', bottom: 'auto', margin: 0, pointerEvents: 'auto',
-              top: pos.top,
-              left: pos.left,
-              width: 264,
-              zIndex: 100080,
-              borderRadius: 12,
-              background: 'var(--canvas)',
-              border: '1px solid var(--line-strong)',
-              boxShadow: '0 16px 40px rgba(0, 0, 0, 0.34)',
-              padding: 10,
-              fontFamily: 'var(--font-primary)',
-              userSelect: 'none',
-            }}
+            className="w-pop west-date-panel"
+            style={{ top: pos.top, left: pos.left }}
           >
-            {/* Quick presets */}
-            <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginBottom: 9 }}>
+            <div className="w-chips">
               {[
                 { label: 'Hoy', days: 0 },
                 { label: 'Mañana', days: 1 },
                 { label: '+3 días', days: 3 },
-                { label: 'Próx. sem.', days: 7 },
+                { label: '+7 días', days: 7 },
               ].map(q => (
-                <button
-                  key={q.label}
-                  type="button"
-                  onClick={() => pickOffset(q.days)}
-                  style={{
-                    flex: '1 1 auto',
-                    height: 24,
-                    padding: '0 7px',
-                    borderRadius: 6,
-                    border: '1px solid var(--line)',
-                    background: 'var(--surface-1)',
-                    color: 'var(--ink-2)',
-                    fontSize: 11,
-                    fontWeight: 540,
-                    cursor: 'pointer',
-                  }}
-                >
-                  {q.label}
-                </button>
+                <button key={q.label} type="button" className="unstyled-btn" onClick={() => pickOffset(q.days)}>{q.label}</button>
               ))}
             </div>
 
-            {/* Month header */}
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 7, padding: '0 2px' }}>
-              <button
-                type="button"
-                onClick={prevMonth}
-                aria-label="Mes anterior"
-                style={{
-                  width: 26,
-                  height: 26,
-                  borderRadius: 7,
-                  border: '1px solid var(--line-soft)',
-                  background: 'var(--surface-1)',
-                  color: 'var(--ink-2)',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
-                <ChevronLeft size={14} />
-              </button>
-              <span style={{ fontSize: 12.5, fontWeight: 620, color: 'var(--ink)', letterSpacing: '-0.01em' }}>
-                {MONTHS_ES[viewMonth]} {viewYear}
-              </span>
-              <button
-                type="button"
-                onClick={nextMonth}
-                aria-label="Mes siguiente"
-                style={{
-                  width: 26,
-                  height: 26,
-                  borderRadius: 7,
-                  border: '1px solid var(--line-soft)',
-                  background: 'var(--surface-1)',
-                  color: 'var(--ink-2)',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
-                <ChevronRight size={14} />
-              </button>
+            <div className="west-date-head">
+              <IconButton label="Mes anterior" variant="ghost" size={28} onClick={prevMonth}><ChevronLeft size={16} /></IconButton>
+              <strong>{MONTHS_ES[viewMonth]} {viewYear}</strong>
+              <IconButton label="Mes siguiente" variant="ghost" size={28} onClick={nextMonth}><ChevronRight size={16} /></IconButton>
             </div>
 
-            {/* Weekday labels */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 2, marginBottom: 4 }}>
-              {DAYS_ES.map(d => (
-                <div
-                  key={d}
-                  style={{
-                    textAlign: 'center',
-                    fontSize: 10.5,
-                    fontWeight: 600,
-                    color: 'var(--ink-3)',
-                    padding: '2px 0',
-                  }}
-                >
-                  {d}
-                </div>
-              ))}
-            </div>
-
-            {/* Days grid */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 2 }}>
-              {calendarCells.map(cell => {
-                const isSel = cell.iso === selectedIso;
-                const isToday = cell.iso === todayIso;
-                const isBeforeMin = Boolean(min && /^\d{4}-\d{2}-\d{2}/.test(min) && cell.iso < min.slice(0, 10));
-                return (
-                  <button
-                    key={cell.iso}
-                    type="button"
-                    disabled={isBeforeMin}
-                    onClick={() => {
-                      if (isBeforeMin) return;
-                      onChange(cell.iso);
-                      setOpen(false);
-                    }}
-                    style={{
-                      height: 30,
-                      borderRadius: 7,
-                      border: isToday && !isSel ? '1px solid var(--accent)' : '1px solid transparent',
-                      background: isSel ? 'var(--accent)' : 'transparent',
-                      color: isSel
-                        ? '#fff'
-                        : cell.inMonth
-                          ? 'var(--ink)'
-                          : 'var(--ink-3)',
-                      opacity: isBeforeMin ? 0.24 : cell.inMonth || isSel ? 1 : 0.42,
-                      fontSize: 12,
-                      fontWeight: isSel || isToday ? 650 : 480,
-                      cursor: isBeforeMin ? 'not-allowed' : 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                    }}
-                  >
-                    {cell.day}
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Footer */}
-            {allowClear && (
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 8, paddingTop: 7, borderTop: '1px solid var(--line-soft)' }}>
+            <div className="w-cal">
+              {DAYS_ES.map((d, index) => <span key={index}>{d}</span>)}
+              {calendarCells.map(cell => (
                 <button
+                  key={cell.iso}
                   type="button"
+                  className="unstyled-btn"
+                  aria-pressed={cell.iso === selectedIso}
+                  data-today={cell.iso === todayIso || undefined}
+                  data-outside={!cell.inMonth || undefined}
+                  disabled={Boolean(min && /^\d{4}-\d{2}-\d{2}/.test(min) && cell.iso < min.slice(0, 10))}
                   onClick={() => {
-                    onChange('');
+                    onChange(cell.iso);
                     setOpen(false);
                   }}
-                  style={{
-                    background: 'none',
-                    border: 'none',
-                    color: 'var(--ink-3)',
-                    fontSize: 11.5,
-                    cursor: 'pointer',
-                    padding: '2px 4px',
-                  }}
                 >
-                  Sin fecha
+                  {cell.day}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setOpen(false)}
-                  style={{
-                    background: 'var(--surface-1)',
-                    border: '1px solid var(--line)',
-                    borderRadius: 6,
-                    color: 'var(--ink-2)',
-                    fontSize: 11,
-                    fontWeight: 560,
-                    cursor: 'pointer',
-                    padding: '3px 9px',
-                  }}
-                >
-                  Cerrar
-                </button>
+              ))}
+            </div>
+
+            {allowClear && (
+              <div className="west-date-foot">
+                <Button variant="ghost" size="sm" onClick={() => { onChange(''); setOpen(false); }}>Sin fecha</Button>
+                <Button size="sm" onClick={() => setOpen(false)}>Cerrar</Button>
               </div>
             )}
           </div>,

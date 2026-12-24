@@ -1,8 +1,9 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { Clock } from 'lucide-react';
 import { usePickerLayer } from '../../hooks/usePickerLayer';
 import { fmtClock, useAppSelector } from '../../store/AppContext';
+import { Button, Wheel, WheelColumn } from './kit';
 import './west-time-picker.css';
 
 export interface WestTimePickerProps {
@@ -16,23 +17,10 @@ export interface WestTimePickerProps {
   style?: CSSProperties;
 }
 
-const hours = Array.from({ length: 24 }, (_, i) => i);
-const minutes = Array.from({ length: 60 }, (_, i) => i);
 const pad = (n: number) => String(n).padStart(2, '0');
+const minutes = Array.from({ length: 60 }, (_, value) => ({ value, label: pad(value) }));
+const periods = [{ value: 0, label: 'AM' }, { value: 12, label: 'PM' }];
 const time = (h: number, m: number) => pad(h) + ':' + pad(m);
-
-function focusClockOption(event: ReactKeyboardEvent<HTMLDivElement>) {
-  const items = [...event.currentTarget.querySelectorAll('button')];
-  const index = items.indexOf(event.target as HTMLButtonElement);
-  if (index < 0) return;
-  const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 :
-    event.key === 'ArrowDown' ? index + 1 : event.key === 'ArrowUp' ? index - 1 : index;
-  if (next === index) return;
-  event.preventDefault();
-  const button = items[Math.min(items.length - 1, Math.max(0, next))];
-  button?.click();
-  button?.focus({ preventScroll: true });
-}
 
 function parseTime(raw: string): string | null {
   const normalized = raw.trim().replace(/^(\d{1,2})\s*(AM|PM)$/i, '$1:00 $2');
@@ -62,6 +50,11 @@ export default function WestTimePicker({
   const [error, setError] = useState(false);
   const [hour, minute] = draft.split(':').map(Number);
   const period = hour >= 12 ? 12 : 0;
+  const hours = useMemo(() => Array.from({ length: is12h ? 12 : 24 }, (_, i) => {
+    const value = is12h ? period + i : i;
+    const label = is12h ? String(i || 12) : pad(i);
+    return { value, label, ariaLabel: is12h ? `${label} ${period ? 'PM' : 'AM'}` : undefined };
+  }), [is12h, period]);
 
   const close = (restoreFocus = true) => {
     setOpen(false);
@@ -121,15 +114,6 @@ export default function WestTimePicker({
     };
   }, [open]);
 
-  useLayoutEffect(() => {
-    if (!open) return;
-    const columns = popover.current?.querySelectorAll<HTMLElement>('.west-time-column');
-    columns?.forEach(column => {
-      const selected = column.querySelector<HTMLElement>('[aria-pressed="true"]');
-      if (selected) column.scrollTop = selected.offsetTop - (column.clientHeight - selected.offsetHeight) / 2;
-    });
-  }, [open, draft]);
-
   useEffect(() => {
     if (!open) return;
     const outside = (event: PointerEvent) => {
@@ -171,7 +155,7 @@ export default function WestTimePicker({
       {open && createPortal(
         <div
           id={dialogId} ref={popover} data-west-picker="" popover="manual" role="dialog" aria-label={ariaLabel}
-          className="west-time-panel" onPointerDown={event => event.stopPropagation()}
+          className="w-pop west-time-panel" onPointerDown={event => event.stopPropagation()}
           onClick={event => event.stopPropagation()} onKeyDown={event => {
             event.stopPropagation();
             if (event.key !== 'Tab') return;
@@ -201,38 +185,17 @@ export default function WestTimePicker({
                 apply();
               }}
             />
-            <button type="button" className="btn-primary" onClick={apply}>Aplicar hora</button>
+            <Button variant="primary" onClick={apply}>Aplicar hora</Button>
           </div>
           {error && <span id={dialogId + '-error'} role="alert">Escribe una hora válida en el formato {is12h ? '2:30 PM' : 'HH:MM'}.</span>}
-          <div className="west-time-selection">
-            {is12h && (
-              <div className="west-time-period" role="group" aria-label="Período">
-                {[0, 12].map(offset => <button key={offset} type="button" aria-pressed={period === offset} onClick={() => select(time(hour % 12 + offset, minute))}>{offset === 0 ? 'AM' : 'PM'}</button>)}
-              </div>
-            )}
-            <div className="west-time-wheels">
-            <div className="west-time-field">
-              <span className="west-time-heading">Hora</span>
-              <div className="west-time-column" role="group" aria-label="Horas" onKeyDown={focusClockOption}>
-                {(is12h ? hours.slice(period, period + 12) : hours).map(h => (
-                  <button key={h} type="button" aria-pressed={h === hour} tabIndex={h === hour ? 0 : -1}
-                    aria-label={is12h ? (h % 12 || 12) + (period ? ' PM' : ' AM') : pad(h)}
-                    onClick={() => select(time(h, minute))}>{is12h ? h % 12 || 12 : pad(h)}</button>
-                ))}
-              </div>
-            </div>
-            <div className="west-time-field">
-              <span className="west-time-heading">Minuto</span>
-              <div className="west-time-column" role="group" aria-label="Minutos" onKeyDown={focusClockOption}>
-                {minutes.map(m => (
-                  <button key={m} type="button" tabIndex={m === minute ? 0 : -1} aria-pressed={m === minute} onClick={() => select(time(hour, m))}>{pad(m)}</button>
-                ))}
-              </div>
-            </div>
-            </div>
-          </div>
+          <Wheel className="west-time-wheel">
+            <WheelColumn label="Horas" items={hours} value={hour} onChange={next => select(time(next, minute))} />
+            <span className="w-wheel-sep" aria-hidden="true">:</span>
+            <WheelColumn label="Minutos" items={minutes} value={minute} onChange={next => select(time(hour, next))} />
+            {is12h && <WheelColumn label="Período" items={periods} value={period} onChange={next => select(time(hour % 12 + next, minute))} />}
+          </Wheel>
           {allowClear && canonical && (
-            <button type="button" className="btn-secondary west-time-clear" onClick={() => { onChange(''); close(); }}>Quitar hora</button>
+            <Button variant="ghost" size="sm" className="west-time-clear" onClick={() => { onChange(''); close(); }}>Quitar hora</Button>
           )}
         </div>,
         document.body,
