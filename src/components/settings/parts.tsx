@@ -3,7 +3,7 @@ import {
   type ButtonHTMLAttributes, type CSSProperties, type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronRight, Minus, Plus } from 'lucide-react';
+import { ChevronDown, ChevronRight, Minus, Plus } from 'lucide-react';
 import { Button, Segmented, Switch, type SegmentedOption } from '../ui/kit';
 import WestColorPicker from '../ui/WestColorPicker';
 import WestSelect, { type WestSelectOption } from '../ui/WestSelect';
@@ -20,8 +20,9 @@ export const useSettingsNav = () => useContext(SettingsNavContext);
 
 /* ── Values that change many times per second ────────────────────────── */
 
-/** Shows the new value at once and hands it to the store in small batches, because every write is also saved to disk. */
-export function useDraft<T>(value: T, commit: (value: T) => void, delay = 120) {
+/** Shows the new value at once and hands it to the store in small batches, because every write is also saved to disk.
+    Without a delay it waits for `flush`. */
+export function useDraft<T>(value: T, commit: (value: T) => void, delay: number | null = 120) {
   const [draft, setDraft] = useState(value);
   const pending = useRef<{ value: T } | null>(null);
   const timer = useRef(0);
@@ -37,7 +38,7 @@ export function useDraft<T>(value: T, commit: (value: T) => void, delay = 120) {
   const change = useCallback((next: T) => {
     setDraft(next);
     pending.current = { value: next };
-    if (!timer.current) timer.current = window.setTimeout(flush, delay);
+    if (delay !== null && !timer.current) timer.current = window.setTimeout(flush, delay);
   }, [delay, flush]);
   useEffect(() => { if (!pending.current) setDraft(value); }, [value]);
   useEffect(() => flush, [flush]);
@@ -206,14 +207,15 @@ export function StepperRow({ id, label, hint, name, value, min, max, step = 1, u
   );
 }
 
-export function TextRow({ id, label, hint, name, value, onChange, ...input }: Common & {
+/** Saves with Enter or when leaving the field. */
+export function TextRow({ id, label, hint, name, stack, value, onChange, ...input }: Common & {
   value: string; onChange: (value: string) => void; placeholder?: string; maxLength?: number;
 }) {
-  const [draft, change, flush] = useDraft(value, onChange, 350);
+  const [draft, change, flush] = useDraft(value, onChange, null);
   return (
-    <Row id={id} label={label} hint={hint}>
+    <Row id={id} label={label} hint={hint} stack={stack}>
       <input type="text" className="input-base ws-field" aria-label={nameOf(name, label)} value={draft} {...input}
-        onChange={event => change(event.target.value)} onBlur={flush} onKeyDown={event => { if (event.key === 'Enter') flush(); }} />
+        onChange={event => change(event.target.value)} onBlur={flush} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }} />
     </Row>
   );
 }
@@ -232,13 +234,13 @@ export function ColorWell({ label, value, onChange }: { label: string; value: st
 }
 
 /** Whole row as a button. With `danger` the text is red; with `chevron` it leads somewhere else. */
-export function ActionRow({ id, label, hint, tone, chevron, value, ...props }: Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'value' | 'id'> & {
+export function ActionRow({ id, label, hint, tone, chevron, value, children, ...props }: Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'value' | 'id'> & {
   id?: string; label: string; hint?: ReactNode; tone?: 'danger' | 'accent'; chevron?: boolean; value?: ReactNode;
 }) {
   return (
     <button type="button" className="unstyled-btn ws-row ws-row-button" data-setting={id} data-tone={tone} {...props}>
       <span className="ws-row-text"><span className="ws-label">{label}</span>{hint && <span className="ws-hint">{hint}</span>}</span>
-      {(value || chevron) && <span className="ws-row-control">{value && <span className="ws-value">{value}</span>}{chevron && <ChevronRight size={16} aria-hidden="true" />}</span>}
+      {(value || chevron || children) && <span className="ws-row-control">{value && <span className="ws-value">{value}</span>}{children}{chevron && <ChevronRight size={16} aria-hidden="true" />}</span>}
     </button>
   );
 }
@@ -296,6 +298,16 @@ export function Swatches({ label, options, value, onChange, children }: {
       {children}
     </div>
   );
+}
+
+/** Row that opens and closes the rows under it. */
+export function FoldRow({ children, open, onToggle, ...row }: {
+  id?: string; label: string; hint?: ReactNode; value?: ReactNode; open: boolean; onToggle: () => void; children: ReactNode;
+}) {
+  return <>
+    <ActionRow {...row} aria-expanded={open} onClick={onToggle}><ChevronDown className="ws-fold" size={16} aria-hidden="true" /></ActionRow>
+    <Reveal open={open}>{children}</Reveal>
+  </>;
 }
 
 /** Result of an action, under the row that started it. */

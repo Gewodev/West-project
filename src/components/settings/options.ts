@@ -16,6 +16,56 @@ const list = (section: string, rows: [id: string, label: string, words?: string,
 
 /** Everything the search can find, in the order the pages show it. */
 export const OPTIONS: readonly SettingsOption[] = [
+  ...list('inicio', [
+    ['inicio-editar', 'Organizar la página', 'editar cuadricula mover tamaño'],
+    ['inicio-diseno', 'Diseño de Inicio', 'preajuste equilibrado enfoque academico esencial'],
+    ['inicio-espacio', 'Espacio entre widgets', 'densidad separacion compacto amplio'],
+    ['inicio-widgets', 'Elegir widgets', 'mostrar ocultar activar'],
+    ['inicio-musica', 'Widget de Música', 'reproductor carrusel'],
+    ['inicio-meta', 'Widget de Meta diaria', 'anillo barra numero'],
+    ['inicio-actividad', 'Widget de Actividad', 'constancia meses mapa'],
+    ['clima-ciudad', 'Ciudad del clima', 'tiempo ubicacion'],
+    ['clima-unidad', 'Temperatura', 'celsius fahrenheit grados clima'],
+    ['frase', 'Frase de la barra superior', 'motivacional motivadora cita'],
+    ['frase-fija', 'Fijar la frase', 'bloquear'],
+    ['frase-dia', 'Frase del día', 'cambiar otra'],
+  ]),
+  ...list('perfil', [
+    ['h:Cuentas Conectadas', 'Cuentas Conectadas', 'google sesion'],
+    ['h:Servicios de Google', 'Servicios de Google', 'calendario classroom drive'],
+    ['h:Uso en este dispositivo', 'Uso en este dispositivo', 'tiempo estadisticas'],
+  ]),
+  ...list('apariencia', [
+    ['h:Barra lateral', 'Barra lateral', 'ancho menu lateral'],
+  ]),
+  ...list('atajos', [
+    ['h:Acciones y atajos', 'Acciones y atajos', 'teclado comandos'],
+    ['h:Atajos del espacio de trabajo', 'Atajos del espacio de trabajo', 'teclas'],
+    ['h:Horario rápido', 'Horario rápido', 'atajo horario'],
+  ]),
+  ...list('estudio', [
+    ['h:Tiempos y descansos', 'Tiempos y descansos', 'pomodoro enfoque descanso cronometro meta diaria ciclos'],
+    ['h:Ventana independiente', 'Ventana independiente', 'temporizador flotante'],
+  ]),
+  ...list('planificador', [
+    ['h:Hábitos de agua y ejercicio', 'Hábitos de agua y ejercicio', 'agua ejercicio metricas'],
+  ]),
+  ...list('musica', [
+    ['h:Calidad de canal y Canvas', 'Calidad de canal y Canvas', 'streaming calidad canvas video'],
+    ['h:Perfil de sonido', 'Perfil de sonido', 'ecualizador volumen nivelacion'],
+    ['h:Letras sincronizadas', 'Letras sincronizadas', 'lyrics letra iluminacion'],
+    ['h:Zona de Peligro', 'Zona de Peligro', 'borrar eliminar biblioteca'],
+  ]),
+  ...list('conexiones', [
+    ['h:Estado de red', 'Estado de red', 'internet latencia velocidad'],
+    ['h:Cuenta y servicios de Google', 'Cuenta y servicios de Google', 'google'],
+    ['h:Google Gemini IA', 'Google Gemini IA', 'clave api gemini ia'],
+  ]),
+  ...list('sistema', [
+    ['h:Sobre West', 'Sobre West', 'version tauri entorno'],
+    ['h:Peso de la app', 'Peso de la app', 'almacenamiento espacio disco'],
+    ['h:Rutas de la aplicación', 'Rutas de la aplicación', 'carpetas datos explorador'],
+  ]),
 ];
 
 export const optionById = (id: string) => OPTIONS.find(option => option.id === id);

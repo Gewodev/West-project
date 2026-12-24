@@ -12,8 +12,13 @@ const readSection = () => {
   try { return sectionId(localStorage.getItem(STORAGE_KEY)); } catch { return null; }
 };
 
-/** Finds the row of an option, or the one of its switch when the option is hidden. */
+/** Finds the row of an option, or the one of its switch when the option is hidden.
+    `h:Title` finds the card with that heading, for pages that have no option ids. */
 function findRow(root: HTMLElement, option: string) {
+  if (option.startsWith('h:')) {
+    const heading = Array.from(root.querySelectorAll<HTMLElement>('h2, h3, h4')).find(node => node.textContent?.trim() === option.slice(2));
+    return heading ? heading.closest<HTMLElement>('.bento-card') ?? heading : null;
+  }
   for (let id: string | undefined = option; id; id = optionById(id)?.parent) {
     const row = root.querySelector<HTMLElement>(`[data-setting="${id}"]`);
     if (row) return row;

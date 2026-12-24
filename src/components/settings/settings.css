@@ -142,6 +142,8 @@ label.ws-row-text { cursor: pointer; }
 .ws-row-button { cursor: pointer; transition: background-color var(--w-fast) ease; }
 .ws-row-button:hover:not(:disabled) { background: var(--w-fill-1); }
 .ws-row-button:active:not(:disabled) { background: var(--w-fill-2); }
+.ws-row-button[aria-expanded] .ws-fold { transition: rotate var(--w-med) var(--w-ease); }
+.ws-row-button[aria-expanded='true'] .ws-fold { rotate: 180deg; }
 .ws-row-button:disabled { cursor: default; }
 .ws-row-button:disabled .ws-label { opacity: .45; }
 .ws-shell .ws-row-button:focus-visible { outline-offset: -2px; border-radius: var(--w-r-lg); }
@@ -163,7 +165,11 @@ label.ws-row-text { cursor: pointer; }
 
 /* ── Controls ────────────────────────────────────────────────────────── */
 .ws-shell .ws-select { max-width: min(280px, 60cqi); }
-.ws-shell .ws-field { box-sizing: border-box; width: min(280px, 52cqi); height: 34px; padding: 0 12px; }
+:is(.ws-shell .ws-field, .ws-sheet input.input-base) { box-sizing: border-box; border: 0; background: var(--w-fill-1); }
+:is(.ws-shell .ws-field, .ws-sheet input.input-base):hover:not(:disabled) { background: var(--w-fill-2); }
+:is(.ws-shell .ws-field, .ws-sheet input.input-base):focus { box-shadow: 0 0 0 1.5px var(--accent); }
+.ws-shell .ws-field { width: min(280px, 52cqi); height: 34px; min-height: 34px; padding: 0 12px; }
+.ws-shell .ws-row[data-stack] .ws-field { width: 100%; }
 .ws-slider { width: 190px; }
 .ws-value[data-slider] { width: 46px; text-align: right; }
 
@@ -244,3 +250,17 @@ label.ws-row-text { cursor: pointer; }
 }
 [data-reduce-motion='true'] :is(.ws-page, .ws-sheet) { animation: none; }
 [data-reduce-motion='true'] :is(.ws-reveal, .ws-well > span, .ws-swatches > button) { transition: none; }
+
+/* ── Inicio ──────────────────────────────────────────────────────────── */
+.ws-layout-preview { width: 100%; padding: 9px; box-sizing: border-box; aspect-ratio: 120 / 76; }
+.ws-layout-preview > rect { fill: currentColor; fill-opacity: .24; }
+[aria-pressed='true'] .ws-layout-preview > rect { fill-opacity: .5; }
+.ws-find { position: relative; display: flex; align-items: center; }
+.ws-find > svg { position: absolute; left: 11px; color: var(--ink-2); pointer-events: none; }
+.ws-shell .ws-find > .ws-field { padding-left: 32px; }
+
+/* ── Secciones con el marcado anterior: mismo aspecto que las nuevas ─── */
+.ws-shell .ws-page .bento-card { padding: 18px 20px !important; border: 0 !important; border-radius: var(--w-r-lg) !important; background: var(--w-card) !important; box-shadow: none !important; }
+.ws-shell .ws-page .bento-card .bento-card { padding: 12px 14px !important; background: var(--w-fill-1) !important; }
+.ws-shell .ws-page .bento-card h3 { font: 600 14px/1.35 var(--font-primary) !important; letter-spacing: -.01em !important; color: var(--ink) !important; }
+.ws-shell .ws-page [data-found] { outline: 2px solid var(--accent); outline-offset: 2px; }

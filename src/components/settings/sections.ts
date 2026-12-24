@@ -25,7 +25,7 @@ const page = (load: () => Promise<{ default: ComponentType }>) => ({ Page: lazy(
 export const SECTIONS: readonly SettingsSection[] = [
   { id: 'perfil', group: null, title: 'Perfil', name: 'Perfil y Cuenta', words: 'cuenta usuario sesion', icon: UserRound, ...page(() => import('./legacy/perfil')) },
 
-  { id: 'inicio', group: 'Espacio', title: 'Inicio', words: 'widgets portada bento', icon: Home, ...page(() => import('./legacy/inicio')) },
+  { id: 'inicio', group: 'Espacio', title: 'Inicio', words: 'widgets portada bento', icon: Home, ...page(() => import('./Inicio')) },
   { id: 'apariencia', group: 'Espacio', title: 'Apariencia', words: 'aspecto diseño tema', icon: Palette, ...page(() => import('./legacy/apariencia')) },
   { id: 'complementos', group: 'Espacio', title: 'Barra lateral', words: 'complementos bloques plugins modulos menu', icon: PanelLeft, ...page(() => import('./legacy/complementos')) },
   { id: 'atajos', group: 'Espacio', title: 'Atajos', words: 'teclado comandos teclas', icon: Keyboard, ...page(() => import('./legacy/atajos')) },
