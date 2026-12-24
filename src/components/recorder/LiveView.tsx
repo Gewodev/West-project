@@ -39,7 +39,13 @@ export function LiveView({ session, view, engineReady, wantsLive }: {
           {session.mode === 'online' ? 'No llega sonido del equipo. Revisa que la clase no esté en silencio.' : 'No llega sonido. Revisa que el micrófono no esté silenciado.'}
         </p>
       )}
-      {session.reconnecting && <p className="rec-alert" role="alert">Se desconectó el micrófono. Lo grabado ya está guardado y seguiré en cuanto haya otro.</p>}
+      {session.reconnecting && (
+        <p className="rec-alert" role="alert">
+          {session.savePending
+            ? 'Se desconectó el micrófono y lo grabado aún no se guardó. Pulsa «Guardar ahora» y seguiré en cuanto haya otro.'
+            : 'Se desconectó el micrófono. Lo grabado ya está guardado y seguiré en cuanto haya otro.'}
+        </p>
+      )}
       <div className="rec-live-actions">
         <Button size="lg" onClick={recorderSessionStore.addBookmark} disabled={!recording || saving} title="Marcar este momento (M)">
           <Bookmark size={16} />Marcar{session.bookmarks.length > 0 && <b>{session.bookmarks.length}</b>}
