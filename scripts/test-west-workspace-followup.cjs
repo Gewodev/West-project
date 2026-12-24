@@ -34,11 +34,11 @@ async function run() {
     const layout = () => page.evaluate(key => JSON.parse(localStorage.getItem(key) || 'null'), stateKey);
     const openSettings = async () => {
       await nav.getByRole('button', { name: 'Ajustes', exact: true }).click();
-      await settings.getByText('Cuadrícula personalizable en Inicio').waitFor();
+      await settings.getByRole('button', { name: 'Editar cuadrícula en Inicio' }).waitFor();
     };
 
     await openSettings();
-    await settings.locator('summary').filter({ hasText: 'Widgets' }).click();
+    await settings.getByRole('button', { name: 'Elegir widgets' }).click();
     const shortcuts = settings.getByRole('switch', { name: 'Accesos rápidos' });
     assert.equal(await shortcuts.isChecked(), false);
     await shortcuts.check();
