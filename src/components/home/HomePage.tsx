@@ -129,7 +129,7 @@ export function HomePage() {
         <HomeGrid ref={grid} page={pageRef} editing={editing} onEdit={startEditing} onRemove={remove}
           hasSchedule={slots.length > 0 || scheduleImages || schedule.profiles.some(profile => profile.blocks.length > 0)} />
       </div>
-      {gallery && <HomeGallery onAdd={add} onRemove={remove} onClose={() => setGallery(false)} />}
+      {gallery && <HomeGallery left={(pageRef.current?.getBoundingClientRect().left ?? 0) + 14} onAdd={add} onRemove={remove} onClose={() => setGallery(false)} />}
       {layouts && <LayoutMenu {...layouts} onClose={() => setLayouts(null)} />}
       {menu && (
         <HomeContextMenu {...menu} editing={editing} onClose={() => setMenu(null)} onEdit={startEditing} onAdd={openGallery} onRemove={remove} onSettings={openCitySettings} />

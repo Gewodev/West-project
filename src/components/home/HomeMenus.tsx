@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, LayoutGrid, MapPin, Minus, Plus, RotateCcw } from 'lucide-react';
+import { Check, Columns3, LayoutGrid, MapPin, Minus, Plus, RotateCcw } from 'lucide-react';
 import {
-  GRID_COLS, HOME_PRESETS, applyHomeLayoutMode, placeWidget, widgetMeta, withCustomLayout,
+  GRID_COLS, HOME_PRESETS, applyHomeLayoutMode, placeWidget, tidyLayout, widgetMeta, withCustomLayout,
   type BentoDensity, type BentoWidgetId, type BentoWidgetItem, type DailyGoalWidgetStyle, type HeatmapMonths, type HomeBentoConfig, type HomeLayoutMode, type MusicWidgetStyle, type WidgetSize,
 } from '../../lib/homeWidgets';
 import { Segmented } from '../ui/kit';
@@ -100,6 +100,11 @@ export function LayoutMenu({ x, y, onClose }: { x: number; y: number; onClose: (
         <span>Separación</span>
         <Segmented label="Separación entre widgets" size="sm" options={DENSITIES} value={config.density} onChange={density => update(current => ({ ...current, density }))} />
       </div>
+      {mode === 'custom' && (
+        <button type="button" className="unstyled-btn w-menu-item" onClick={() => update(current => withCustomLayout(current, tidyLayout(current.widgets)))}>
+          <Columns3 size={15} /><span>Rellenar los huecos</span>
+        </button>
+      )}
     </Floating>
   );
 }

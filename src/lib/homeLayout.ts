@@ -160,14 +160,25 @@ interface Block {
  * closest to what the person chose. The saved 12-column coordinates never change.
  */
 export function projectLayoutToColumns(items: BentoWidgetItem[], cols: number): BentoWidgetItem[] {
-  const ordered = sortWidgetsByGrid(items.filter(item => item.enabled));
-  if (cols >= GRID_COLS) return ordered;
+  if (cols >= GRID_COLS) return sortWidgetsByGrid(items.filter(item => item.enabled));
+  return fillRows(items, cols);
+}
 
+/** The same widgets in the same order, resized just enough to leave no holes on 12 columns. */
+export function tidyLayout(items: BentoWidgetItem[]): BentoWidgetItem[] {
+  const byId = new Map(fillRows(items, GRID_COLS).map(item => [item.id, clampWidgetRect(item)]));
+  return compactGridLayout(items.map(item => byId.get(item.id) ?? item));
+}
+
+function fillRows(items: BentoWidgetItem[], cols: number): BentoWidgetItem[] {
+  const ordered = sortWidgetsByGrid(items.filter(item => item.enabled));
   const heightOf = (item: BentoWidgetItem) => {
+    if (cols === GRID_COLS) return item.h;
     const { minH } = getWidgetConstraints(item.id);
     return Math.max(minH, Math.min(item.h, item.id === 'horario_tiempo_real' ? 3 : cols === 1 ? 5 : 6));
   };
   const widthOf = (item: BentoWidgetItem) => {
+    if (cols === GRID_COLS) return { want: item.w, min: getWidgetConstraints(item.id).minW };
     if (cols === 1) return { want: 1, min: 1 };
     if (cols === 2) return item.w <= 3 ? { want: 1, min: 1 } : { want: 2, min: 1 };
     const { minW } = getWidgetConstraints(item.id);
@@ -260,7 +271,8 @@ function rowCost(row: Block[], cols: number): number {
     const lastHeight = height - block.height + block.heights[block.heights.length - 1];
     const tooTall = Math.max(0, lastHeight - getWidgetConstraints(last.id).maxH);
     const stretch = Math.abs(widths[index] - block.want) / cols;
-    return cost + stretch * stretch * 30 + (height - block.height) ** 2 + tooTall * 50 + (block.items.length > 1 ? .4 : 0);
+    const tooWide = cols === GRID_COLS ? Math.max(0, widths[index] - Math.min(...block.items.map(item => getWidgetConstraints(item.id).maxW))) : 0;
+    return cost + tooWide * 50 + stretch * stretch * 30 + (height - block.height) ** 2 + tooTall * 50 + (block.items.length > 1 ? .4 : 0);
   }, height * .15);
 }
 
@@ -298,4 +310,16 @@ export function nudgeWidget(items: BentoWidgetItem[], id: BentoWidgetId, dx: num
   // `placeWidget` compares with the layout once this widget is gone, where the one below has moved up.
   const settled = compactGridLayout(items.filter(other => other.id !== id)).find(other => other.id === neighbour.id)!;
   return placeWidget(items, id, { x: item.x, y: dy > 0 ? settled.y + settled.h : settled.y });
+}
+
+/** Column where a held widget should land: the nearest edge of a neighbour when one is close, or the nearest column. */
+export function snapColumn(items: BentoWidgetItem[], id: BentoWidgetId, held: number, w: number): number {
+  const edges = items.flatMap(other => (other.enabled && other.id !== id ? [other.x, other.x + other.w, other.x - w] : []));
+  let best = Math.round(held), distance = 0.95;
+  for (const edge of [0, GRID_COLS - w, ...edges]) {
+    if (edge < 0 || edge > GRID_COLS - w || Math.abs(edge - held) >= distance) continue;
+    distance = Math.abs(edge - held);
+    best = edge;
+  }
+  return Math.max(0, Math.min(GRID_COLS - w, best));
 }

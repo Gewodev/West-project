@@ -32,7 +32,7 @@ const Preview = memo(function Preview({ entry }: { entry: BentoWidgetCatalogEntr
   );
 });
 
-export function HomeGallery({ onAdd, onRemove, onClose }: { onAdd: (id: BentoWidgetId) => void; onRemove: (id: BentoWidgetId) => void; onClose: () => void }) {
+export function HomeGallery({ left, onAdd, onRemove, onClose }: { left: number; onAdd: (id: BentoWidgetId) => void; onRemove: (id: BentoWidgetId) => void; onClose: () => void }) {
   const { config } = useHomeConfig();
   const [group, setGroup] = useState<WidgetGroup | 'todos'>('todos');
   const [query, setQuery] = useState('');
@@ -41,7 +41,7 @@ export function HomeGallery({ onAdd, onRemove, onClose }: { onAdd: (id: BentoWid
   const found = BENTO_WIDGET_CATALOG.filter(entry => (text ? plain(`${entry.title} ${entry.description}`).includes(text) : group === 'todos' || entry.group === group));
 
   return createPortal(
-    <section className="wh-gallery" role="dialog" aria-label="Añadir widgets">
+    <section className="wh-gallery" role="dialog" aria-label="Añadir widgets" style={{ left }}>
       <header>
         <label className="wh-search">
           <Search size={15} aria-hidden="true" />

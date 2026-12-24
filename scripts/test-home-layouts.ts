@@ -1,7 +1,7 @@
 // Every ready-made layout of Inicio must respect the limits of its widgets and leave no holes at any column count.
 import assert from 'node:assert/strict';
 import { GRID_COLS, HOME_PRESETS, getWidgetConstraints, presetWidgets } from '../src/lib/homeCatalog.ts';
-import { compactGridLayout, hasGridOverlap, projectLayoutToColumns, sortWidgetsByGrid } from '../src/lib/homeLayout.ts';
+import { compactGridLayout, hasGridOverlap, nudgeWidget, placeWidget, projectLayoutToColumns, sortWidgetsByGrid, tidyLayout } from '../src/lib/homeLayout.ts';
 
 for (const preset of HOME_PRESETS) {
   const widgets = presetWidgets(preset.id);
@@ -26,4 +26,23 @@ for (const preset of HOME_PRESETS) {
     }
   }
 }
+
+// Filling the holes of a layout made by hand keeps every widget and its limits.
+const holes = [0, 4, 9, 13].map((y, index) => ({ y, x: index % 2 ? 5 : 0 }));
+const loose = presetWidgets('balanced').map(item => ({ ...item, enabled: ['tareas_pendientes', 'racha', 'musica_reciente', 'notas_recientes'].includes(item.id) }));
+loose.filter(item => item.enabled).forEach((item, index) => Object.assign(item, holes[index], { w: 4, h: 4 }));
+const tidy = tidyLayout(loose);
+const shown = tidy.filter(item => item.enabled);
+assert.equal(shown.length, 4);
+assert.equal(hasGridOverlap(tidy), false);
+assert.equal(shown.reduce((sum, item) => sum + item.w * item.h, 0), 12 * Math.max(...shown.map(item => item.y + item.h)), 'Rellenar los huecos deja filas completas');
+
+// Dragging down half the height of the one below swaps them, and coming back undoes it.
+const pair = presetWidgets('balanced');
+const down = placeWidget(pair, 'racha', { x: 9, y: 1 });
+assert.deepEqual([down.find(item => item.id === 'racha')!.y, down.find(item => item.id === 'clima_hora')!.y], [2, 0]);
+assert.deepEqual(placeWidget(pair, 'racha', { x: 9, y: .4 }), pair);
+const step = nudgeWidget(pair, 'racha', 0, 1);
+assert.deepEqual(nudgeWidget(step, 'racha', 0, -1), pair, 'Bajar y subir con el teclado vuelve al inicio');
+
 console.log('Diseños de Inicio: sin huecos a 12, 6, 2 y 1 columnas.');

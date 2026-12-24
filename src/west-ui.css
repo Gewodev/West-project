@@ -552,7 +552,8 @@ body button[data-app-action='danger'] {
   .w-card[data-cut]:has(> .w-card-action:hover) { --w-cut: 45px; }
   .w-card-action.w-icon-btn:hover:not(:disabled) { background: var(--accent); color: var(--accent-text, #fff); }
 }
-[data-has-bg] .w-card-surface { backdrop-filter: blur(18px) saturate(1.25); }
+/* Over a wallpaper the card lets some of it through. No blur: ten blurred cards make scrolling heavy. */
+[data-has-bg] .w-card-surface { background: color-mix(in srgb, var(--w-card) calc(clamp(.62, var(--ui-opacity, .86), 1) * 100%), transparent); }
 
 /* Ring */
 .w-ring { display: block; overflow: visible; rotate: -90deg; }

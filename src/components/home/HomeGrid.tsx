@@ -4,7 +4,7 @@ import {
 } from 'react';
 import { flushSync } from 'react-dom';
 import {
-  GRID_COLS, GRID_ROW_HEIGHT, getWidgetConstraints, nudgeWidget, placeWidget, projectLayoutToColumns, widgetMeta, withCustomLayout,
+  GRID_COLS, GRID_ROW_HEIGHT, getWidgetConstraints, nudgeWidget, placeWidget, projectLayoutToColumns, snapColumn, widgetMeta, withCustomLayout,
   type BentoWidgetId, type BentoWidgetItem, type HomeBentoConfig,
 } from '../../lib/homeWidgets';
 import { useHomeConfig } from './HomeConfig';
@@ -166,7 +166,7 @@ export function HomeGrid({ ref, page, editing, hasSchedule, onEdit, onRemove }: 
       drag.cell.style.transform = `translate3d(${dx}px, ${dy}px, 0) scale(1.035)`;
       lightAt(left + boxX + dx + (drag.rect.w * stepX) / 2, top + boxY + dy + (drag.rect.h * stepY) / 2);
       if (count === GRID_COLS) {
-        next = placeWidget(current.widgets, drag.id, { x: Math.round((boxX + dx) / stepX), y: (boxY + dy) / stepY });
+        next = placeWidget(current.widgets, drag.id, { x: snapColumn(current.widgets, drag.id, (boxX + dx) / stepX, item.w), y: (boxY + dy) / stepY });
       } else {
         // On fewer columns the drag changes the reading order: before the widget under the pointer.
         const px = (drag.x - view.left - left) / stepX, py = (drag.y - view.top + scroller.scrollTop - top) / stepY;

@@ -28,7 +28,7 @@
 .wh-top p { margin: 5px 0 0; min-height: 1.4em; color: var(--ink-2); font: 450 13.5px/1.4 var(--font-primary); letter-spacing: -.006em; }
 .wh-top-actions { display: flex; flex: none; gap: 8px; }
 .wh-top-actions .w-btn[data-variant='ghost'] { color: var(--ink-2); }
-.wh-top[data-editing] { position: sticky; top: 0; z-index: 8; margin: -14px -28px 10px; padding: 14px 28px 12px; }
+.wh-top[data-editing] { position: sticky; top: -12px; z-index: 8; margin: -26px -28px 10px; padding: 26px 28px 12px; }
 /* Content that scrolls under the toolbar fades out instead of meeting a line. */
 .wh-top[data-editing]::before {
   content: '';
@@ -39,12 +39,15 @@
   mask-image: linear-gradient(#000 78%, transparent);
   pointer-events: none;
 }
+[data-has-bg] .wh-top[data-editing]::before { background: color-mix(in srgb, var(--bg-base) 72%, transparent); backdrop-filter: blur(20px); }
+/* Keeps the sentence readable on any wallpaper. */
+[data-has-bg] .wh-canvas::before { content: ''; position: absolute; inset: 0 0 auto; z-index: -1; height: 190px; background: linear-gradient(color-mix(in srgb, var(--bg-base) 74%, transparent) 40%, transparent); pointer-events: none; }
 @keyframes wh-text { from { opacity: 0; transform: translateY(6px); } }
 @media (max-width: 760px) {
   .wh-canvas { padding: 18px 18px 44px; }
   .wh-top { gap: 12px; }
   .wh-top h1 { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
-  .wh-top[data-editing] { flex-wrap: wrap; margin-inline: -18px; padding-inline: 18px; }
+  .wh-top[data-editing] { flex-wrap: wrap; margin: -18px -18px 10px; padding: 18px 18px 12px; top: -6px; }
 }
 
 /* ── Grid ───────────────────────────────────────────────────────────────
@@ -71,7 +74,7 @@
 .wh-lattice svg { position: absolute; inset: 0; display: block; }
 .wh-lattice pattern path { fill: none; stroke: var(--ink); stroke-width: 1; stroke-linecap: round; }
 .wh-lattice pattern rect { fill: var(--ink); fill-opacity: .045; }
-.wh-lattice > svg { opacity: .13; transition: opacity 420ms ease; mask-image: linear-gradient(transparent 40px, #000 150px); }
+.wh-lattice > svg { opacity: .13; transition: opacity 420ms ease; }
 .wh-light {
   position: absolute;
   top: 0;
@@ -149,11 +152,9 @@
   position: fixed;
   right: 14px;
   bottom: 14px;
-  left: max(14px, calc(50vw - 620px));
   z-index: 900;
   display: flex;
   flex-direction: column;
-  max-width: 1240px;
   height: min(408px, 54vh);
   border-radius: 30px;
   background: var(--w-raised);
@@ -166,22 +167,23 @@
 .wh-gallery header { display: flex; align-items: center; gap: 12px; flex: none; padding: 16px 16px 12px 20px; }
 .wh-search { display: flex; align-items: center; gap: 9px; flex: 1; min-width: 0; max-width: 300px; height: 36px; padding: 0 13px; border-radius: 18px; background: var(--w-fill-1); color: var(--ink-3); }
 .wh-search:focus-within { background: var(--w-fill-2); }
-.wh-search input { flex: 1; min-width: 0; padding: 0; border: 0; outline: 0; background: none; color: var(--ink); font: 450 13.5px/1 var(--font-primary); }
+.wh-search input { flex: 1; min-width: 0; padding: 0 !important; border: 0 !important; outline: 0 !important; background: none !important; box-shadow: none !important; color: var(--ink); font: 450 13.5px/1 var(--font-primary); }
 .wh-search input::placeholder { color: var(--ink-3); }
 .wh-search input::-webkit-search-cancel-button { display: none; }
 .wh-gallery header .w-seg { margin-right: auto; }
-.wh-gallery ul { display: grid; flex: 1; grid-template-columns: repeat(auto-fill, minmax(226px, 1fr)); align-content: start; gap: 8px; min-height: 0; margin: 0; padding: 4px 14px 18px; overflow-y: auto; list-style: none; }
+.wh-gallery ul { display: grid; flex: 1; grid-template-columns: repeat(auto-fill, minmax(226px, 1fr)); align-content: start; gap: 8px; min-height: 0; margin: 0; padding: 4px 14px 18px; overflow-y: auto; list-style: none; mask-image: linear-gradient(#000 calc(100% - 26px), transparent); }
 .wh-gallery li > button { position: relative; display: block; width: 100%; padding: 6px 6px 12px; border-radius: 24px !important; text-align: left; cursor: pointer; transition: background-color var(--w-fast) ease; }
 .wh-gallery li > button:is(:hover, :focus-visible) { background: var(--w-fill-1); }
 .wh-gallery li > button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.wh-preview { display: grid; place-items: center; height: 148px; overflow: hidden; border-radius: 19px; background: var(--bg-base); }
-.wh-preview-cell { container: widget / size; flex: none; animation: wh-fade 260ms ease; }
+.wh-preview { position: relative; height: 148px; overflow: hidden; border-radius: 19px; background: var(--bg-base); }
+.wh-preview-cell { position: absolute; top: 50%; left: 50%; translate: -50% -50%; container: widget / size; animation: wh-fade 260ms ease; }
 .wh-gallery-text { display: grid; gap: 2px; padding: 10px 40px 0 8px; }
 .wh-gallery-text b { font: 570 13.5px/1.3 var(--font-primary); }
 .wh-gallery-text small { color: var(--ink-2); font: 450 12px/1.4 var(--font-primary); text-wrap: pretty; }
 .wh-gallery-mark { position: absolute; right: 12px; bottom: 16px; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--w-fill-2); color: var(--ink); }
 .wh-gallery li > button:hover .wh-gallery-mark, [aria-pressed='true'] > .wh-gallery-mark { background: var(--accent); color: var(--accent-text, #fff); }
 .wh-gallery-none { grid-column: 1 / -1; padding: 36px 8px; color: var(--ink-2); font-size: 13.5px; text-align: center; }
+/* The global field style paints its own box; here the label is the box. */
 @media (max-width: 760px) { .wh-gallery header { flex-wrap: wrap; } .wh-gallery header .w-seg { order: 3; margin: 0; } }
 
 .wh-toast {

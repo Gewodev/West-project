@@ -13,7 +13,7 @@ export interface GridMetrics {
 
 function Pattern({ metrics, cells }: { metrics: GridMetrics; cells?: boolean }) {
   const id = useId();
-  const { column, gap, left, top } = metrics;
+  const { cols, column, gap, left, top } = metrics;
   const width = column + gap;
   const height = GRID_ROW_HEIGHT + gap;
   const cx = gap / 2, cy = gap / 2, arm = 3.5;
@@ -25,7 +25,7 @@ function Pattern({ metrics, cells }: { metrics: GridMetrics; cells?: boolean }) 
           <path d={`M${cx - arm} ${cy}h${arm * 2}M${cx} ${cy - arm}v${arm * 2}`} />
         </pattern>
       </defs>
-      <rect className="wh-lattice-paint" width="100%" height="100%" fill={`url(#${id})`} />
+      <rect x={left - gap} y={top - gap} width={cols * width + gap} height="100%" fill={`url(#${id})`} />
     </svg>
   );
 }
