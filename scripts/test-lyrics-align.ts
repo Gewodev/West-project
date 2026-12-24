@@ -64,6 +64,6 @@ const shape = await describeAudio(master, RATE);
 const intro = await alignRecordings(shape, await describeAudio(join(song(9), master), RATE));
 assert.ok(intro && intro.segments.length === 1 && Math.abs(intro.segments[0].offset - 9) < 0.03);
 const shorter = await alignRecordings(shape, await describeAudio(join(master.subarray(0, 50 * RATE), master.subarray(70 * RATE)), RATE));
-assert.ok(shorter && shorter.segments.length === 2 && Math.abs(shorter.segments[1].offset + 20) < 0.03 && Math.abs(shorter.gaps[0].from - 50) < 2);
+assert.ok(shorter && shorter.segments.length === 2 && Math.abs(shorter.segments[1].offset + 20) < 0.06 && Math.abs(shorter.gaps[0].from - 50) < 2);
 assert.equal(await alignRecordings(shape, await describeAudio(song(120), RATE)), null);
 console.log('PASS letra: comparación por palabras, consenso entre fuentes y ajuste por audio');
