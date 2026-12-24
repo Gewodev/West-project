@@ -127,3 +127,26 @@
 .music-listening-room.quiet-room[role=dialog] .lyrics-lines button.lyrics-row[data-state=past] { opacity: .4 !important; }
 .music-listening-room.quiet-room[role=dialog] .lyrics-lines button.lyrics-row[data-active=false]:is([data-dist="3"], [data-dist="4"]) { opacity: .44 !important; }
 .music-listening-room.quiet-room[role=dialog] .lyrics-lines button.lyrics-row[data-active=false]:hover { opacity: .94 !important; }
+
+/* ── Lists ── */
+.msc-head-search { flex: 1 1 200px; max-width: 320px; }
+.msc-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 20px 16px; }
+.msc-tile { display: grid; gap: 3px; min-width: 0; text-align: left; cursor: pointer; transition: scale var(--w-fast) var(--w-spring); }
+.msc-tile:active { scale: .97; }
+.msc-tile .playlist-mosaic, .msc-hero .playlist-mosaic { width: 100% !important; height: auto !important; aspect-ratio: 1; margin: 0 0 8px !important; border-radius: 14px !important; overflow: hidden; }
+.msc-tile strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 520 14px/1.35 var(--font-primary); color: var(--ink); }
+.msc-tile small { font: 430 12.5px/1.35 var(--font-primary); color: var(--ink-2); }
+.msc-hero { display: flex; align-items: flex-end; gap: 22px; margin: 6px 0 20px; flex-wrap: wrap; }
+.msc-hero > .playlist-mosaic { flex: none; width: 172px !important; margin: 0 !important; box-shadow: 0 18px 44px rgb(0 0 0 / .28); }
+.msc-hero > div:last-child { flex: 1 1 260px; min-width: 0; }
+.msc-hero h2 { margin: 0 0 4px; font: 650 27px/1.2 var(--font-primary); color: var(--ink); letter-spacing: -.022em; overflow-wrap: anywhere; }
+.msc-hero p { margin: 0 0 14px; font: 430 13.5px/1.4 var(--font-primary); color: var(--ink-2); }
+.msc-hero-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.msc-drag { border-radius: 12px; }
+.msc-song-position { display: grid; place-items: center; flex: none; width: 24px; color: var(--ink-3); font: 450 12.5px/1 var(--font-primary); font-variant-numeric: tabular-nums; }
+.msc-song-position > * { grid-area: 1 / 1; }
+.msc-song-position b { font-weight: 450; }
+.msc-song-position svg, .msc-song-remove { opacity: 0; transition: opacity var(--w-fast) var(--w-ease); }
+.msc-drag:is(:hover, :focus-within) .msc-song-position svg, .msc-drag:is(:hover, :focus-within) .msc-song-remove { opacity: 1; }
+.msc-drag:is(:hover, :focus-within) .msc-song-position b { opacity: 0; }
+@media (hover: none) { .msc-song-remove { opacity: 1; } }

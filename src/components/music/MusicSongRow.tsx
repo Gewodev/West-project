@@ -29,13 +29,15 @@ export type SongRowProps = {
   card?: boolean;
   /** Shown before the cover: a position or a drag handle. */
   lead?: ReactNode;
+  /** A tool of this particular list, before the options. */
+  extra?: ReactNode;
   onPlay: (track: Track) => void;
   onMore?: (track: Track) => void;
   onFavorite?: (id: string) => void;
 };
 
 /** One song, the same in every list. Only the row that changes is painted again. */
-const MusicSongRow = memo(function MusicSongRow({ track, current, playing, disabled, card, lead, onPlay, onMore, onFavorite }: SongRowProps) {
+const MusicSongRow = memo(function MusicSongRow({ track, current, playing, disabled, card, lead, extra, onPlay, onMore, onFavorite }: SongRowProps) {
   const sounding = current && playing;
   return (
     <article className="msc-song" data-card={card || undefined} data-current={current || undefined}>
@@ -61,6 +63,7 @@ const MusicSongRow = memo(function MusicSongRow({ track, current, playing, disab
           <Heart size={17} fill={track.isFavorite ? 'currentColor' : 'none'} />
         </button>
       )}
+      {extra}
       {onMore && (
         <button type="button" className="unstyled-btn msc-song-tool" aria-label={'Opciones de ' + track.title} onClick={() => onMore(track)}>
           <MoreHorizontal size={18} />

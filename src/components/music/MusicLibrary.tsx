@@ -20,6 +20,8 @@ import WindowedList from './WindowedList';
 
 type MusicSortMode = 'recent' | 'title' | 'artist' | 'duration' | 'daily';
 type MusicViewMode = 'list' | 'grid';
+import OfflineButton from './OfflineButton';
+import { offlineSongsOf } from '../../lib/offlineMusic';
 
 export default function MusicLibrary({ workspaceId = 'default',favoritesOnly=false }: {
     workspaceId?: string;favoritesOnly?:boolean;
@@ -90,6 +92,7 @@ export default function MusicLibrary({ workspaceId = 'default',favoritesOnly=fal
       return scoped.filter(t => { const text = musicText(`${t.title} ${t.artist}`); return words.every(word => text.includes(word)); });
     }, [scoped, query]);
 
+    const offlineSongs = useMemo(() => favoritesOnly ? offlineSongsOf(baseLibrary) : [], [baseLibrary, favoritesOnly]);
     const hasActiveFilters = filter !== 'all' || !!artist || !!query.trim();
     const clearAllFilters = () => { setQuery(''); setFilter('all'); setArtist(''); };
     const scopeName=(favoritesOnly?'Favoritas':'Mis canciones')+(hasActiveFilters?' · Filtradas':'');
@@ -195,6 +198,7 @@ export default function MusicLibrary({ workspaceId = 'default',favoritesOnly=fal
           <span className="msc-count">{listLength(tracks)}</span>
         </div>
         <div className="msc-head-tools">
+          {favoritesOnly && <OfflineButton collection="west:favorites" name="Favoritas" songs={offlineSongs}/>}
           <button className="btn-secondary" disabled={!a.hydrated} onClick={() => void importFiles(true)}><FolderOpen size={16}/>Carpeta</button>
           <button className="btn-primary" disabled={!a.hydrated} onClick={() => void importFiles()}><Upload size={16}/>Importar</button>
           <div ref={menu.root} className="msc-select">

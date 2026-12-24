@@ -5,21 +5,51 @@ import { onDownloadProgress, onDownloadComplete, onDownloadFile, startDownload, 
 import { youtubeLink } from '../../lib/mediaSource';
 import { extractYouTubeId } from '../../lib/ytEngine';
 import { findPublicYouTubeCopy } from '../../lib/youtubePlayback';
-import { extractArtistAndTitleFromYouTube } from '../../lib/trackMetadataEnrich';
+import { extractArtistAndTitleFromYouTube, getCachedOfficialArtwork, resolveOfficialArtwork } from '../../lib/trackMetadataEnrich';
+import { offlineCover } from '../../lib/offlineCover';
+import { missingJobs, offlineMusic, trackVideoId } from '../../lib/offlineMusic';
+import { loadLyrics } from '../../lib/lyrics';
+import { translateLyricsLines, translationSwitch } from '../../lib/lyricsTranslate';
 import { cleanMusicDisplayText } from '../../lib/textSanitize';
 import toast from 'react-hot-toast';
 
+/** Two at a time: quicker for whole collections without tripping YouTube's limits. */
+const PARALLEL = 2;
 const unavailableSource = /(?:video (?:is )?(?:unavailable|private|removed)|private video|this video has been removed)/i;
 
 export default function MediaDownloadBridge() {
   const snapshot = useAppSnapshot();
-  const { hydrated, downloadQueue } = useAppSlice(['hydrated', 'downloadQueue']);
+  const { hydrated, downloadQueue, settings } = useAppSlice(['hydrated', 'downloadQueue', 'settings']);
   const [listening, setListening] = useState<'waiting' | 'ready' | 'failed'>('waiting');
-  const started = useRef<string | null>(null);
+  const started = useRef(new Set<string>());
+  const resumed = useRef(false);
+  const warned = useRef(false);
+  const extras = useRef(Promise.resolve());
   const retried = useRef(new Set<string>());
   const recordedFiles = useRef(new Set<string>());
   const recordedDownloads = useRef(new Set<string>());
-  const retrySearch = useRef<AbortController | null>(null);
+  const retrySearch = useRef(new Set<AbortController>());
+
+  // Cover and lyrics are saved next to the audio, one song after another, so they show offline too.
+  const keepExtras = (trackId: string, videoId: string, thumbnail = '') => {
+    extras.current = extras.current.then(async () => {
+      await new Promise(done => setTimeout(done, 500));
+      const track = snapshot().tracks.find(item => item.id === trackId);
+      if (!track || snapshot().settings.musicOffline) return;
+      const signal = AbortSignal.timeout(25000);
+      if (!track.coverImage) {
+        const art = getCachedOfficialArtwork(track.title, track.artist, track.duration, track.url) ||
+          await resolveOfficialArtwork(track.title, track.artist, track.duration, signal).catch(() => null);
+        const picture = await offlineCover(art || thumbnail, signal);
+        if (picture) await snapshot().updateTrack(trackId, { coverImage: picture }, true);
+      }
+      const lyrics = await loadLyrics(track.title, track.artist, track.duration, true, signal, false, trackId, videoId);
+      if (!lyrics || lyrics.instrumental || !translationSwitch.isOn()) return;
+      const lines = lyrics.lines.length ? lyrics.lines.map(line => (line.text || '').trim()) : (lyrics.plain || '').split(/\r?\n/);
+      const saved = localStorage.getItem('west_lyrics_translate_lang_v1');
+      await translateLyricsLines(trackId, lines, saved === 'es' || saved === 'en' ? saved : 'auto', signal);
+    }).catch(() => {});
+  };
 
   const start = async (job: DownloadItem, url = job.url) => {
     const state = snapshot();
@@ -49,18 +79,23 @@ export default function MediaDownloadBridge() {
           window.dispatchEvent(new CustomEvent('west:download-recorded', { detail: 1 }));
         }
         if (job.format === 'mp4') return;
-        const existing = state.tracks.find(track => track.url === job.url || track.localAudioPath === data.file);
+        const videoId = youtubeLink(job.url) ? extractYouTubeId(job.url) || '' : '';
+        const existing = state.tracks.find(track => track.url === job.url || track.localAudioPath === data.file ||
+          (!!videoId && trackVideoId(track) === videoId));
+        let trackId = existing?.id;
         if (existing) void state.updateTrack(existing.id, { localAudioPath: data.file, librarySaved: true }, true);
         else {
-          const parsed = extractArtistAndTitleFromYouTube(job.title, job.artist);
-          state.addTrack({
+          const parsed = job.offline ? { title: job.title, artist: job.artist } : extractArtistAndTitleFromYouTube(job.title, job.artist);
+          trackId = state.addTrack({
             title: cleanMusicDisplayText(parsed.title) || 'Sin título',
             artist: cleanMusicDisplayText(parsed.artist) || 'Artista desconocido',
             duration: job.duration || 0,
             source: youtubeLink(job.url) ? 'youtube' : 'local', url: youtubeLink(job.url) ? job.url : data.file,
             localAudioPath: data.file, coverUrl: job.thumbnail, isFavorite: false, listenedTime: 0,
+            ...(videoId ? { catalogId: `ytm:${videoId}` } : {}),
           });
         }
+        if (job.offline && trackId) keepExtras(trackId, videoId, job.thumbnail);
       }),
       onDownloadComplete(data => {
         const state = snapshot();
@@ -80,7 +115,12 @@ export default function MediaDownloadBridge() {
             }
           } else {
             const msg = data.errorMessage || 'No se pudo completar la descarga.';
-            current.addNotification(`Error al descargar "${job.title}": ${msg}`, 'error');
+            // A big collection must not bury the person in notices: the list keeps every failure.
+            if (!job.offline) current.addNotification(`Error al descargar "${job.title}": ${msg}`, 'error');
+            else if (!warned.current) {
+              warned.current = true;
+              current.addNotification(`Alguna canción sin conexión no se pudo descargar. Revísala en Descargas: ${msg}`, 'error');
+            }
           }
         };
         if (data.success || job.type !== 'video' || job.outputFile || !youtubeLink(job.url) ||
@@ -92,15 +132,14 @@ export default function MediaDownloadBridge() {
         if (!original || !job.title || !job.artist) { finish(); return; }
         retried.current.add(job.id);
         const controller = new AbortController();
-        retrySearch.current?.abort();
-        retrySearch.current = controller;
+        retrySearch.current.add(controller);
         const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(6500)]);
         void findPublicYouTubeCopy(job, new Set([original]), signal).then(async copy => {
           if (disposed || controller.signal.aborted) return;
           if (!copy) { finish(); return; }
           await start(job, `https://www.youtube.com/watch?v=${copy.id}`);
         }).catch(() => { if (!disposed) finish(); }).finally(() => {
-          if (retrySearch.current === controller) retrySearch.current = null;
+          retrySearch.current.delete(controller);
         });
       }),
     ];
@@ -108,30 +147,31 @@ export default function MediaDownloadBridge() {
       .catch(() => { if (!disposed) setListening('failed'); });
     return () => {
       disposed = true;
-      retrySearch.current?.abort();
+      for (const controller of retrySearch.current) controller.abort();
       for (const listener of listeners) void listener.then(stop => stop()).catch(() => {});
     };
   }, [snapshot]);
 
   useEffect(() => {
     if (!hydrated || listening === 'waiting') return;
-    const active = downloadQueue.find(job => job.status === 'downloading');
-    if (active) {
-      if (started.current !== active.id) {
-        started.current = active.id;
-        retried.current.clear();
-        void start(active).catch(error => {
-          const state = snapshot();
-          if (state.downloadQueue.some(job => job.id === active.id && job.status === 'downloading')) {
-            const msg = String(error).slice(0, 300);
-            state.updateDownloadStatus(active.id, 'error', msg);
-            state.addNotification(`Error al descargar "${active.title}": ${msg.slice(0, 180)}`, 'error');
-          }
-        });
-      }
-      return;
+    const active = downloadQueue.filter(job => job.status === 'downloading');
+    for (const id of started.current) {
+      if (active.some(job => job.id === id)) continue;
+      started.current.delete(id);
+      retried.current.delete(id);
     }
-    started.current = null;
+    for (const job of active) {
+      if (started.current.has(job.id)) continue;
+      started.current.add(job.id);
+      void start(job).catch(error => {
+        const state = snapshot();
+        if (!state.downloadQueue.some(item => item.id === job.id && item.status === 'downloading')) return;
+        const msg = String(error).slice(0, 300);
+        state.updateDownloadStatus(job.id, 'error', msg);
+        if (!job.offline) state.addNotification(`Error al descargar "${job.title}": ${msg.slice(0, 180)}`, 'error');
+      });
+    }
+    if (active.length >= PARALLEL) return;
     const job = downloadQueue.find(item => item.status === 'queued');
     if (!job) return;
     const state = snapshot();
@@ -143,5 +183,20 @@ export default function MediaDownloadBridge() {
     }
     state.updateDownloadStatus(job.id, 'downloading');
   }, [hydrated, listening, downloadQueue, snapshot]);
+
+  // The queue is not saved, so kept collections pick up where they left off when West opens.
+  useEffect(() => {
+    if (!hydrated || listening !== 'ready' || resumed.current || settings.musicOffline) return;
+    const state = snapshot();
+    if (!state.downloadPath) return;
+    resumed.current = true;
+    const queue = [...state.downloadQueue];
+    for (const collection of offlineMusic.all()) {
+      for (const job of missingJobs(collection.songs, collection.name, state.tracks, queue)) {
+        state.addToDownloadQueue(job);
+        queue.push({ ...job, id: '', progress: 0, status: 'queued', completedItems: 0 });
+      }
+    }
+  }, [hydrated, listening, settings.musicOffline, snapshot]);
   return null;
 }

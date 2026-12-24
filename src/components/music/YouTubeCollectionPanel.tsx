@@ -34,6 +34,8 @@ import {
 import { SmoothArtworkImage } from './SongArtwork';
 import CatalogSongArtwork from './CatalogSongArtwork';
 import { YouTubeMusicMark } from './YouTubeAccountSettings';
+import OfflineButton from './OfflineButton';
+import type { OfflineSong } from '../../lib/offlineMusic';
 
 type YouTubeTab = 'favorites' | 'lists' | 'artists' | 'discover';
 
@@ -182,6 +184,11 @@ function songToYouTubeItem(song: MusicSong): YouTubeItem {
     duration: song.duration || 0,
   };
 }
+
+const offlineSong = (item: YouTubeItem): OfflineSong => {
+  const { title, artist } = parseYouTubeTrackMeta(item);
+  return { id: item.id, title, artist, cover: item.thumbnail || undefined, duration: item.duration };
+};
 
 function fmtDur(seconds?: number): string {
   if (!seconds || seconds <= 0) return '';
@@ -529,6 +536,8 @@ export default function YouTubeCollectionPanel({ view: initialView, onSettings }
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [canSyncPersonal, isLinked, settings.musicOffline, musicOnly, effectiveView, tab, list, page, search, attempt, cacheKey]);
+
+  const offlineSongs = useMemo(() => items.filter(item => item.id.length === 11).map(offlineSong), [items]);
 
   const savedByYtId = useMemo(() => {
     const map = new Map<string, string>();
@@ -1053,6 +1062,9 @@ export default function YouTubeCollectionPanel({ view: initialView, onSettings }
               {syncingAll ? 'Sincronizando…' : 'Sincronizar todo'}
             </button>
           )}
+          {!list && tab === 'favorites' && (
+            <OfflineButton collection="ytm:liked" name="Me gusta" songs={offlineSongs} />
+          )}
           {!list && tab === 'favorites' && rows.length > 0 && (
             <button type="button" className="btn-secondary west-yt-sync-btn" onClick={importCurrentFavorites}>
               <ListPlus size={13} /> Importar a Mis canciones
@@ -1139,6 +1151,7 @@ export default function YouTubeCollectionPanel({ view: initialView, onSettings }
                 <button type="button" className="btn-secondary" onClick={importCurrentPlaylist}>
                   <ListPlus size={14} /> Importar a West
                 </button>
+                <OfflineButton collection={`ytm:list:${list.id}`} name={cleanTitle(list.title)} songs={offlineSongs} />
               </div>
             )}
           </div>
@@ -1215,6 +1228,7 @@ export default function YouTubeCollectionPanel({ view: initialView, onSettings }
                   >
                     <ListPlus size={14} /> Importar a West
                   </button>
+                  <OfflineButton collection={`ytm:list:${exploreAlbum.id}`} name={exploreAlbum.title} songs={exploreAlbumSongs.map(song => offlineSong(songToYouTubeItem(song)))} />
                 </div>
               )}
             </div>

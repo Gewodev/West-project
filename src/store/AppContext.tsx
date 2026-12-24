@@ -409,6 +409,8 @@ export interface DownloadItem {
   errorMessage?: string;
   outputPath?: string;
   subfolder?: string;
+  /** Part of a collection kept without connection: its name is already clean. */
+  offline?: boolean;
 }
 
 export interface StudySession {
