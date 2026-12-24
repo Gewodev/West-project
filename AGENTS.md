@@ -3,6 +3,14 @@
 
 # Summary
 
+## Sesión 2026-12-23 — West 6.55.2: main sincronizada para sesión nightly
+- Producto y repositorio: **West `6.55.2`** en `https://github.com/Gewodev/West-project.git` (`origin`, rama por defecto `main`). Las entradas inferiores mencionan APHEKA/POHU como nombres históricos.
+- Comandos principales: `pnpm install --frozen-lockfile`, `pnpm run build` (`tsc && vite build`), `cargo test --manifest-path src-tauri/Cargo.toml`, pruebas Playwright en `scripts/test-west-*.cjs`.
+- Estructura clave: `src/components/views` (Inicio, Estudio, Planificacion, Pizarra, Musica, Ajustes), `src/components/music` (sala de escucha, letras, descargas, YouTube/Spotify), `src/store` y `src/lib` (estado, horarios, letras, audio, perfiles de rendimiento), `src-tauri/src` (backend Rust/Tauri 2, GSMTC, Whisper, streaming).
+- West `6.55.0`–`6.55.2` (en `main` tras esta sincronización): sala de escucha fluida con fondo adaptado a portada/videoclip y recorte de bandas; recuperación de audio YouTube/Descubrir y aleatorio sin repetición prematura; sincronización de letras con validación `metaVerified` (`CACHE_REVISION=22`); integración Spotify OAuth PKCE y descargas paginadas; horarios semanales vinculables en Día y Semana con edición en panel lateral; grabadora/Whisper local estable y perfil automático por RAM.
+- Seguridad: `opencode.json` usa `{env:SAMBANOVA_API_KEY}` en lugar de la clave en texto plano y `.gitignore` excluye `opencode.json.bak*`.
+- Pendiente conocido: `opencode.json` tuvo la clave de SambaNova en commits anteriores públicos; rotar esa clave fuera del repo.
+
 ## Sesión 2026-11-12 — APHEKA 6.27.0: cursor en pantalla completa, descargas, artistas y bucle 1
 - El producto vuelve a llamarse **APHEKA** en la app, el ejecutable y el instalador (6.27.0). Se conservan `com.owa.studio`, claves internas de actualización, rutas de datos y licencias. POUH/POHU quedan solo como identidades de instalaciones anteriores: el NSIS los reconoce para el aviso de versión y limpia sus accesos directos exactos.
 - **Causa raíz del cursor congelado en pantalla completa**: la revisión POHU (`e41c01a`) cambió el perfil gráfico por defecto de Compatible a Standard. Se restaura Compatible (`--disable-direct-composition`, GPU conservada) y se añade `refresh_workspace_cursor` (solo WM_SETCURSOR al control bajo el puntero, sin mover el puntero ni tocar el sistema). En pantalla completa se agenda cada 250 ms y se detiene al salir. Sigue siendo **un solo cursor de Windows**: no se crea capa alternativa salvo activación manual. El contador emergente queda fuera del alcance del refresco.

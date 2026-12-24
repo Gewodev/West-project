@@ -64,3 +64,6 @@ vite.qa.config.ts
 
 # Updater signing private keys (NEVER commit)
 .west-signing/
+
+# Local config backups (may contain secrets)
+opencode.json.bak*

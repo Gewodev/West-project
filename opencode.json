@@ -58,7 +58,7 @@
             "name": "SambaNova Cloud",
             "options": {
                 "baseURL": "https://api.sambanova.ai/v1",
-                "apiKey": "bf320e16-9d81-4eb4-8b56-fdfacb7eb060"
+                "apiKey": "{env:SAMBANOVA_API_KEY}"
             },
             "models": {
                 "Meta-Llama-3.3-70B-Instruct": {
