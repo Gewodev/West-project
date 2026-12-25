@@ -75,6 +75,8 @@ function setCaretOffset(editor: HTMLElement, target: number): void {
 
 const COALESCE_MS = 250;
 const MAX_ENTRIES = 400;
+// Notes with embedded images weigh megabytes: the undo stack is also capped by size.
+const MAX_CHARS = 24_000_000;
 
 function selectionPoint(editor:HTMLElement,node:Node|null,offset:number):EditorSnapshot['anchor'] {
   if(!node || !editor.contains(node))return undefined;
@@ -106,6 +108,8 @@ export function createEditorHistory(getEditor: () => HTMLElement | null): Editor
   let entries: EditorSnapshot[] = [];
   let redoEntries: EditorSnapshot[] = [];
   let lastCaptureTs = 0;
+  // True while a typing burst is running and the top entry is behind the editor.
+  let stale = false;
 
   const snapNow = (): EditorSnapshot | null => {
     const ed = getEditor();
@@ -122,7 +126,22 @@ export function createEditorHistory(getEditor: () => HTMLElement | null): Editor
     if(!restoreSelection(ed,s))setCaretOffset(ed, s.caret);
   };
 
+  const push = (s: EditorSnapshot): void => {
+    entries.push(s);
+    let size = entries.reduce((sum, entry) => sum + entry.html.length, 0);
+    while (entries.length > MAX_ENTRIES || (size > MAX_CHARS && entries.length > 12)) size -= entries.shift()!.html.length;
+  };
+
+  /** Brings the top entry up to date with what is on screen. */
+  const settle = (): void => {
+    if (!stale) return;
+    stale = false;
+    const s = snapNow();
+    if (s && entries.length) entries[entries.length - 1] = s;
+  };
+
   const reset = (): void => {
+    stale = false;
     entries = [];
     redoEntries = [];
     const s = snapNow();
@@ -131,6 +150,13 @@ export function createEditorHistory(getEditor: () => HTMLElement | null): Editor
   };
 
   const capture = (typing = false): void => {
+    // Inside a burst every keystroke folds into one step, so the editor is not copied each time.
+    if (typing && redoEntries.length === 0 && entries.length > 1 && Date.now() - lastCaptureTs < COALESCE_MS) {
+      stale = true;
+      lastCaptureTs = Date.now();
+      return;
+    }
+    settle();
     const s = snapNow();
     if (!s) return;
     const top = entries[entries.length - 1];
@@ -154,14 +180,15 @@ export function createEditorHistory(getEditor: () => HTMLElement | null): Editor
       lastCaptureTs = now;
       return;
     }
-    entries.push(s);
-    if (entries.length > MAX_ENTRIES) entries.shift();
+    push(s);
     redoEntries = [];
     lastCaptureTs = typing ? now : 0;
   };
 
   const undo = (): boolean => {
     if (entries.length === 0) return false;
+    settle();
+    lastCaptureTs = 0;
     const cur = snapNow();
     const top = entries[entries.length - 1];
     if (cur && top && top.html !== cur.html) entries.push(cur);
@@ -176,6 +203,8 @@ export function createEditorHistory(getEditor: () => HTMLElement | null): Editor
 
   const redo = (): boolean => {
     if (redoEntries.length === 0) return false;
+    settle();
+    lastCaptureTs = 0;
     const next = redoEntries.pop()!;
     const cur = snapNow();
     const top = entries[entries.length - 1];
