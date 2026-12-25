@@ -130,7 +130,8 @@
 @container widget (min-height: 150px) and (max-width: 379px) {
   .wt-timer { gap: 12px 16px; }
   .wt-timer .wt-chips { display: grid; grid-template-columns: 1fr 1fr; }
-  .wt-timer-side { justify-content: center; }
+  .wt-timer-side { justify-content: center; align-items: center; text-align: center; }
+  .wt-timer-ctl { justify-content: center; }
   .wt-timer-ctl .wt-timer-main { --size: 42px; }
   .wt-timer-ctl .w-icon-btn { --size: 34px; }
 }

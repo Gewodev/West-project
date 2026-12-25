@@ -31,6 +31,7 @@ import PlanSelectDropdown from '../ui/PlanSelectDropdown';
 import { StudyClockFace, ClockVisualStyle } from '../ui/StudyClockFace';
 import StudyForestRPG from '../ui/StudyForestRPG';
 
+const shortMins = (mins: number) => mins < 60 ? `${mins} min` : mins % 60 ? `${Math.floor(mins / 60)} h ${mins % 60} min` : `${mins / 60} h`;
 const REVIEW_LEVEL_COLORS = ['#EF4444', '#F97316', '#F59E0B', '#FBBF24', '#EAB308', '#A3E635', '#84CC16', '#4ADE80', '#22C55E', '#10B981'];
 
 /** Convert a UTC ISO timestamp to local YYYY-MM-DD (avoids UTC vs local date mismatch) */
@@ -1464,10 +1465,10 @@ export default function Estudio() {
                           {Math.floor(dailyStudyTime / 3600)}<span style={{ fontSize: 12.5, fontWeight: 450, color: 'var(--ink-3)', marginLeft: 1, marginRight: 4 }}>h</span>
                           {Math.floor((dailyStudyTime % 3600) / 60)}<span style={{ fontSize: 12.5, fontWeight: 450, color: 'var(--ink-3)', marginLeft: 1 }}>m</span>
                         </span>
-                        <span style={{ fontSize: 11, color: 'var(--ink-3)', fontFamily: 'var(--font-mono)' }}>/ {goalMinsToday}m</span>
+                        <span style={{ fontSize: 11, color: 'var(--ink-3)', fontFamily: 'var(--font-mono)' }}>/ {shortMins(goalMinsToday)}</span>
                       </div>
                       <span style={{ fontSize: 10, color: dailyGoalMet ? waveAccent : 'var(--ink-3)', fontFamily: 'var(--font-mono)', fontWeight: 560 }}>
-                        {dailyGoalMet ? '¡Objetivo logrado!' : `Faltan ${remainingMins}m`}
+                        {dailyGoalMet ? '¡Objetivo logrado!' : `Faltan ${shortMins(remainingMins)}`}
                       </span>
                     </div>
 

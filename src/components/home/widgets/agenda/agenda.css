@@ -121,6 +121,7 @@
 .wa-slot:focus-visible, .wa-now:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 @media (hover: hover) { .wa-slot:hover .wa-slot-text b { text-decoration: underline; text-decoration-color: var(--w-fill-3); text-underline-offset: 3px; } }
 .wa-gap, .wa-now-line { display: flex; align-items: center; height: 26px; padding-left: 62px; color: var(--ink-2); font-size: 12px; }
+.wa-day-solo .wa-gap { padding-left: 16px; }
 .wa-now-line { gap: 10px; padding-left: 0; color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
 .wa-now-line::after { content: ''; flex: 1; height: 1.5px; border-radius: 9px; background: var(--ink); }
 

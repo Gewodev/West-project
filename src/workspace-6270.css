@@ -24,7 +24,7 @@
 .habit-metric-grid article:hover{border-color:color-mix(in srgb,var(--metric-color) 32%,var(--border-strong))}
 .habit-metric-grid article[data-complete=true]{border-color:color-mix(in srgb,var(--metric-color) 48%,transparent)}
 .habit-ring-meter{position:relative;flex:none;width:64px;height:64px;display:grid;place-items:center}
-.habit-ring-meter svg{width:64px;height:64px;transform:rotate(-90deg)}
+.habit-ring-meter > svg{width:64px;height:64px;transform:rotate(-90deg)}
 .habit-ring-track{fill:none;stroke:color-mix(in srgb,var(--metric-color) 18%,transparent);stroke-width:5}
 .habit-ring-progress{fill:none;stroke:var(--metric-color);stroke-width:5;stroke-linecap:round;transition:stroke-dashoffset 280ms cubic-bezier(.4,0,.2,1)}
 .habit-ring-icon{position:absolute;inset:12px;border-radius:50%;display:grid;place-items:center;color:var(--metric-color);background:color-mix(in srgb,var(--metric-color) 12%,transparent)}

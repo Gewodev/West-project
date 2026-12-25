@@ -574,3 +574,6 @@ body button[data-app-action='danger'] {
 @media (prefers-reduced-motion: reduce) {
   :is(.btn-primary, .btn-secondary, .btn-ghost, button[data-app-action], .w-btn, .w-icon-btn, .w-seg::before, .w-switch::after, .w-card-surface, .w-pop) { transition: none !important; animation: none !important; }
 }
+
+/* A course without a cover needs no tall banner. */
+.course-context-banner:not(:has(img)) { height: 128px !important; min-height: 128px; }
