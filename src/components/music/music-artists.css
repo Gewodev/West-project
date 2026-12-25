@@ -128,3 +128,5 @@
 .artist-album>img,.artist-album>span{width:132px;height:132px;border-radius:12px;object-fit:cover;display:grid;place-items:center;background:var(--w-fill-2)}
 .artist-album>strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:520 13px/1.35 var(--font-primary);color:var(--ink)}
 .artist-album[aria-busy=true]{opacity:.55}
+
+.music-artists .msc-empty { grid-column: 1 / -1; width: 100%; }
