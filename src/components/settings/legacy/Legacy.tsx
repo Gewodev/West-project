@@ -15,6 +15,7 @@ import BackgroundMotionControls from '../../ui/BackgroundMotionControls';
 import { FLOATING_FONTS } from '../../../lib/floatingFonts';
 import FloatingVisibilityControls from '../../ui/FloatingVisibilityControls';
 import DurationControl from '../../ui/DurationControl';
+import { ActionRow, Group, SwitchRow } from '../parts';
 import { ClockStylePreviewThumb, CLOCK_STYLE_OPTIONS, ClockVisualStyle } from '../../ui/StudyClockFace';
 import WorkspaceHeader from '../../ui/WorkspaceHeader';
 import WestColorPicker from '../../ui/WestColorPicker';
@@ -2307,80 +2308,30 @@ export default function Legacy({ tab: activeTab }: { tab: SettingsTab }) {
             )}
 
             {activeTab === 'notificaciones' && (
-              <section style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-                {/* General Toggles */}
-                <div className="bento-card" style={{ padding: '20px 22px', border: '1px solid var(--border-subtle)' }}>
-                  <span style={{ fontSize: 11, fontWeight: 500, color: 'var(--text-tertiary)', letterSpacing: '0.06em', textTransform: 'none', marginBottom: 14, display: 'block' }}>Configuración General</span>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                    <Toggle checked={settings.notifications} onChange={v => updateSettings({ notifications: v })}
-                      label="Avisos del temporizador" desc="Mostrar notificación nativa al finalizar ciclos de estudio o descansos programados." />
-                    <Toggle checked={settings.soundEffects} onChange={v => updateSettings({ soundEffects: v })}
-                      label="Sonidos de la interfaz" desc="Reproducir retroalimentación acústica al interactuar con botones, pestañas, modales y arrastrar elementos." />
-                  </div>
-                </div>
-
-                {/* Event-specific settings */}
-                <div className="bento-card" style={{ padding: '20px 22px', border: '1px solid var(--border-subtle)' }}>
-                  <span style={{ fontSize: 11, fontWeight: 500, color: 'var(--text-tertiary)', letterSpacing: '0.06em', textTransform: 'none', marginBottom: 14, display: 'block' }}>Eventos de Temporizador</span>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    {[
-                      { id: 'pomodoro', label: 'Fin de Pomodoro', desc: 'Al completar un ciclo de concentración', color: '#E11D48' },
-                      { id: 'break', label: 'Fin del descanso', desc: 'Al terminar un período de descanso', color: '#10B981' },
-                      { id: 'task', label: 'Tareas por vencer', desc: 'Recordatorio de tareas próximas a vencer', color: '#F59E0B' },
-                    ].map(ev => {
-                      const key = `event_${ev.id}` as keyof typeof settings;
-                      const enabled = settings[key] !== false;
-                      return (
-                        <div key={ev.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 12px', borderRadius: 8, background: 'var(--bg-deep)', border: '1px solid var(--border-subtle)' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                            <div style={{ width: 8, height: 8, borderRadius: '50%', background: ev.color, flexShrink: 0 }} />
-                            <div>
-                              <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-primary)' }}>{ev.label}</span>
-                              <span style={{ fontSize: 11, color: 'var(--text-tertiary)', display: 'block', marginTop: 1 }}>{ev.desc}</span>
-                            </div>
-                          </div>
-                          <label style={{ position: 'relative', width: 36, height: 20, borderRadius: 10, background: enabled ? ev.color : 'var(--bg-surface)', border: '1px solid var(--border-default)', cursor: 'pointer', flexShrink: 0, display: 'flex', alignItems: 'center', padding: 2, transition: 'all 200ms' }}>
-                            <div style={{ width: 14, height: 14, borderRadius: '50%', background: '#fff', transform: enabled ? 'translateX(16px)' : 'translateX(0)', transition: 'all 200ms', boxShadow: '0 1px 3px rgba(0,0,0,0.2)' }} />
-                            <input type="checkbox" checked={enabled} onChange={e => updateSettings({ [key]: e.target.checked } as any)} style={{ display: 'none' }} />
-                          </label>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Alertas y Notificaciones */}
-                <div className="bento-card" style={{ padding: '20px 22px', border: '1px solid var(--border-subtle)' }}>
-                  <span style={{ fontSize: 11, fontWeight: 500, color: 'var(--text-tertiary)', letterSpacing: '0.06em', textTransform: 'none', marginBottom: 14, display: 'block' }}>Alertas y Notificaciones</span>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-                      <div>
-                        <div style={{ fontSize: 13, fontWeight: 500, color: 'var(--text-primary)' }}>Notificaciones nativas del sistema</div>
-                        <div style={{ fontSize: 11.5, color: 'var(--text-tertiary)', marginTop: 2 }}>Aparecen fuera de la app con el icono de West</div>
-                      </div>
-                      <button data-app-action="primary" data-ui-control="" className="btn-primary" onClick={async () => {
-                        const { requestNativePermission } = await import('../../../lib/notifications');
-                        const ok = await requestNativePermission();
-                        addNotification(ok ? 'Permiso concedido' : 'Permiso denegado', ok ? 'success' : 'error');
-                      }} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, height: 32, padding: '0 13px', fontSize: 12 }}>
-                        <ShieldCheck size={13.5} /> Permitir avisos
-                      </button>
-                    </div>
-                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                      <button data-app-action="primary" data-ui-control="" className="btn-primary" onClick={async () => {
-                        const { sendNativeNotification } = await import('../../../lib/notifications');
-                        sendNativeNotification('West', 'Notificación nativa de prueba enviada',{kind:'settings'});
-                      }} style={{ display: 'inline-flex', alignItems: 'center', gap: 7, height: 32, padding: '0 13px', fontSize: 12 }}>
-                        <Bell size={13.5} /> Probar aviso del sistema
-                      </button>
-                      <button data-app-action="secondary" data-ui-control="" className="btn-secondary" onClick={() => { addNotification('Notificación de prueba enviada', 'success'); }} style={{ display: 'inline-flex', alignItems: 'center', gap: 7, height: 32, padding: '0 13px', fontSize: 12 }}>
-                        <Bell size={13.5} /> Probar aviso en West
-                      </button>
-                    </div>
-                    <p style={{ fontSize: 11.5, color: 'var(--text-muted)', lineHeight: 1.5, margin: 0 }}>Los recordatorios reales (tareas por vencer, tareas vencidas, eventos y sesiones de estudio) llegan solos cuando corresponde, una vez por ocurrencia.</p>
-                  </div>
-                </div>
-              </section>
+              <>
+                <Group title="General">
+                  <SwitchRow label="Avisos del temporizador" hint="Avisa al terminar un ciclo de estudio o un descanso." checked={!!settings.notifications} onChange={v => updateSettings({ notifications: v })} />
+                  <SwitchRow label="Sonidos de la interfaz" hint="Al pulsar botones, cambiar de pestaña y arrastrar." checked={!!settings.soundEffects} onChange={v => updateSettings({ soundEffects: v })} />
+                </Group>
+                <Group title="Qué te avisa">
+                  {([['pomodoro', 'Fin de un Pomodoro'], ['break', 'Fin del descanso'], ['task', 'Tareas por vencer']] as const).map(([id, label]) => {
+                    const key = `event_${id}` as keyof typeof settings;
+                    return <SwitchRow key={id} label={label} checked={settings[key] !== false} onChange={v => updateSettings({ [key]: v } as any)} />;
+                  })}
+                </Group>
+                <Group title="Avisos fuera de West" note="Los recordatorios de tareas, eventos y sesiones llegan solos, una vez cada uno.">
+                  <ActionRow label="Permitir avisos del sistema" chevron onClick={async () => {
+                    const { requestNativePermission } = await import('../../../lib/notifications');
+                    const ok = await requestNativePermission();
+                    addNotification(ok ? 'Permiso concedido' : 'Permiso denegado', ok ? 'success' : 'error');
+                  }} />
+                  <ActionRow label="Probar un aviso del sistema" chevron onClick={async () => {
+                    const { sendNativeNotification } = await import('../../../lib/notifications');
+                    sendNativeNotification('West', 'Notificación nativa de prueba enviada', { kind: 'settings' });
+                  }} />
+                  <ActionRow label="Probar un aviso dentro de West" chevron onClick={() => addNotification('Notificación de prueba enviada', 'success')} />
+                </Group>
+              </>
             )}
 
             {/* SISTEMA */}
