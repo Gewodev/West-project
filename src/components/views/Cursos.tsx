@@ -59,6 +59,9 @@ import { useMaterialMenu } from '../ui/MaterialContextMenu';
 import { normalizeEditorHtml, sanitizePastedHtml, plainTextToHtml } from '../../lib/editorHtml';
 import ImageEditorModal from '../ui/ImageEditorModal';
 import { DeckEditorModal, DeckRunner, DECK_META, type ToolDeckMode } from './cursos/ToolDecks';
+import { intervalLabel, reviewInterval } from '../../lib/flashcardSchedule';
+import { asWebLink } from '../../lib/webLink';
+import { reorderVisible } from '../../lib/reorderVisible';
 
 export const MATERIAL_META = {
   resource: { label: 'Recurso', icon: File },
@@ -2025,9 +2028,7 @@ export default function Cursos({ initialCourseId, initialTab = 'overview', onNav
     const fc = reviewDeck[reviewIndex];
     if (!fc || !activeTopic) return;
     const now = Date.now();
-    const DAY = 86400000;
-    const intervals: Record<string, number> = { again: 10 * 60 * 1000, hard: DAY, good: 3 * DAY, easy: 7 * DAY };
-    const updated: TopicFlashcard = { ...fc, lastReviewed: now, nextReview: now + intervals[grade], difficulty: fc.difficulty };
+    const updated: TopicFlashcard = { ...fc, lastReviewed: now, nextReview: now + reviewInterval(fc, grade), difficulty: fc.difficulty };
     updateCourse(course.id, {
       studyTopics: (safeArr(course.studyTopics)).map(t => t.id === activeTopic.id ? {
         ...t,
@@ -2890,8 +2891,8 @@ const saveCourseNoteContent = (id: string, html: string) => {
 
   const handleAddLink = () => {
     if (!addLinkUrl.trim()) return;
-    const url = addLinkUrl.trim();
-    const name = addLinkName.trim() || url;
+    const url = asWebLink(addLinkUrl);
+    const name = addLinkName.trim() || addLinkUrl.trim();
     const newMat: SubjectMaterial = { id: Math.random().toString(), type: 'resource', createdAt: Date.now(), columnIndex: 0, name, dataUrl: url, ...(addLinkTargetTopic ? { topicOnly: true } : { generalOnly: true }), ...(addLinkTargetTopic && pendingGroupNameRef.current ? { groupName: pendingGroupNameRef.current } : {}) } as unknown as SubjectMaterial;
     pendingGroupNameRef.current = undefined;
     updateCourse(course.id, { studyTopics: withMaterial(addLinkTargetTopic, newMat, 0) });
@@ -2904,7 +2905,7 @@ const saveCourseNoteContent = (id: string, html: string) => {
     updateCourse(course.id, {
       studyTopics: (safeArr(course.studyTopics)).map(t => ({
         ...t,
-        materials: (safeArr(t.materials)).map(m => m.id === editLinkId ? { ...m, name: editLinkName.trim() || editLinkUrl.trim(), dataUrl: editLinkUrl.trim() } : m)
+        materials: (safeArr(t.materials)).map(m => m.id === editLinkId ? { ...m, name: editLinkName.trim() || editLinkUrl.trim(), dataUrl: asWebLink(editLinkUrl) } : m)
       }))
     });
     setEditLinkId(null); setEditLinkUrl(''); setEditLinkName('');
@@ -3081,16 +3082,14 @@ const saveCourseNoteContent = (id: string, html: string) => {
     let newIdx = over ? ids.indexOf(over.id as string) : ids.length - 1;
     if (oldIdx < 0 || newIdx < 0 || oldIdx === newIdx) return;
     const newOrder = arrayMove(ids, oldIdx, newIdx);
-    const orderMap = new Map<string, number>(newOrder.map((id, i) => [id, i]));
-    const rank = (id?: string) => (id && orderMap.has(id) ? orderMap.get(id)! : 999);
     const t = activeTopic;
     if (!t) return;
     updateCourse(course.id, {
       studyTopics: (safeArr(course.studyTopics)).map(tp => tp.id === t.id ? {
         ...tp,
-        flashcards: [...(safeArr(tp.flashcards))].sort((a, b) => rank(a.id) - rank(b.id)),
-        materials: [...(safeArr(tp.materials))].sort((a, b) => rank(a.id) - rank(b.id)),
-        recordings: [...(safeArr(tp.recordings))].sort((a, b) => rank(a.id) - rank(b.id)),
+        flashcards: reorderVisible(safeArr(tp.flashcards), newOrder),
+        materials: reorderVisible(safeArr(tp.materials), newOrder),
+        recordings: reorderVisible(safeArr(tp.recordings), newOrder),
       } : tp),
     });
   }, [topicFiltered, activeTopic, course?.id, updateCourse]);
@@ -3171,37 +3170,11 @@ const saveCourseNoteContent = (id: string, html: string) => {
     const { active, over } = event;
     if (active.id === over?.id) return;
     const current = safeArr(course.studyTopics);
-    const ids = current.map(t => t.id);
-    const oldIdx = ids.indexOf(active.id as string);
-    const groupSet = new Set(current.filter(t => t.groupId === selectedGroupId).map(t => t.id));
-    let newIdx: number;
-    if (over) {
-      newIdx = ids.indexOf(over.id as string);
-    } else {
-      if (oldIdx < 0 || !groupSet.has(active.id as string)) return;
-      const groupIds = current.filter(t => groupSet.has(t.id)).map(t => t.id);
-      if (active.id === groupIds[groupIds.length - 1]) return;
-      const newOrderEnd = [...ids.filter(id => id !== active.id)];
-      const lastGroupId = groupIds[groupIds.length - 1];
-      newOrderEnd.splice(newOrderEnd.indexOf(lastGroupId) + 1, 0, active.id as string);
-      const reorderedEnd = [...current].sort((a, b) => {
-        const inA = groupSet.has(a.id), inB = groupSet.has(b.id);
-        if (inA !== inB) return inA ? -1 : 1;
-        if (inA) return newOrderEnd.indexOf(a.id) - newOrderEnd.indexOf(b.id);
-        return ids.indexOf(a.id) - ids.indexOf(b.id);
-      });
-      updateCourse(course.id, { studyTopics: reorderedEnd });
-      return;
-    }
-    if (oldIdx < 0 || newIdx < 0) return;
-    const newOrder = arrayMove(ids, oldIdx, newIdx);
-    const reordered = [...current].sort((a, b) => {
-      const inA = groupSet.has(a.id), inB = groupSet.has(b.id);
-      if (inA !== inB) return inA ? -1 : 1;
-      if (inA) return newOrder.indexOf(a.id) - newOrder.indexOf(b.id);
-      return ids.indexOf(a.id) - ids.indexOf(b.id);
-    });
-    updateCourse(course.id, { studyTopics: reordered });
+    const groupIds = current.filter(t => t.groupId === selectedGroupId).map(t => t.id);
+    const from = groupIds.indexOf(active.id as string);
+    const to = over ? groupIds.indexOf(over.id as string) : groupIds.length - 1;
+    if (from < 0 || to < 0 || from === to) return;
+    updateCourse(course.id, { studyTopics: reorderVisible(current, arrayMove(groupIds, from, to)) });
   }, [course?.id, course?.studyTopics, selectedGroupId, updateCourse]);
 
   const notesDragRef = useRef(false);
@@ -3584,17 +3557,17 @@ const saveCourseNoteContent = (id: string, html: string) => {
                       {reviewFlipped && (
                         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center', width: 'min(620px, 100%)' }}>
                           {([
-                            { grade: 'again', label: 'Otra vez', sub: '10 min', color: '#EF4444' },
-                            { grade: 'hard', label: 'Difícil', sub: '1 día', color: '#F59E0B' },
-                            { grade: 'good', label: 'Bien', sub: '3 días', color: '#3B82F6' },
-                            { grade: 'easy', label: 'Fácil', sub: '7 días', color: '#10B981' },
-                          ] as { grade: 'again' | 'hard' | 'good' | 'easy'; label: string; sub: string; color: string }[]).map(b => (
+                            { grade: 'again', label: 'Otra vez', color: '#EF4444' },
+                            { grade: 'hard', label: 'Difícil', color: '#F59E0B' },
+                            { grade: 'good', label: 'Bien', color: '#3B82F6' },
+                            { grade: 'easy', label: 'Fácil', color: '#10B981' },
+                          ] as { grade: 'again' | 'hard' | 'good' | 'easy'; label: string; color: string }[]).map(b => (
                             <button data-ui-control="" key={b.grade} onClick={() => gradeFlashcard(b.grade)}
                               style={{ flex: 1, minWidth: 110, padding: '12px 16px', borderRadius: 14, border: `1px solid ${b.color}40`, background: `linear-gradient(135deg, ${b.color}14 0%, var(--bg-surface) 100%)`, cursor: 'pointer', transition: 'all 180ms ' + EASE, textAlign: 'center' }}
                               onMouseEnter={e => { e.currentTarget.style.background = `${b.color}22`; e.currentTarget.style.borderColor = `${b.color}70`; e.currentTarget.style.transform = 'translateY(-2px)'; e.currentTarget.style.boxShadow = `0 6px 20px ${b.color}25`; }}
                               onMouseLeave={e => { e.currentTarget.style.background = `linear-gradient(135deg, ${b.color}14 0%, var(--bg-surface) 100%)`; e.currentTarget.style.borderColor = `${b.color}40`; e.currentTarget.style.transform = 'none'; e.currentTarget.style.boxShadow = 'none'; }}>
                               <div style={{ fontSize: 12, fontWeight: 800, color: b.color, fontFamily: 'var(--font-heading)' }}>{b.label}</div>
-                              <div style={{ fontSize: 11, color: 'var(--text-tertiary)', marginTop: 3 }}>Repaso en {b.sub}</div>
+                              <div style={{ fontSize: 11, color: 'var(--text-tertiary)', marginTop: 3 }}>Repaso en {reviewDeck[reviewIndex] ? intervalLabel(reviewDeck[reviewIndex], b.grade) : ''}</div>
                             </button>
                           ))}
                         </div>
