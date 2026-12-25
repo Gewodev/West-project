@@ -15,6 +15,7 @@ import PlanSelectDropdown from '../ui/PlanSelectDropdown';
 import WestColorPicker from '../ui/WestColorPicker';
 import WestDatePicker from '../ui/WestDatePicker';
 import WestSelect from '../ui/WestSelect';
+import { Segmented } from '../ui/kit';
 import CourseSessionDialog from './cursos/CourseSessionDialog';
 import CourseSessionPreview from './cursos/CourseSessionPreview';
 import { sessionLinkUnavailable } from '../../lib/linkEligibility';
@@ -3849,14 +3850,10 @@ const saveCourseNoteContent = (id: string, html: string) => {
                         <>
                           <button data-ui-control="" aria-label="Configurar curso" title="Configurar curso" onClick={() => { setEditCourseName(course.name); setEditCourseTeacher(course.teacher || course.teacherName || ''); setEditCourseCover(course.coverUrl || course.coverImage); setEditCourseOriginal(course.coverOriginal); setEditCourseCrop(course.coverCrop); setEditCourseColor(course.color); setDeleteConfirmName(''); setShowEditCourse(true); }} style={btnBaseStyle}
                             onMouseEnter={e => btnEnter(e.currentTarget)} onMouseLeave={e => btnLeave(e.currentTarget)}><Pencil size={13} /></button>
-                          <button data-ui-control="" onClick={handleToggleMode}
-                            aria-label={overviewMode === 'tareas_notas' ? 'Cambiar a Vista Bloques' : 'Cambiar a Vista General'}
-                            title={overviewMode === 'tareas_notas' ? 'Vista Bloques' : 'Vista General'}
-                            data-course-mode-toggle=""
-                            style={{ ...btnBaseStyle, transition: 'all 260ms cubic-bezier(0.16, 1, 0.3, 1)' }}
-                            onMouseEnter={e => btnEnter(e.currentTarget)} onMouseLeave={e => btnLeave(e.currentTarget)}>
-                            <ArrowLeftRight size={13} style={{ transition: 'transform 360ms cubic-bezier(0.16, 1, 0.3, 1)', transform: overviewMode === 'temas_archivos' ? 'rotate(180deg)' : 'rotate(0deg)' }} />
-                          </button>
+                          <span data-course-mode-toggle="">
+                            <Segmented label="Vista del curso" value={overviewMode} onChange={mode => { if (mode !== overviewMode) handleToggleMode(); }}
+                              options={[{ value: 'tareas_notas', label: 'Tareas y apuntes' }, { value: 'temas_archivos', label: 'Temas y materiales' }] as const} />
+                          </span>
                         </>
                       )}
                     </div>
@@ -4567,7 +4564,7 @@ const saveCourseNoteContent = (id: string, html: string) => {
                           const weekDays = Array.from({ length: 7 }, (_, i) => {
                             const d = addDays(ws, i);
                             const full = format(d, 'EEEE', { locale: es });
-                            return { iso: format(d, 'yyyy-MM-dd'), name: full.charAt(0).toUpperCase() + full.slice(1) };
+                            return { iso: format(d, 'yyyy-MM-dd'), name: full.charAt(0).toUpperCase() + full.slice(1, 3) };
                           });
                           const daySessionsRaw = (plannedSessions || []).filter(s => !!s && expandsToDate(s, plannerDate));
                           const manualOrder = daySessionsRaw.some(s => typeof s.sortOrder === 'number');
