@@ -508,3 +508,18 @@ html:is([data-wp-drag='start'], [data-wp-drag='end'], [data-wp-drag='create']) *
 @media (prefers-reduced-motion: reduce) {
   .wp-panel, .wp-dialog, .wp-backdrop { animation: none; }
 }
+
+/* Event and day dialogs on the shared flat base */
+body .apheka-event-dialog { border: 0 !important; border-radius: var(--w-r-lg, 20px) !important; box-shadow: var(--w-pop-shadow, 0 18px 50px rgba(0,0,0,.35)) !important; background: var(--w-card, var(--bg-surface)) !important; }
+body .apheka-event-dialog .event-editor-header { background: transparent !important; }
+body .apheka-event-dialog .apheka-event-schedule,
+body .apheka-event-dialog .apheka-schedule-fields > .apheka-field { border: 0 !important; border-radius: var(--w-r-md, 12px) !important; background: var(--w-fill-1, var(--bg-base)) !important; }
+body .apheka-event-dialog .apheka-event-schedule .apheka-field { background: var(--w-fill-2, var(--bg-surface)) !important; }
+body .planner-day-panel { border: 0 !important; background: var(--w-card, var(--bg-surface)) !important; box-shadow: var(--w-pop-shadow, -18px 0 50px rgba(0,0,0,.3)) !important; }
+.wp-day-classes { display: grid; gap: 6px; }
+.wp-day-classes h3 { margin: 0 0 4px; font-size: 13px; font-weight: 600; color: var(--text-secondary); }
+.wp-day-classes > div { display: grid; gap: 2px; padding: 10px 14px; border-radius: var(--w-r-md, 12px); background: color-mix(in srgb, var(--tone) 14%, transparent); }
+.wp-day-classes span { font-size: 14px; font-weight: 600; }
+.wp-day-classes small { font-size: 12px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.wp-undo { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.wp-undo button { padding: 4px 10px; border: 0; border-radius: 999px; background: var(--w-fill-2, rgba(127,127,127,.18)); color: inherit; font-weight: 600; cursor: pointer; }

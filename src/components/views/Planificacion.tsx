@@ -1,7 +1,5 @@
 import StudySessionControls from '../ui/StudySessionControls';
 import {useTaskPresentationSlice} from "../../store/AppContext";
-import TimeControl from '../ui/TimeControl';
-import DurationControl from '../ui/DurationControl';
 import {clockMinutes,clockFromMinutes,sessionTimingError} from '../../lib/timeControl';
 import PlanSelectDropdown from '../ui/PlanSelectDropdown';
 import WestDatePicker from '../ui/WestDatePicker';
@@ -10,27 +8,20 @@ import WorkspaceHeader from '../ui/WorkspaceHeader';
  * Planificacion.tsx — Enterprise Academic Planner (v2 Revamp)
  */
 
-import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import toast from 'react-hot-toast';
-import LiveClock from '../ui/LiveClock';
 import { createPortal } from 'react-dom';
 import {
-  ChevronLeft, ChevronRight, ChevronUp, ChevronDown, FolderOpen, Plus, Minus, Calendar, CalendarDays, CalendarRange, CalendarClock, LayoutGrid, Clock, X, Trash2, Check, CheckSquare, CheckCircle2, Pencil, BookOpen
+  ChevronLeft, ChevronRight, Plus, Calendar, CalendarDays, CalendarRange, CalendarClock, LayoutGrid, Clock, X, Trash2, CheckSquare
 } from 'lucide-react';
-import { useApp, fmtClock, fmtTimeRange, type PlannedSession } from '../../store/AppContext';
+import { type PlannedSession } from '../../store/AppContext';
 import {
   format, addMonths, subMonths, startOfMonth, endOfMonth,
   startOfWeek, endOfWeek, eachDayOfInterval, isSameMonth,
-  isSameDay, isToday, addDays, subDays, addWeeks, subWeeks,
+  isToday, addDays, subDays, addWeeks, subWeeks,
   isBefore,
 } from 'date-fns';
 import { es } from 'date-fns/locale';
-import NotificationBell from '../ui/NotificationBell';
-import {
-  DndContext, DragOverlay,
-  useDraggable, useDroppable,
-  PointerSensor, useSensor, useSensors,
-} from '@dnd-kit/core';
 
 import EventModal, { PlanEvent } from './planificacion/EventModal';
 import ScheduleBuilder, { ScheduleClass } from './planificacion/ScheduleBuilder';
@@ -40,19 +31,13 @@ import { useScheduleStore } from '../../hooks/useScheduleStore';
 import HabitsView from './planificacion/HabitsView';
 import LateralPanel, { SelectedItem } from './planificacion/LateralPanel';
 import WeekDayView, { type SessionPatch } from './planificacion/WeekDayView';
-import { eventsOn, isRecurring, moveSeries, overrideOccurrence, removeOccurrence, type EventOccurrence, type EventPatch } from '../../lib/plannerOccurrences';
-import { fuzzyMatch } from '../../lib/fuzzy';
-import { safeSet } from '../../lib/safeStorage';
+import { eventsOn, sessionsOn, isRecurring, moveSeries, overrideOccurrence, removeOccurrence, type EventOccurrence, type EventPatch } from '../../lib/plannerOccurrences';
 import { loadPlanner as loadStore, peekPlanner as peekStore, PLANNER_CHANGED, savePlanner as saveStore } from '../../lib/plannerStore';
 import { dedupePlannerEvents } from '../../lib/google/syncDedupe';
 import {holdAmbientMotion} from '../../lib/ambientMotion';
 import { clearFeaturedEvent } from '../../lib/featuredEvent';
 
-const H_START = 0;
-const H_END   = 23;
-const H_PX    = 64; 
 const DAY_LABELS = ['Lun','Mar','Mié','Jue','Vie','Sáb','Dom'];
-const REVIEW_LEVEL_COLORS = ['#EF4444', '#F97316', '#F59E0B', '#FBBF24', '#EAB308', '#A3E635', '#84CC16', '#4ADE80', '#22C55E', '#10B981'];
 
 
 type PlanView = 'week' | 'day' | 'month' | 'year';
@@ -74,67 +59,8 @@ function timeToFrac(t: string): number {
   const [h, m] = t.split(':').map(Number);
   return h + m / 60;
 }
-function fracToTime(f: number): string {
-  const h = Math.floor(f), m = Math.round((f - h) * 60);
-  return `${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}`;
-}
-function nowFrac() { const n = new Date(); return n.getHours() + n.getMinutes()/60 + n.getSeconds()/3600; }
 
-function eventTop(ev: PlanEvent | ScheduleClass): number { return (timeToFrac(ev.startTime) - H_START) * H_PX; }
-function eventHeight(ev: PlanEvent | ScheduleClass): number {
-  const d = timeToFrac(ev.endTime) - timeToFrac(ev.startTime);
-  return Math.max(d * H_PX, 24); // Remove -2 to make blocks flush and sharp
-}
 
-const HOURS = Array.from({ length: H_END - H_START + 1 }, (_, i) => H_START + i);
-
-function getLayout(events: (PlanEvent | ScheduleClass)[], overlays: { id: string; start: number; end: number }[]) {
-  const sorted = [...events.map(event => ({ id: event.id, start: timeToFrac(event.startTime), end: timeToFrac(event.endTime) })), ...overlays]
-    .sort((a, b) => a.start - b.start);
-  let groups: (typeof sorted)[] = [];
-  let currentGroup: typeof sorted = [];
-  let groupEnd = 0;
-  
-  for (const ev of sorted) {
-    const s = ev.start;
-    const e = ev.end;
-    if (currentGroup.length === 0) {
-      currentGroup.push(ev);
-      groupEnd = e;
-    } else if (s < groupEnd) {
-      currentGroup.push(ev);
-      groupEnd = Math.max(groupEnd, e);
-    } else {
-      groups.push(currentGroup);
-      currentGroup = [ev];
-      groupEnd = e;
-    }
-  }
-  if (currentGroup.length > 0) groups.push(currentGroup);
-  
-  const layout = new Map<string, { left: number, width: number }>();
-  for (const g of groups) {
-    const cols: (typeof sorted)[] = [];
-    for (const ev of g) {
-      let placed = false;
-      for (let i=0; i<cols.length; i++) {
-        const last = cols[i][cols[i].length - 1];
-        if (last.end <= ev.start) {
-          cols[i].push(ev);
-          placed = true;
-          break;
-        }
-      }
-      if (!placed) cols.push([ev]);
-    }
-    for (let i=0; i<cols.length; i++) {
-      for (const ev of cols[i]) {
-        layout.set(ev.id, { left: (i / cols.length) * 100, width: (1 / cols.length) * 100 });
-      }
-    }
-  }
-  return layout;
-}
 
 // Function to visually merge consecutive schedule classes of the same type
 function getMergedClasses(classes: ScheduleClass[]) {
@@ -273,12 +199,7 @@ export default function Planificacion() {
     setShowPlanModal(true);
   };
 
-  const [activeDragPlanId, setActiveDragPlanId] = useState<string | null>(null);
-  const [dragOverSlot, setDragOverSlot] = useState<{ dayIdx: number; hour: number } | null>(null);
 
-  const planSensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { delay: 200, tolerance: 6 } })
-  );
 
   const [showScheduleBuilder, setShowScheduleBuilder] = useState(() => {
     try { return localStorage.getItem('owa_show_schedule') === 'true'; } catch { return false; }
@@ -364,7 +285,6 @@ export default function Planificacion() {
   }, [events, classes]);
 
   const dayCache=useMemo(()=>new Map<string,any[]>(),[events,classes,plannedSessions,studySessions]);
-  const studyDates=useMemo(()=>studySessions.flatMap(s=>{if(!s.startedAt||!Number.isFinite(Date.parse(s.startedAt)))return [];const start=format(new Date(s.startedAt),'yyyy-MM-dd'),end=s.endedAt&&Number.isFinite(Date.parse(s.endedAt))?format(new Date(s.endedAt),'yyyy-MM-dd'):start;return [{s,start,end}];}),[studySessions]);
   const tasksByDate=useMemo(()=>{const index=new Map<string,typeof tasks>();for(const task of tasks){if(!task.dueDate)continue;const day=task.dueDate.slice(0,10);const bucket=index.get(day);if(bucket)bucket.push(task);else index.set(day,[task]);}return index;},[tasks]);
   const {weekDays,monthStart,weekRows}=useMemo(()=>{
     const weekStart=startOfWeek(navDate,{weekStartsOn:1});
@@ -408,39 +328,11 @@ export default function Planificacion() {
     setSelectedItem({ type: 'day', date, events: dayEvents, tasks: (tasksByDate.get(iso) || []).filter(t => !linked.has(t.id)), sessions: getPlannedSessionsForDate(iso), classes: classesByDay[(date.getDay() + 6) % 7] });
   }
 
-  function getPlannedSessionsForDate(iso: string) {
-    const key='planned:'+iso;if(dayCache.has(key))return dayCache.get(key) as typeof plannedSessions;const result=(plannedSessions || []).filter(s => {
-      if (s.exceptions && s.exceptions.includes(iso)) return false;
-      if (s.repeatUntil && isBefore(new Date(s.repeatUntil + 'T23:59:59'), new Date(iso + 'T00:00:00'))) return false;
-      if (s.date === iso) return true;
-      if (s.repeat === 'daily') return !isBefore(new Date(iso + 'T12:00:00'), new Date(s.date + 'T12:00:00'));
-      if (s.repeat === 'weekly') {
-        const orig = new Date(s.date + 'T12:00:00');
-        const tgt = new Date(iso + 'T12:00:00');
-        return orig.getDay() === tgt.getDay() && !isBefore(tgt, orig);
-      }
-      if (s.repeat === 'custom_days' && s.repeatDays) {
-        const orig = new Date(s.date + 'T12:00:00');
-        const tgt = new Date(iso + 'T12:00:00');
-        const mappedDay = (tgt.getDay() + 6) % 7;
-        return s.repeatDays.includes(mappedDay) && !isBefore(tgt, orig);
-      }
-      return false;
-    });dayCache.set(key,result);return result;
+  function getPlannedSessionsForDate(iso: string): PlannedSession[] {
+    const key='planned:'+iso;if(dayCache.has(key))return dayCache.get(key) as PlannedSession[];
+    const result=sessionsOn(plannedSessions||[],iso);dayCache.set(key,result);return result;
   }
 
-  function saveOnePlanSession(originalId: string, occurrenceDate: string) {
-    const original = (plannedSessions || []).find(s => s.id === originalId);
-    if (!original) return;
-    updatePlannedSession(original.id, { exceptions: [...(original.exceptions || []), occurrenceDate] });
-    const payload = {
-      courseId: planCourseId || '', date: occurrenceDate, startTime: planStartTime || undefined,
-      title: planTitle.trim(), groupId: planGroupId || undefined, topicId: planTopicId || undefined,
-      durationMinutes: planDuration, type: planType, intensity: planIntensity, completed: false,
-      repeat: 'none' as const, repeatDays: undefined, repeatUntil: undefined,
-    };
-    addPlannedSession(payload);
-  }
 
   function syncEvent(ev: PlanEvent) {
     if (!googleConnected || !calendarSyncEnabled) return;
@@ -653,7 +545,7 @@ export default function Planificacion() {
             <WeekDayView
               days={gridDays}
               events={events}
-              sessionsFor={getPlannedSessionsForDate}
+              sessions={plannedSessions}
               logs={studySessions}
               classesByDay={classesByDay}
               tasksByDate={tasksByDate}
@@ -994,7 +886,6 @@ export default function Planificacion() {
                             const iso = format(day, 'yyyy-MM-dd');
                             const dayEvs2 = getEventsForDate(iso);
                             const dayLinkedIds2 = new Set(dayEvs2.map(ev => (ev as PlanEvent).taskId).filter(Boolean));
-                            const dayTasks2 = (tasksByDate.get(iso)||[]).filter(t=>!dayLinkedIds2.has(t.id));
                             return (
                               <div key={di}
                                 onClick={(e) => { e.stopPropagation(); if (inc) openDay(day); }}
@@ -1266,13 +1157,20 @@ export default function Planificacion() {
             </h3>
             <p style={{ fontSize: 12.5, color: 'var(--text-tertiary)', marginBottom: 20, lineHeight: 1.5 }}>
               {planTitle.trim()
-                ? `Se eliminará "${planTitle.trim()}"${(() => { const os = (plannedSessions || []).find(s => s.id === planEditId); return os?.repeat && os.repeat !== 'none' ? ' y todas sus repeticiones' : ''; })()}. Esta acción no se puede deshacer.`
+                ? `Se eliminará "${planTitle.trim()}"${(() => { const os = (plannedSessions || []).find(s => s.id === planEditId); return os?.repeat && os.repeat !== 'none' ? ' y todas sus repeticiones (o solo este día)' : ''; })()}. Esta acción no se puede deshacer.`
                 : 'Se eliminará esta sesión. Esta acción no se puede deshacer.'}
             </p>
             <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
               <button data-app-action="secondary" data-ui-control="" onClick={() => setConfirmDeleteSession(false)} style={{ height: 36, padding: '0 16px', borderRadius: 8, border: '1px solid var(--border-soft)', background: 'transparent', color: 'var(--text-secondary)', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
                 Cancelar
               </button>
+              {planOccurrenceDate && plannedSessions?.some(s => s.id === planEditId && s.repeat && s.repeat !== 'none') && (
+                <button type="button" className="btn-secondary" onClick={() => {
+                  const series = plannedSessions.find(s => s.id === planEditId)!;
+                  updatePlannedSession(series.id, { exceptions: [...(series.exceptions || []), planOccurrenceDate] });
+                  setShowPlanModal(false); setConfirmDeleteSession(false);
+                }}>Solo este día</button>
+              )}
               <button data-ui-control="" onClick={() => { deletePlannedSession(planEditId!); setShowPlanModal(false); setConfirmDeleteSession(false); }} style={{ height: 36, padding: '0 16px', borderRadius: 8, border: 'none', background: '#EF4444', color: '#fff', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}>
                 <Trash2 size={13} /> Sí, eliminar
               </button>

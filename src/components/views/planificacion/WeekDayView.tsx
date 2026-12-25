@@ -5,7 +5,7 @@ import TimeGrid, { type GridColumn, type GridItem, type GridSpan } from './TimeG
 import type { PlanEvent } from './EventModal';
 import type { ScheduleClass } from './ScheduleBuilder';
 import { fmtClock, type PlannedSession, type StudySession, type Task } from '../../../store/AppContext';
-import { eventsOn, type EventOccurrence, type EventPatch } from '../../../lib/plannerOccurrences';
+import { eventsOn, sessionsOn, type EventOccurrence, type EventPatch } from '../../../lib/plannerOccurrences';
 import { endMinutes, toClock, toMinutes } from '../../../lib/timeGrid';
 
 export interface SessionPatch { date: string; startTime: string; durationMinutes: number }
@@ -13,7 +13,7 @@ export interface SessionPatch { date: string; startTime: string; durationMinutes
 interface Props {
   days: Date[];
   events: PlanEvent[];
-  sessionsFor: (iso: string) => PlannedSession[];
+  sessions: PlannedSession[] | undefined;
   logs: StudySession[];
   classesByDay: ScheduleClass[][];
   tasksByDate: Map<string, Task[]>;
@@ -42,7 +42,7 @@ const HOUR_KEY = 'west_planner_hour';
 const clockEnd = (minutes: number) => (minutes >= 1440 ? '23:59' : toClock(minutes));
 
 export default function WeekDayView(props: Props) {
-  const { days, events, sessionsFor, logs, classesByDay, tasksByDate, tasks, courses, timeFormat } = props;
+  const { days, events, sessions, logs, classesByDay, tasksByDate, tasks, courses, timeFormat } = props;
   const [hour, setHour] = useState(() => {
     const saved = Number(localStorage.getItem(HOUR_KEY));
     return saved >= 36 && saved <= 128 ? saved : 56;
@@ -100,7 +100,7 @@ export default function WeekDayView(props: Props) {
         add({ id: `l:${log.id}:${iso}`, column, start, end, title: `${name} · ${Math.round(log.duration / 60)} min`, color, kind: 'log' });
       }
 
-      for (const session of sessionsFor(iso)) {
+      for (const session of sessionsOn(sessions || [], iso)) {
         const color = courseColor.get(session.courseId) || 'var(--accent)';
         const done = session.completed || logged.has(session.id);
         const title = session.title || 'Sesión de estudio';
@@ -142,7 +142,7 @@ export default function WeekDayView(props: Props) {
     return { columns, items, chips, targets };
     // The open callbacks only read the clicked element, so they do not rebuild the grid.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [days, events, sessionsFor, logs, classesByDay, tasksByDate, tasks, courses]);
+  }, [days, events, sessions, logs, classesByDay, tasksByDate, tasks, courses]);
 
   const open = (id: string) => {
     const target = model.targets.get(id);
