@@ -2842,7 +2842,7 @@ dependencies = [
 
 [[package]]
 name = "owa-studio"
-version = "6.55.2"
+version = "6.56.0"
 dependencies = [
  "axum",
  "base64 0.22.1",

@@ -3,6 +3,12 @@
 
 # Summary
 
+## Sesión 2026-12-25 — West 6.56.0 compilada en Condorito y publicada
+- Base: PR 19 (incluye PR 18 y la 6.55.2), rama `claude/project-thread-rapj17`. Datos y programa 6.55.2 respaldados en `D:\VIBE\West-respaldo-datos-20261225`.
+- Publicar: `tauri build --config src-tauri/tauri.prod.conf.json --bundles nsis` y luego `scripts/publish-release.ps1 -SkipBuild -Target <commit>`.
+- `.west-signing\west.key.password` tiene BOM: leerla en PowerShell con `Get-Content -Raw`, no con `cat` en bash.
+- No usar `pnpm run release` (hace `git add -A`). Las ramas locales `release/*` tienen historia privada: nunca subirlas.
+
 ## Sesión 2026-12-23 — West 6.55.2: main sincronizada para sesión nightly
 - Producto y repositorio: **West `6.55.2`** en `https://github.com/Gewodev/West-project.git` (`origin`, rama por defecto `main`). Las entradas inferiores mencionan APHEKA/POHU como nombres históricos.
 - Comandos principales: `pnpm install --frozen-lockfile`, `pnpm run build` (`tsc && vite build`), `cargo test --manifest-path src-tauri/Cargo.toml`, pruebas Playwright en `scripts/test-west-*.cjs`.
