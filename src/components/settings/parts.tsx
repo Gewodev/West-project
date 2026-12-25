@@ -240,7 +240,7 @@ export function ActionRow({ id, label, hint, tone, chevron, value, children, ...
   return (
     <button type="button" className="unstyled-btn ws-row ws-row-button" data-setting={id} data-tone={tone} {...props}>
       <span className="ws-row-text"><span className="ws-label">{label}</span>{hint && <span className="ws-hint">{hint}</span>}</span>
-      {(value || chevron || children) && <span className="ws-row-control">{value && <span className="ws-value">{value}</span>}{children}{chevron && <ChevronRight size={16} aria-hidden="true" />}</span>}
+      {(value || value === 0 || chevron || children) && <span className="ws-row-control">{(value || value === 0) && <span className="ws-value">{value}</span>}{children}{chevron && <ChevronRight size={16} aria-hidden="true" />}</span>}
     </button>
   );
 }

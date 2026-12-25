@@ -417,7 +417,7 @@ async function measureLatency(): Promise<number | null> {
   for (let i = 0; i < 3; i++) {
     const t0 = performance.now();
     try {
-      await fetch(LATENCY_URL, { cache: 'no-store', mode: 'cors' });
+      await fetch(LATENCY_URL, { cache: 'no-store', mode: 'cors', signal: AbortSignal.timeout(8000) });
       samples.push(performance.now() - t0);
     } catch { /* sample perdido */ }
   }
@@ -429,7 +429,7 @@ async function measureLatency(): Promise<number | null> {
 async function measureDownSpeed(latencyMs: number | null): Promise<number | null> {
   const t0 = performance.now();
   try {
-    const res = await fetch(SPEED_URL, { cache: 'no-store' });
+    const res = await fetch(SPEED_URL, { cache: 'no-store', signal: AbortSignal.timeout(15000) });
     if (!res.ok) return null;
     const buf = await res.arrayBuffer();
     const seconds = (performance.now() - t0) / 1000;
@@ -631,6 +631,7 @@ export default function Legacy({ tab: activeTab }: { tab: SettingsTab }) {
     setOptimizingStorage(true);
     let freedTotal = 0;
     let extractedCount = 0;
+    let fileSlot = 0; // taken before any await, so two files never get the same name
     let dedupTracks = 0;
     const yieldFrame = () => new Promise<void>(resolve => window.setTimeout(resolve, 0));
     try {
@@ -680,7 +681,7 @@ export default function Legacy({ tab: activeTab }: { tab: SettingsTab }) {
                     const bytes = new Uint8Array(bin.length);
                     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
                     const safeName = (m.name || 'recurso.bin').replace(/[^a-zA-Z0-9._-]/g, '_');
-                    const dest = await join(archivosDir, `curso_${Date.now()}_${extractedCount}_${safeName}`);
+                    const dest = await join(archivosDir, `curso_${Date.now()}_${fileSlot++}_${safeName}`);
                     await writeFile(dest, bytes);
                     extractedCount++;
                     freedTotal += m.dataUrl.length;

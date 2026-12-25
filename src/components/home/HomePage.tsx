@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { get } from 'idb-keyval';
 import { format, startOfWeek, subWeeks } from 'date-fns';
 import { LayoutTemplate, Plus } from 'lucide-react';
-import { HOME_GRID_EDIT_EVENT, consumeHomeGridEditRequest, toggleHomeWidget, widgetMeta, type BentoWidgetId, type HomeBentoConfig } from '../../lib/homeWidgets';
+import { placeWidget } from '../../lib/homeLayout';
+import { HOME_GRID_EDIT_EVENT, consumeHomeGridEditRequest, toggleHomeWidget, widgetMeta, withCustomLayout, type BentoWidgetId, type HomeBentoConfig } from '../../lib/homeWidgets';
 import { useAppSlice } from '../../store/AppContext';
 import { Button } from '../ui/kit';
 import { useAgenda } from './data/agenda';
@@ -36,7 +37,7 @@ export function HomePage() {
   const [gallery, setGallery] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number; id?: BentoWidgetId } | null>(null);
   const [layouts, setLayouts] = useState<{ x: number; y: number } | null>(null);
-  const [undo, setUndo] = useState<{ text: string; config: HomeBentoConfig } | null>(null);
+  const [undo, setUndo] = useState<{ id: BentoWidgetId; before: HomeBentoConfig; after: HomeBentoConfig } | null>(null);
 
   const startEditing = useCallback(() => setEditing(true), []);
   const stopEditing = useCallback(() => { setEditing(false); setGallery(false); setLayouts(null); }, []);
@@ -88,8 +89,20 @@ export function HomePage() {
     const next = toggleHomeWidget(before, id);
     if (next === before) return;
     update(next);
-    setUndo({ text: `Quitaste ${widgetMeta(id).title}`, config: before });
+    setUndo({ id, before, after: next });
   }, [update]);
+  const restore = () => {
+    if (!undo) return;
+    const { id, before, after } = undo;
+    update(current => {
+      // Nothing else changed: go back exactly, preset included. Otherwise only this widget returns.
+      if (JSON.stringify(current.widgets) === JSON.stringify(after.widgets)) return before;
+      const old = before.widgets.find(item => item.id === id);
+      if (!old || current.widgets.some(item => item.id === id && item.enabled)) return current;
+      return withCustomLayout(current, placeWidget(current.widgets, id, old));
+    });
+    setUndo(null);
+  };
   const openGallery = useCallback(() => { setEditing(true); setGallery(true); }, []);
   const openCitySettings = useCallback(() => {
     setNavigateTo('ajustes');
@@ -136,8 +149,8 @@ export function HomePage() {
       )}
       {undo && (
         <div className="wh-toast" role="status">
-          <span>{undo.text}</span>
-          <Button size="sm" variant="ghost" onClick={() => { update(undo.config); setUndo(null); }}>Deshacer</Button>
+          <span>Quitaste {widgetMeta(undo.id).title}</span>
+          <Button size="sm" variant="ghost" onClick={restore}>Deshacer</Button>
         </div>
       )}
     </div>

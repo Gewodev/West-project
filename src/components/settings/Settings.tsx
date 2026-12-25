@@ -79,7 +79,7 @@ export default function Settings({ isModal = false, onClose }: { isModal?: boole
   useEffect(() => {
     const onTab = (event: Event) => open((event as CustomEvent<{ tab?: string }>).detail?.tab ?? '');
     const onMusic = () => open('musica');
-    const onCharvis = () => open('ia');
+    const onCharvis = () => open('sistema', 'h:Charvis IA');
     window.addEventListener('west:open-settings-tab', onTab);
     window.addEventListener('apheka:open-music-network-settings', onMusic);
     window.addEventListener('apheka:charvis-settings', onCharvis);

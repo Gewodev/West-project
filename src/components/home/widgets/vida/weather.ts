@@ -7,8 +7,8 @@ import { useNow } from '../../data/clock';
 import { capitalize } from '../../data/format';
 import { useHomeConfig } from '../../HomeConfig';
 
-export interface WeatherHour { label: string; temp: number; code: number; precip: number }
-export interface WeatherDay { label: string; code: number; max: number; min: number }
+export interface WeatherHour { label: string; temp: number | null; code: number; precip: number }
+export interface WeatherDay { label: string; code: number; max: number | null; min: number | null }
 export interface Weather {
   temp: number | null;
   apparent: number | null;
@@ -155,15 +155,15 @@ function parseWeather(json: any): Weather {
     precipProb: rounded(daily.precipitation_probability_max?.[0]),
     hourly: steps.map(index => ({
       label: times[index].slice(11, 16) || '00:00',
-      temp: round(list(hourly.temperature_2m)[index] ?? current.temperature_2m),
+      temp: rounded(list(hourly.temperature_2m)[index]),
       code: Number(list(hourly.weather_code)[index] ?? 1),
       precip: round(list(hourly.precipitation_probability)[index] ?? 0),
     })),
     daily: list(daily.time).slice(0, 5).map((day: string, index) => ({
       label: capitalize(format(parseISO(day), 'EEE', { locale: es }).replace('.', '').slice(0, 3)),
       code: Number(list(daily.weather_code)[index] ?? 1),
-      max: round(list(daily.temperature_2m_max)[index] ?? 0),
-      min: round(list(daily.temperature_2m_min)[index] ?? 0),
+      max: rounded(list(daily.temperature_2m_max)[index]),
+      min: rounded(list(daily.temperature_2m_min)[index]),
     })),
     offline: false,
   };

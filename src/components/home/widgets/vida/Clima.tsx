@@ -31,9 +31,13 @@ const hourLabel = (hhmm: string, format: '12h' | '24h') => {
   return `${hour % 12 || 12} ${hour >= 12 ? 'pm' : 'am'}`;
 };
 
+/** A missing temperature stays blank instead of reading as zero. */
+const degrees = (value: number | null) => (value === null ? '—' : `${value}°`);
+
 function Days({ days }: { days: WeatherDay[] }) {
-  const low = Math.min(...days.map(day => day.min));
-  const span = Math.max(1, Math.max(...days.map(day => day.max)) - low);
+  const known = days.flatMap(day => [day.min, day.max]).filter((value): value is number => value !== null);
+  const low = known.length ? Math.min(...known) : 0;
+  const span = Math.max(1, (known.length ? Math.max(...known) : 0) - low);
   return (
     <ol className="wv-sky-days" aria-label="Próximos días">
       {days.map(day => {
@@ -42,9 +46,9 @@ function Days({ days }: { days: WeatherDay[] }) {
           <li key={day.label}>
             <span>{day.label}</span>
             <Icon size={16} role="img" aria-label={label} />
-            <small aria-label={`Mínima ${day.min} grados`}>{day.min}°</small>
-            <i aria-hidden="true"><b style={{ left: `${((day.min - low) / span) * 100}%`, right: `${100 - ((day.max - low) / span) * 100}%` }} /></i>
-            <strong aria-label={`Máxima ${day.max} grados`}>{day.max}°</strong>
+            <small aria-label={`Mínima ${day.min ?? 'sin dato'}`}>{degrees(day.min)}</small>
+            <i aria-hidden="true">{day.min !== null && day.max !== null && <b style={{ left: `${((day.min - low) / span) * 100}%`, right: `${100 - ((day.max - low) / span) * 100}%` }} />}</i>
+            <strong aria-label={`Máxima ${day.max ?? 'sin dato'}`}>{degrees(day.max)}</strong>
           </li>
         );
       })}
@@ -78,7 +82,7 @@ export const Clima = memo(function Clima(_: WidgetProps) {
           </p>
           <p className="wv-sky-state" data-waiting={ready ? undefined : ''}>
             <span>{ready ? sky.label : weather.offline ? 'Sin conexión' : 'Cargando clima'}</span>
-            {ready && today && <span className="wv-sky-range" aria-label={`Máxima ${today.max} grados, mínima ${today.min} grados`}><b>{today.max}°</b> {today.min}°</span>}
+            {ready && today && <span className="wv-sky-range" aria-label={`Máxima ${today.max ?? 'sin dato'}, mínima ${today.min ?? 'sin dato'}`}><b>{degrees(today.max)}</b> {degrees(today.min)}</span>}
           </p>
         </div>
         {ready && facts.length > 0 && (
@@ -94,7 +98,7 @@ export const Clima = memo(function Clima(_: WidgetProps) {
                 <li key={hour.label}>
                   <small>{hourLabel(hour.label, timeFormat)}</small>
                   <Icon size={17} role="img" aria-label={label} />
-                  <span>{hour.temp}°</span>
+                  <span>{degrees(hour.temp)}</span>
                 </li>
               );
             }} />
