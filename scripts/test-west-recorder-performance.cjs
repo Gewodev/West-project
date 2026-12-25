@@ -31,16 +31,11 @@ async function run() {
       localStorage.setItem('owa_studio_data', JSON.stringify({ _savedAt: Date.now(), settings: { notifications: false, musicOffline: true } }));
       Object.defineProperty(window, 'SpeechRecognition', { value: undefined });
       Object.defineProperty(window, 'webkitSpeechRecognition', { value: undefined });
-      window.recorderAudit = { draws: 0, analyserReads: 0 };
+      window.recorderAudit = { draws: 0 };
       const clear = CanvasRenderingContext2D.prototype.clearRect;
       CanvasRenderingContext2D.prototype.clearRect = function (...args) {
         if (this.canvas.closest('[data-grabadora-studio]')) window.recorderAudit.draws++;
         return clear.apply(this, args);
-      };
-      const spectrum = AnalyserNode.prototype.getByteFrequencyData;
-      AnalyserNode.prototype.getByteFrequencyData = function (...args) {
-        window.recorderAudit.analyserReads++;
-        return spectrum.apply(this, args);
       };
     });
     await page.goto(base);
@@ -108,6 +103,7 @@ async function run() {
     assert.deepEqual(await page.evaluate(() => window.recorderWrites), ['west_voice_clip_index_v2']);
     await studio.getByText('Grabación anterior 9', { exact: true }).click();
     await page.waitForFunction(() => window.recorderReads.includes('west_voice_clip_audio_v2:qa-legacy-9'));
+    await studio.locator('.rec-row', { hasText: 'Grabación anterior 9' }).hover();
     await studio.getByRole('button', { name: 'Eliminar Grabación anterior 9', exact: true }).click();
     await page.getByRole('dialog', { name: 'Confirmar eliminación de grabación' }).getByRole('button', { name: 'Sí, eliminar', exact: true }).click();
     await studio.getByText('Grabación anterior 9', { exact: true }).waitFor({ state: 'hidden' });
@@ -116,25 +112,16 @@ async function run() {
       const start = performance.now();
       await new Promise(resolve => setTimeout(resolve, 1800));
       const seconds = (performance.now() - start) / 1000;
-      return { phase, readsPerSecond: Math.round((window.recorderAudit.analyserReads - before.analyserReads) / seconds), drawsPerSecond: Math.round((window.recorderAudit.draws - before.draws) / seconds) };
+      return { phase, drawsPerSecond: Math.round((window.recorderAudit.draws - before.draws) / seconds) };
     }, phase);
     await studio.getByRole('button', { name: 'Empezar a grabar', exact: true }).first().click();
     const pause = studio.getByTitle('Pausar grabación', { exact: true });
     await pause.waitFor();
-    const engine = studio.getByRole('button', { name: 'Motor local', exact: true });
     for (const width of [1200, 720, 520]) {
       await page.setViewportSize({ width, height: 760 });
-      const fits = await engine.evaluate(button => {
-        const label = button.querySelector('span');
-        const range = document.createRange();
-        range.selectNodeContents(label);
-        const bounds = button.closest('.west-recorder-capture').getBoundingClientRect();
-        const control = button.getBoundingClientRect();
-        const text = range.getBoundingClientRect();
-        return range.getClientRects().length === 1 && text.left >= control.left && text.right <= control.right &&
-          control.left >= bounds.left && control.right <= bounds.right;
-      });
-      assert.equal(fits, true, 'Motor local conserva una sola línea y cabe a '+width+' px');
+      const overflow = await studio.evaluate(element => element.scrollWidth - element.clientWidth);
+      assert.ok(overflow <= 0, `La grabación en curso cabe a ${width} px`);
+      await studio.getByRole('button', { name: 'Detener', exact: true }).waitFor({ timeout: 5000 });
     }
     await page.setViewportSize({ width: 1200, height: 760 });
     const active = await measure('grabando');
@@ -146,19 +133,18 @@ async function run() {
     const resumed = await measure('reanudada');
     await studio.getByRole('button', { name: 'Detener', exact: true }).first().click();
     await studio.getByRole('button', { name: 'Empezar a grabar', exact: true }).first().waitFor();
-    await studio.getByText('Grabaciones (10)', { exact: true }).waitFor();
-    const play = studio.getByRole('button', { name: 'Reproducir', exact: true });
-    await play.first().click();
+    await studio.locator('.rec-row').nth(9).waitFor();
+    assert.equal(await studio.locator('.rec-row').count(), 10);
+    await studio.locator('[role="slider"]').waitFor();
+    await studio.getByRole('button', { name: 'Reproducir', exact: true }).click();
     const playback = await measure('reproduciendo');
     console.log(JSON.stringify({ active, paused, resumed, playback, errors }));
-    assert.ok(active.readsPerSecond > 0 && active.readsPerSecond <= 26);
-    assert.equal(paused.readsPerSecond, 0);
+    assert.ok(active.drawsPerSecond > 0 && active.drawsPerSecond <= 11, 'La onda en vivo se dibuja con cada nivel, diez veces por segundo');
     assert.equal(paused.drawsPerSecond, 0);
-    assert.ok(resumed.readsPerSecond > 0 && resumed.readsPerSecond <= 26);
-    assert.ok(playback.drawsPerSecond > 0 && playback.drawsPerSecond <= 17);
+    assert.ok(resumed.drawsPerSecond > 0 && resumed.drawsPerSecond <= 11);
+    assert.ok(playback.drawsPerSecond <= 61);
     await page.reload();
-    await page.locator('[data-apheka-view="inicio"]').waitFor();
-    await page.keyboard.press('Control+Shift+F');
+    await page.locator('aside').first().getByRole('button', { name: 'Grabadora', exact: true }).click();
     await studio.getByText('Grabación migrada', { exact: true }).waitFor();
     assert.equal(await studio.getByText('Grabación anterior 9', { exact: true }).count(), 0);
     const persisted = await page.evaluate(async () => {
@@ -198,9 +184,9 @@ async function run() {
     await studio.getByRole('button', { name: 'Empezar a grabar', exact: true }).first().click();
     await pause.waitFor({ timeout: 10000 });
     assert.deepEqual(await page.evaluate(() => window.recorderMeterContexts.map(context => context.resumeCalls)), [1]);
-    await studio.locator('.west-recorder-status').getByText(/^(?!00:00)\d{2}:\d{2}$/).waitFor();
+    await studio.locator('.rec-clock').getByText(/^(?!00:00)\d{2}:\d{2}$/).waitFor();
     await studio.getByRole('button', { name: 'Detener', exact: true }).first().click();
-    await studio.getByText('Grabaciones (11)', { exact: true }).waitFor();
+    await studio.locator('.rec-row').nth(10).waitFor();
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

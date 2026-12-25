@@ -36,7 +36,7 @@ tauri-winrt-notification = "=0.7.3"
 webview2-com = "0.38.2"
 windows-core = "0.61"
 windows = { version = "0.61", features = ["Foundation", "Foundation_Collections", "Media", "Media_Control", "Storage_Streams", "Win32_Foundation", "Win32_System_WinRT"] }
-windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_Foundation", "Win32_Security", "Win32_Security_Credentials", "Win32_Security_Cryptography", "Win32_UI_Shell", "Win32_System_Registry"] }
+windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_Foundation", "Win32_Security", "Win32_Security_Credentials", "Win32_Security_Cryptography", "Win32_UI_Shell", "Win32_System_Registry", "Win32_System_Power"] }
 
 [profile.release]
 panic = "abort" # Strip fatal error messages for smaller binary
