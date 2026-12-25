@@ -1287,3 +1287,6 @@
 [data-theme="claro"] .west-spotify-mark,
 [data-theme="crema"] .west-spotify-mark,
 [data-theme="pastel"] .west-spotify-mark { filter: invert(1); }
+
+/* Las filas de Explorar que no se ven no se pintan. */
+.west-yt-shelf { content-visibility: auto; contain-intrinsic-size: auto 250px; }

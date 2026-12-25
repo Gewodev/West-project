@@ -343,11 +343,12 @@ export default function YouTubeCollectionPanel({ view: initialView, onSettings, 
   }, [tab, locked]);
 
   useEffect(() => {
+    if (locked) return;
     try {
       if (tab === 'lists' && list) sessionStorage.setItem(YT_ACTIVE_LIST_KEY, JSON.stringify(list));
       else sessionStorage.removeItem(YT_ACTIVE_LIST_KEY);
     } catch { /* ignore */ }
-  }, [tab, list]);
+  }, [tab, list, locked]);
   const [page, setPage] = useState<string | undefined>();
   const [musicOnly, setMusicOnly] = useState<boolean | undefined>();
   const [loading, setLoading] = useState(false);
@@ -358,7 +359,8 @@ export default function YouTubeCollectionPanel({ view: initialView, onSettings, 
   const [attempt, setAttempt] = useState(0);
 
   // Personalized YouTube Music Explore state (Para ti + Porque escuchas a... + Moods)
-  const [exploreRotation, setExploreRotation] = useState(0);
+  const [exploreRotation, setExploreRotation] = useState(() => readExploreCache()?.rotation || 0);
+  const servedAttempt = useRef(0);
   const [exploreFeed, setExploreFeed] = useState<PersonalizedExploreFeed | null>(() => readExploreCache());
   const [exploreAlbum, setExploreAlbum] = useState<YtmExploreAlbum | null>(null);
   const [exploreAlbumSongs, setExploreAlbumSongs] = useState<MusicSong[]>([]);
@@ -399,6 +401,15 @@ export default function YouTubeCollectionPanel({ view: initialView, onSettings, 
   // Personalized Explorar feed loader when tab === 'discover' && !list && !search.trim()
   useEffect(() => {
     if (tab !== 'discover' || list || search.trim() || !isLinked || settings.musicOffline) return;
+    // A feed under an hour old is shown as it is: nothing is asked again until "Actualizar".
+    const fresh = readExploreCache();
+    if (attempt === servedAttempt.current && fresh && fresh.rotation === exploreRotation) {
+      setExploreFeed(fresh);
+      setLoading(false);
+      setError('');
+      return;
+    }
+    servedAttempt.current = attempt;
     const controller = new AbortController();
     let active = true;
     setLoading(true);
@@ -449,6 +460,7 @@ export default function YouTubeCollectionPanel({ view: initialView, onSettings, 
             }
           } catch { /* fall through */ }
         }
+        if (active && !readExploreCache()) setError('No se pudo cargar Explorar. Revisa tu conexión y pulsa Actualizar.');
       })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; controller.abort(); };

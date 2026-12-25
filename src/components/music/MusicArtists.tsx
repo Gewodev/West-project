@@ -88,7 +88,7 @@ export default function MusicArtists(){
    if(controller.signal.aborted)return;
    if(!trackIds.length){toast('Este álbum no tiene canciones disponibles.');return;}
    const first=trackIds[0];
-   flushSync(()=>{a.resetMusicCycle([first]);a.setQueueSource({pool:trackIds,name:album.name});a.setMusicQueue(sequentialUnseenOrder(trackIds,first,[first]));});
+   flushSync(()=>{if(a.shuffleMode)a.setShuffleMode(false);a.resetMusicCycle([first]);a.setQueueSource({pool:trackIds,name:album.name});a.setMusicQueue(sequentialUnseenOrder(trackIds,first,[first]));});
    a.playTrack(first,true);
   }catch{if(!controller.signal.aborted)toast.error('No se pudo abrir ese álbum. Inténtalo de nuevo.');}
   finally{setAlbumBusy('');}
