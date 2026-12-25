@@ -79,6 +79,8 @@ if(!audioHost.__aphekaAudio){audioHost.__aphekaAudio=new Audio();audioHost.__aph
 const localMusicAudio=audioHost.__aphekaAudio;
 const remoteMusicAudio=audioHost.__westRemoteAudio??=new Audio();
 const musicAudioElements=[localMusicAudio,remoteMusicAudio];
+const localDayKey = (iso: string) => { const at = new Date(iso); return Number.isFinite(at.getTime()) ? at.toLocaleDateString('en-CA') : ''; };
+
 export let globalAudio=localMusicAudio;
 
 // A Web Audio source owns its media element permanently and silences cross-origin media without CORS.
@@ -5155,14 +5157,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   function recalcDailyPerformance(today: string) {
     const daySessions = studySessions.filter(s =>
-      s.startedAt.slice(0, 10) === today && s.type !== 'break'
+      localDayKey(s.startedAt) === today && s.type !== 'break'
     );
-    if (daySessions.length === 0) return;
+    if (daySessions.length === 0) {
+      setDailyPerformances(prev => prev.some(p => p.date === today) ? prev.filter(p => p.date !== today) : prev);
+      return;
+    }
     const totalMinutes = daySessions.reduce((sum, s) => sum + Math.round(s.duration / 60), 0);
     const avgPerception = daySessions.reduce((sum, s) => sum + (s.perception || 5), 0) / daySessions.length;
     const avgDiscomfort = daySessions.reduce((sum, s) => sum + (s.discomfort || 0), 0) / daySessions.length;
     const goalMin = settings.studyGoals?.[
-      ['sunday','monday','tuesday','wednesday','thursday','friday','saturday'][new Date().getDay()]
+      ['sunday','monday','tuesday','wednesday','thursday','friday','saturday'][new Date(`${today}T12:00:00`).getDay()]
     ] || settings.dailyGoal || 240;
     const studyTimeScore = Math.min(10, (totalMinutes / Math.max(1, goalMin)) * 10);
     const score = Math.max(0, Math.min(20, Math.round((avgPerception * 1.5) + studyTimeScore - (avgDiscomfort * 0.5))));
@@ -5178,6 +5183,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
       return [...prev, entry];
     });
   }
+
+  // Recalculate only the days whose sessions changed, after React has applied them.
+  const scoredSessionsRef = useRef<StudySession[] | null>(null);
+  useEffect(() => {
+    if (!hydrated) return;
+    const before = scoredSessionsRef.current;
+    scoredSessionsRef.current = studySessions;
+    if (!before || before === studySessions) return;
+    const old = new Set(before), now = new Set(studySessions);
+    const changed = [...before.filter(s => !now.has(s)), ...studySessions.filter(s => !old.has(s))];
+    new Set(changed.map(s => localDayKey(s.startedAt))).forEach(day => { if (day) recalcDailyPerformance(day); });
+  }, [studySessions, hydrated]);
 
   const addStudySession = useCallback((session: Omit<StudySession, 'id'>): string | null => {
     if(session.taskId && session.taskId===activeTaskIdRef.current && !session.taskTitle) {
@@ -5214,19 +5231,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const updated = [...prev, newSession];
       return updated;
     });
-    setTimeout(() => recalcDailyPerformance(new Date().toISOString().slice(0, 10)), 0);
     return id;
   }, [studySessions, settings.dailyGoal, settings.studyGoals]);
   addStudySessionRef.current = addStudySession;
 
   const updateStudySession = useCallback((id: string, updates: Partial<StudySession>) => {
     setStudySessions(prev => prev.map(s => s.id === id ? { ...s, ...updates } : s));
-    setTimeout(() => recalcDailyPerformance(new Date().toISOString().slice(0, 10)), 0);
   }, []);
 
   const deleteStudySession = useCallback((id: string) => {
     setStudySessions(prev => prev.filter(s => s.id !== id));
-    setTimeout(() => recalcDailyPerformance(new Date().toISOString().slice(0, 10)), 0);
   }, []);
 
   // Auditoría ligera de cambios en sesiones planificadas: permite diagnosticar
