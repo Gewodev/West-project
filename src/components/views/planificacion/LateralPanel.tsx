@@ -18,8 +18,9 @@ import { GoogleClassroomIcon, GoogleDriveIcon, GoogleDocsIcon, GoogleSheetsIcon,
 const REVIEW_LEVEL_COLORS = ['#EF4444', '#F97316', '#F59E0B', '#FBBF24', '#EAB308', '#A3E635', '#84CC16', '#4ADE80', '#22C55E', '#10B981'];
 
 export type SelectedItem =
-  | { type: 'day'; date: Date; events: PlanEvent[]; tasks: any[]; sessions?: any[] }
-  | { type: 'event'; event: PlanEvent }
+  | { type: 'day'; date: Date; events: PlanEvent[]; tasks: any[]; sessions?: any[]; classes?: ScheduleClass[] }
+  // `event` is the day that was opened; `base` is the stored series it comes from.
+  | { type: 'event'; event: PlanEvent; base?: PlanEvent }
   | { type: 'task'; task: any }
   | { type: 'schedule'; block: ScheduleClass; date: Date }
   | { type: 'plansession'; session: any };
@@ -154,7 +155,7 @@ function ScheduleDetails({ item, onClose, timeFormat }: { item: Extract<Selected
 }
 
 function DayDetails({ item, onSelectEvent, onViewTask, timeFormat, onAddEvent, onAddPlanSession, onSelectSession }: { item: Extract<SelectedItem, {type: 'day'}>, onSelectEvent?: (ev: PlanEvent) => void, onViewTask?: (taskId: string) => void, timeFormat?: '24h' | '12h', onAddEvent?: (date: Date) => void, onAddPlanSession?: (date: Date) => void, onSelectSession?: (session: any) => void }) {
-  const { date, events, tasks, sessions } = item;
+  const { date, events, tasks, sessions, classes = [] } = item;
   const { courses } = useAppSlice(["courses"]);
   const formattedDate = format(date, "EEEE d 'de' MMMM", { locale: es });
 
@@ -273,7 +274,19 @@ function DayDetails({ item, onSelectEvent, onViewTask, timeFormat, onAddEvent, o
           </div>
         )}
 
-        {events.length === 0 && tasks.length === 0 && !(sessions && sessions.length > 0) && (
+        {classes.length > 0 && (
+          <div className="wp-day-classes">
+            <h3>Clases</h3>
+            {classes.map(block => (
+              <div key={block.id} style={{ '--tone': block.color } as React.CSSProperties}>
+                <span>{block.title}</span>
+                <small>{[fmtTimeRange(block.startTime, block.endTime, timeFormat), block.room].filter(Boolean).join(' · ')}</small>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {events.length === 0 && tasks.length === 0 && classes.length === 0 && !(sessions && sessions.length > 0) && (
           <div style={{ textAlign: 'center', padding: '60px 0', color: 'var(--text-muted)' }}>
             <Calendar size={48} style={{ margin: '0 auto 16px', opacity: 0.2, strokeWidth: 1 }} />
             <div style={{ fontSize: 18, fontWeight: 300, fontFamily: 'var(--font-primary)' }}>Día libre</div>
@@ -342,7 +355,7 @@ function EventDetails({ item, onEdit, onDelete, timeFormat, tasks, onViewTask, o
   const toggleGoal = (e: React.MouseEvent) => {
     e.stopPropagation();
     // Preserve the existing full snapshot; the shared record survives navigation and quota failures.
-    void setFeaturedEvent(isGoal ? null : event).catch(() => addNotification('No se pudo guardar el destacado. Exporta un respaldo antes de cerrar.', 'error'));
+    void setFeaturedEvent(isGoal ? null : item.base || event).catch(() => addNotification('No se pudo guardar el destacado. Exporta un respaldo antes de cerrar.', 'error'));
   };
 
   return (
@@ -530,7 +543,7 @@ function EventDetails({ item, onEdit, onDelete, timeFormat, tasks, onViewTask, o
           </div>
         ) : (
           <button onClick={() => setShowDeleteConfirm(true)} style={{ width: '100%', padding: '16px', borderRadius: 14, fontSize: 15, fontWeight: 600, border: '1px solid rgba(225,29,72,0.2)', background: 'rgba(225,29,72,0.06)', color: 'var(--accent)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
-            <Trash2 size={16} /> Eliminar Evento
+            <Trash2 size={16} /> {event.repeat && event.repeat !== 'none' ? 'Quitar este día' : 'Eliminar Evento'}
           </button>
         )}
       </div>

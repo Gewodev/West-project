@@ -14,6 +14,7 @@ import { useApp } from '../../../store/AppContext';
 import { openFileSmart, pickAndPersistFile } from '../../../lib/openFileSmart';
 import { useMaterialMenu } from '../../ui/MaterialContextMenu';
 import { isTauri } from '@tauri-apps/api/core';
+import { addIsoDays, daysBetween, moveSeries, overrideOccurrence } from '../../../lib/plannerOccurrences';
 
 const s = (d: string, c: string) => <svg viewBox="0 0 24 24" width={17} height={17} fill={c} style={{ flexShrink: 0, display: 'block' }}><path d={d} /></svg>;
 
@@ -125,7 +126,6 @@ interface EventModalProps {
   occurrenceDate?: string | null; // The specific date of the occurrence being edited
   onClose: () => void;
   onSave: (ev: PlanEvent) => void;
-  onSaveOne?: (override: Partial<PlanEvent>, originalId: string, occurrenceDate: string) => void;
   onDelete: (id: string) => void;
   addNotification: (message: string, type?: 'success' | 'error' | 'info') => void;
 }
@@ -138,7 +138,6 @@ export default function EventModal({
   occurrenceDate,
   onClose,
   onSave,
-  onSaveOne,
   onDelete,
   addNotification
 }: EventModalProps) {
@@ -149,22 +148,29 @@ export default function EventModal({
   const isRecurringEdit = !!(event && event.repeat !== 'none');
   const [showScopePrompt, setShowScopePrompt] = useState(false);
   const [pendingEv, setPendingEv] = useState<PlanEvent | null>(null);
-  const [title, setTitle] = useState(event?.title || defaults.title || '');
-  const [allDay, setAllDay] = useState(event?.allDay ?? defaults.allDay ?? false);
-  const [date, setDate] = useState(occurrenceDate || event?.date || defaults.date || format(new Date(), 'yyyy-MM-dd'));
-  const [start, setStart] = useState(event?.startTime || defaults.startTime || '09:00');
+  // What the form shows: the series plus whatever was changed for the opened day only.
+  const view: PlanEvent | null = event && occurrenceDate ? { ...event, ...event.occurrenceOverrides?.[occurrenceDate], id: event.id } : event;
+  const shownDate = event && occurrenceDate ? event.occurrenceOverrides?.[occurrenceDate]?.date || occurrenceDate : event?.date;
+  const [title, setTitle] = useState(view?.title || defaults.title || '');
+  const [allDay, setAllDay] = useState(view?.allDay ?? defaults.allDay ?? false);
+  const [date, setDate] = useState(shownDate || defaults.date || format(new Date(), 'yyyy-MM-dd'));
+  const [start, setStart] = useState(view?.startTime || defaults.startTime || '09:00');
   // Duración en minutos (la hora de FIN se CALCULA: inicio + duración)
   const [duration, setDuration] = useState<number>(() => {
-    if (event?.startTime && event?.endTime) {
-      const [sh, sm] = event.startTime.split(':').map(Number);
-      const [eh, em] = event.endTime.split(':').map(Number);
-      const d = (eh * 60 + em) - (sh * 60 + sm);
+    const from = view?.startTime || defaults.startTime;
+    const to = view?.endTime || defaults.endTime;
+    if (from && to) {
+      const [sh, sm] = from.split(':').map(Number);
+      const [eh, em] = to.split(':').map(Number);
+      // 23:59 is how an event that runs until midnight is stored.
+      const d = (to === '23:59' || to === '00:00' ? 1440 : eh * 60 + em) - (sh * 60 + sm);
       if (d > 0) return d;
     }
     return 60;
   });
   const computeEnd = (s: string, mins: number): string => {
     const [h, m] = s.split(':').map(Number);
+    if (h * 60 + m + mins === 1440) return '23:59';
     const t = ((h * 60 + m + mins) % 1440 + 1440) % 1440;
     return `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`;
   };
@@ -174,17 +180,17 @@ export default function EventModal({
     const total = (h*60 + m + dir*(unit === 'h' ? 60 : 5) + 1440) % 1440;
     setStart(`${String(Math.floor(total/60)).padStart(2,'0')}:${String(total%60).padStart(2,'0')}`);
   };
-  const [courseId, setCourseId] = useState(event?.courseId || defaults.courseId || '');
-  const [color, setColor] = useState(event?.color || (defaults.courseId ? courses.find(c => c.id === defaults.courseId)?.color || '#E11D48' : '#E11D48'));
-  const [desc, setDesc] = useState(event?.description || '');
+  const [courseId, setCourseId] = useState(view?.courseId || defaults.courseId || '');
+  const [color, setColor] = useState(view?.color || (defaults.courseId ? courses.find(c => c.id === defaults.courseId)?.color || '#E11D48' : '#E11D48'));
+  const [desc, setDesc] = useState(view?.description || '');
   const [repeat, setRepeat] = useState<PlanEvent['repeat']>(event?.repeat || 'none');
   const [repeatDays, setRepeatDays] = useState<number[]>(event?.repeatDays || []);
   const [repeatUntil, setRepeatUntil] = useState(event?.repeatUntil || '');
-  const [taskId, setTaskId] = useState(event?.taskId || '');
+  const [taskId, setTaskId] = useState(view?.taskId || '');
   const linkUnavailable = eventLinkUnavailable({date,allDay,endTime:computeEnd(start,duration)});
   const eligibleTasks = tasks.filter(task => !taskLinkUnavailable(task));
   const unavailableTask = taskId ? taskLinkUnavailable(tasks.find(task => task.id === taskId)) : null;
-  const [attachments, setAttachments] = useState<{ type: 'link' | 'file'; name: string; url: string; size?: string }[]>(event?.attachments || []);
+  const [attachments, setAttachments] = useState<{ type: 'link' | 'file'; name: string; url: string; size?: string }[]>(view?.attachments || []);
   const [showLinkForm, setShowLinkForm] = useState(false);
   const [linkUrl, setLinkUrl] = useState('');
   const [linkName, setLinkName] = useState('');
@@ -192,6 +198,8 @@ export default function EventModal({
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
+    // Opening an event keeps its own colour; only picking another course repaints it.
+    if (view && courseId === (view.courseId || '')) { setColor(view.color); return; }
     if (courseId) {
       const c = courses.find(x => x.id === courseId);
       if (c) setColor(c.color);
@@ -233,7 +241,7 @@ export default function EventModal({
       addNotification('Elige una fecha válida para el evento', 'error');
       return;
     }
-    if (!allDay && start >= end) {
+    if (!allDay && (start >= end || Number(start.slice(0, 2)) * 60 + Number(start.slice(3, 5)) + duration > 1440)) {
       addNotification('La duración supera este día. Reduce los minutos o crea otro evento para el día siguiente.', 'error');
       return;
     }
@@ -251,6 +259,7 @@ export default function EventModal({
     }
 
     const ev: PlanEvent = {
+      ...(event || {}), // keeps the Google link, the excluded days and the per-day changes
       id: event?.id || crypto.randomUUID(),
       title: title.trim(),
       date,
@@ -263,78 +272,70 @@ export default function EventModal({
       repeat,
       repeatDays: repeat === 'custom_days' ? repeatDays : undefined,
       repeatUntil: repeat !== 'none' && repeatUntil ? repeatUntil : undefined,
-      taskId: taskId && !unavailableTask && (!linkUnavailable || event?.taskId===taskId) ? taskId : undefined,
+      taskId: taskId && !unavailableTask && (!linkUnavailable || view?.taskId===taskId) ? taskId : undefined,
       attachments
     };
-    if (event && event.repeat !== 'none') {
-      // Detectar si se cambiaron la repetición o el curso — esos siempre aplican a toda la serie
+    if (event && view && event.repeat !== 'none') {
       const repeatChanged = repeat !== event.repeat ||
         JSON.stringify(repeatDays || []) !== JSON.stringify(event.repeatDays || []) ||
         (repeatUntil || '') !== (event.repeatUntil || '');
-      const courseChanged = (courseId || '') !== (event.courseId || '');
-      const hasOtherChanges = event.title !== title.trim() ||
-        event.allDay !== allDay ||
-        (allDay ? '00:00' : start) !== event.startTime ||
-        (allDay ? '23:59' : computeEnd(start, duration)) !== event.endTime ||
-        event.color !== color ||
-        (event.description || '') !== desc ||
-        (event.taskId || '') !== taskId ||
-        JSON.stringify(event.attachments || []) !== JSON.stringify(attachments) ||
-        date !== (occurrenceDate || event.date);
-
-      //  - Cambios en repetición o curso → siempre a toda la serie (se limpia el override de esta ocurrencia).
-      //  - Evento que era recurrente y ahora no → también a toda la serie.
-      //  - Otros cambios en un evento recurrente → ventana de confirmación (mismo evento, override por fecha).
-      const forceAll = repeatChanged || courseChanged || (repeat as string) === 'none';
-      const occDate = occurrenceDate || event.date;
-      if (forceAll) {
-        const ovs = { ...(event.occurrenceOverrides || {}) };
-        delete ovs[occDate];
-        onSave({ ...ev, occurrenceOverrides: Object.keys(ovs).length ? ovs : undefined });
+      if (repeat === 'none') {
+        onSave({ ...ev, occurrenceOverrides: undefined, exceptions: undefined });
         return;
       }
-      if (hasOtherChanges && onSaveOne) {
+      // The repetition and the course belong to the whole series, so there is nothing to ask.
+      if (repeatChanged || (courseId || '') !== (view.courseId || '')) {
+        onSave(seriesWith(ev));
+        return;
+      }
+      if (Object.keys(changesIn(ev)).length) {
         setPendingEv(ev);
         setShowScopePrompt(true);
         return;
       }
-      if (occurrenceDate) {
-        // Edición de una ocurrencia sin cambios reales → cerrar sin tocar la serie
-        addNotification('No hay cambios que guardar en esta ocurrencia', 'info');
-        return;
-      }
+      addNotification('No hay cambios que guardar', 'info');
+      return;
     }
     onSave(ev);
+  }
+
+  /** What differs from what the form showed when it opened. */
+  function changesIn(next: PlanEvent): Partial<PlanEvent> {
+    if (!view) return {};
+    const keys = ['title', 'allDay', 'startTime', 'endTime', 'color', 'description', 'taskId', 'attachments'] as const;
+    const empty = (key: string, value: unknown) => JSON.stringify(value ?? (key === 'attachments' ? [] : ''));
+    const changed = Object.fromEntries(keys.filter(key => empty(key, next[key]) !== empty(key, view[key])).map(key => [key, next[key]])) as Partial<PlanEvent>;
+    if (next.date !== shownDate) changed.date = next.date;
+    return changed;
+  }
+
+  /** Applies the changes to every day; a new date shifts the series by the same number of days. */
+  function seriesWith(next: PlanEvent): PlanEvent {
+    const occ = occurrenceDate || event!.date;
+    const { date: newDate, startTime, endTime, allDay: wholeDay, ...fields } = changesIn(next);
+    const moved = moveSeries(event!, occ, {
+      ...(newDate ? { date: addIsoDays(occ, daysBetween(shownDate!, newDate)) } : {}),
+      ...(startTime !== undefined ? { startTime } : {}),
+      ...(endTime !== undefined ? { endTime } : {}),
+      ...(wholeDay !== undefined ? { allDay: wholeDay } : {}),
+    });
+    const overrides = { ...moved.occurrenceOverrides };
+    delete overrides[occ];
+    return {
+      ...moved,
+      ...fields,
+      courseId: next.courseId,
+      repeat: next.repeat,
+      repeatDays: next.repeat !== event!.repeat || JSON.stringify(next.repeatDays) !== JSON.stringify(event!.repeatDays) ? next.repeatDays : moved.repeatDays,
+      repeatUntil: next.repeatUntil !== event!.repeatUntil ? next.repeatUntil : moved.repeatUntil,
+      occurrenceOverrides: Object.keys(overrides).length ? overrides : undefined,
+    };
   }
 
   function executeScope(s: 'all' | 'one') {
     if (!pendingEv || !event) return;
     setShowScopePrompt(false);
-    const occDate = occurrenceDate || pendingEv.date;
-    if (s === 'all') {
-      // "A todos": guarda los cambios sobre la base SIEMPRE que no sea un cambio de repetición/curso
-      // (esos ya se aplican a toda la serie directamente) — se limpia el override de esta ocurrencia.
-      const ovs = { ...(event.occurrenceOverrides || {}) };
-      delete ovs[occDate];
-      const repeatDaysClean = pendingEv.repeat === 'custom_days' ? pendingEv.repeatDays : undefined;
-      const repeatUntilClean = pendingEv.repeat !== 'none' && pendingEv.repeatUntil ? pendingEv.repeatUntil : undefined;
-      onSave({ ...pendingEv, occurrenceOverrides: Object.keys(ovs).length ? ovs : undefined, repeatDays: repeatDaysClean, repeatUntil: repeatUntilClean });
-    } else {
-      // "Solo esta": diff contra la ocurrencia actual (que ya incluye overrides anteriores) → override por fecha
-      const cur = event;
-      const ov: Partial<PlanEvent> = {};
-      if (pendingEv.title !== cur.title) ov.title = pendingEv.title;
-      if (pendingEv.allDay !== cur.allDay) ov.allDay = pendingEv.allDay;
-      if ((pendingEv.allDay ? '00:00' : pendingEv.startTime) !== (cur.allDay ? '00:00' : cur.startTime)) ov.startTime = pendingEv.startTime;
-      if ((pendingEv.allDay ? '23:59' : pendingEv.endTime) !== (cur.allDay ? '23:59' : cur.endTime)) ov.endTime = pendingEv.endTime;
-      if (pendingEv.color !== cur.color) ov.color = pendingEv.color;
-      if ((pendingEv.description || '') !== (cur.description || '')) ov.description = pendingEv.description;
-      if ((pendingEv.taskId || '') !== (cur.taskId || '')) ov.taskId = pendingEv.taskId;
-      if ((pendingEv.date || '') !== occDate) ov.date = pendingEv.date;
-      if (JSON.stringify(pendingEv.attachments || []) !== JSON.stringify(cur.attachments || [])) ov.attachments = pendingEv.attachments;
-      if (onSaveOne) onSaveOne(ov, event.id, occDate);
-      else onSave(pendingEv);
-    }
+    onSave(s === 'all' ? seriesWith(pendingEv) : overrideOccurrence(event, occurrenceDate || event.date, changesIn(pendingEv)));
     setPendingEv(null);
   }
 
@@ -445,7 +446,7 @@ export default function EventModal({
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             {event && (
               <button onClick={() => onDelete(event.id)} style={{ padding: '6px 11px', borderRadius: 8, border: '1px solid rgba(239,68,68,0.25)', background: 'rgba(239,68,68,0.08)', color: '#EF4444', cursor: 'pointer', fontSize: 12, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 5, transition: 'all 180ms' }}>
-                <Trash2 size={13} /> Eliminar
+                <Trash2 size={13} /> {isRecurringEdit && occurrenceDate ? 'Quitar este día' : 'Eliminar'}
               </button>
             )}
             <button aria-label="Cerrar evento" onClick={onClose} style={{ width: 30, height: 30, borderRadius: 8, background: 'transparent', border: '1px solid transparent', color: 'var(--ink-3)', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', transition: 'all 180ms' }} onMouseEnter={e => { e.currentTarget.style.background = 'var(--surface-1)'; e.currentTarget.style.color = 'var(--ink-1)'; }} onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = 'var(--ink-3)'; }}>
