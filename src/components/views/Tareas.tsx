@@ -182,7 +182,7 @@ const TaskListRow = memo(function TaskListRow({ t, selected, riskLabel, riskUrge
                                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                                     {tr ? (
                                       <span style={{ fontSize: 11.5, fontWeight: 500, color: dateColor, fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums' }}>
-                                        {tr.text}
+                                        {isDone ? 'Hecha' : tr.text}
                                       </span>
                                     ) : (
                                       <span style={{ fontSize: 11, color: 'var(--ink-3)' }}>—</span>
@@ -1126,7 +1126,7 @@ export default function Tareas() {
                 {/* ── Propiedades Notion-style (filas limpias con hairline) ── */}
                 {(() => {
                   const tr = selectedTask.dueDate ? getTimeRemaining(selectedTask.dueDate) : null;
-                  const dateColor = tr?.overdue ? '#EF4444' : tr?.urgent ? '#F59E0B' : 'var(--ink)';
+                  const dateColor = selectedTask.status === 'completado' ? '#10B981' : tr?.overdue ? '#EF4444' : tr?.urgent ? '#F59E0B' : 'var(--ink)';
                   const dateVal = selectedTask.dueDate ? selectedTask.dueDate.slice(0, 10) : '';
                   const hasTime = selectedTask.dueDate && selectedTask.dueDate.length > 10;
                   const timeVal = hasTime ? selectedTask.dueDate!.slice(11, 16) : '23:59';
@@ -1163,7 +1163,7 @@ export default function Tareas() {
                           />
                           {tr && (
                             <span style={{ fontSize: 11, fontWeight: 600, padding: '2px 8px', borderRadius: 5, background: tr.overdue ? 'rgba(239,68,68,0.1)' : 'var(--surface-1)', color: dateColor, whiteSpace: 'nowrap' }}>
-                              {tr.text}
+                              {selectedTask.status === 'completado' ? 'Hecha' : tr.text}
                             </span>
                           )}
                         </div>
