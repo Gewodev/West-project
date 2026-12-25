@@ -1,4 +1,5 @@
 import { westAccountSnapshot } from '../westAccount';
+import { safeSet } from '../safeStorage';
 
 function signature(values: unknown[]) {
   const text = JSON.stringify(values);
@@ -14,9 +15,11 @@ export function dismissedGoogleItems(): Set<string> {
   try { return new Set(JSON.parse(localStorage.getItem(DISMISSED) || '[]')); } catch { return new Set(); }
 }
 export function dismissGoogleItems(ids: (string | undefined)[]) {
-  const added = ids.filter((id): id is string => !!id);
-  if (!added.length) return;
-  try { localStorage.setItem(DISMISSED, JSON.stringify([...new Set([...dismissedGoogleItems(), ...added])].slice(-2500))); } catch { /* Se intentará de nuevo al borrar. */ }
+  const added = new Set(ids.filter((id): id is string => !!id));
+  if (!added.size) return;
+  // Lo recién borrado va al final para que el recorte nunca lo descarte; safeSet libera espacio si hace falta.
+  const kept = [...dismissedGoogleItems()].filter(id => !added.has(id));
+  safeSet(DISMISSED, JSON.stringify([...kept, ...added].slice(-2500)));
 }
 
 export function googleSyncLedger(service: 'calendar' | 'tasks') {

@@ -60,6 +60,20 @@ function union(a: unknown[] | undefined, b: unknown[] | undefined, identity: (it
   return [...a!, ...b!.filter(item => !seen.has(identity(item)))];
 }
 
+/** Cada subtarea de una copia empareja con una sola de la otra, así las que se llaman igual a propósito se conservan. */
+function mergeSubtasks(a: unknown[] | undefined, b: unknown[] | undefined): unknown[] | undefined {
+  if (!known(a)) return b ?? a;
+  if (!known(b)) return a;
+  const title = (item: any) => normalizeSyncText(item?.title ?? item?.id);
+  const free = a!.map(title);
+  return [...a!, ...b!.filter(item => {
+    const index = free.indexOf(title(item));
+    if (index < 0) return true;
+    free.splice(index, 1);
+    return false;
+  })];
+}
+
 /** Une dos textos: si dicen cosas distintas se guardan los dos. */
 function bothTexts(a?: string, b?: string): string | undefined {
   if (!b?.trim()) return a ?? b;
@@ -185,7 +199,7 @@ function mergeTaskPair<T extends TaskLike>(a: T, b: T): T {
   const apuntes = bothTexts(winner.apuntes, loser.apuntes);
   const course = winner.course || loser.course;
   const dueDate = winner.dueDate || loser.dueDate;
-  const subtasks = union(winner.subtasks, loser.subtasks, item => normalizeSyncText(item?.title ?? item?.id));
+  const subtasks = mergeSubtasks(winner.subtasks, loser.subtasks);
   const files = union(winner.files, loser.files, item => item?.path ?? item?.url ?? item?.id ?? JSON.stringify(item));
   // Si una de las copias ya estaba hecha, la tarea está hecha.
   const done = winner.status !== 'completado' && loser.status === 'completado';
