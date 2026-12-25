@@ -2117,7 +2117,7 @@ export default function ExcalidrawBoard() {
             }}
           >
             <div style={{ fontSize: 12, color: canvasHintColor, textAlign: 'center', letterSpacing: '0.01em' }}>
-              Elige una herramienta (2–8) · Espacio para mover · Rueda para zoom
+              Elige una herramienta (teclas 2 a 8) · Espacio para mover · Rueda para zoom
             </div>
           </div>
         )}
@@ -2331,7 +2331,7 @@ export default function ExcalidrawBoard() {
                     alignItems: 'center',
                     justifyContent: 'center',
                     padding: '6px 14px',
-                    borderRadius: 10,
+                    borderRadius: 14,
                     background: el.fillColor && el.fillColor !== 'transparent' ? el.fillColor : 'transparent',
                     color: el.strokeColor,
                     fontSize: mathSize,
@@ -2724,7 +2724,7 @@ export default function ExcalidrawBoard() {
             gap: 4,
             background: 'var(--frame)',
             border: '1px solid var(--line-strong)',
-            borderRadius: 10,
+            borderRadius: 14,
             padding: 4,
             boxShadow: '0 2px 10px rgba(0,0,0,0.16)',
           }}
@@ -2933,7 +2933,7 @@ export default function ExcalidrawBoard() {
           gap: 3,
           background: 'var(--frame)',
           border: '1px solid var(--line-strong)',
-          borderRadius: 12,
+          borderRadius: 16,
           padding: '4px 6px',
           boxShadow: '0 4px 16px rgba(0,0,0,0.16)',
           maxWidth: 'calc(100vw - 380px)',
@@ -3058,7 +3058,7 @@ export default function ExcalidrawBoard() {
           style={{
             height: 36,
             padding: '0 13px',
-            borderRadius: 10,
+            borderRadius: 14,
             background: boardsOpen ? 'color-mix(in srgb, var(--accent) 16%, transparent)' : 'var(--frame)',
             border: boardsOpen ? '1px solid var(--accent)' : '1px solid var(--line-strong)',
             color: boardsOpen ? 'var(--ink)' : 'var(--ink-2)',
