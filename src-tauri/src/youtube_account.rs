@@ -1396,15 +1396,23 @@ pub async fn west_google_request(
     let build_req = |tok: &str| {
         let mut r = http.request(method.clone(), url.clone()).bearer_auth(tok);
         if let Some(ref body) = args.body {
+            // A backup of several MB does not fit in the short default limit.
+            r = r.timeout(Duration::from_secs(90));
             let content = args.content_type.as_deref().unwrap_or("application/json");
             r = r.header("content-type", content).body(body.clone());
         }
         r
     };
-    let mut res = build_req(&token)
-        .send()
-        .await
-        .map_err(|_| "Google no respondió. Revisa la conexión.")?;
+    let mut first = build_req(&token).send().await;
+    // Reading again is harmless, so a passing network or server fault gets one retry.
+    // Writes are never repeated: they could create the same event or file twice.
+    if method == reqwest::Method::GET
+        && first.as_ref().map_or(true, |r| matches!(r.status().as_u16(), 429 | 500 | 502 | 503 | 504))
+    {
+        tokio::time::sleep(Duration::from_millis(1200)).await;
+        first = build_req(&token).send().await;
+    }
+    let mut res = first.map_err(|_| "Google no respondió. Revisa la conexión.")?;
     let mut refresh_outcome = RefreshOutcome::Transient;
     if res.status().as_u16() == 401 {
         refresh_outcome = {
