@@ -21,3 +21,11 @@
 /* Upcoming sessions: two-line titles and a compact action so the list breathes. */
 [data-apheka-view="estudio"] .study-upcoming-row strong { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: normal; }
 [data-apheka-view="estudio"] .study-upcoming-row > button { height: 27px; min-height: 27px; padding: 0 10px; border-radius: 999px; font-size: 11.5px; }
+
+/* Flat surfaces: one card level, no outlines inside it, so the figures lead. */
+body :is([data-apheka-view="estudio"], [data-apheka-view="curso_detalle"], [data-apheka-view="cursos"]) .bento-card.bento-card.bento-card.bento-card {
+  border: 0 !important; border-radius: var(--w-r-lg, 18px) !important; background: var(--w-card) !important; box-shadow: none !important;
+}
+[data-apheka-view="estudio"] .bento-card div[style*="1px solid var(--line"] { border-color: transparent !important; }
+[data-apheka-view="estudio"] .bento-card div[style*="background: var(--surface-2)"],
+[data-apheka-view="estudio"] .bento-card div[style*="background: var(--bg-deep)"] { background: var(--w-fill-1) !important; border-radius: var(--w-r-md, 12px); }
