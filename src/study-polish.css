@@ -18,3 +18,6 @@
 :is([data-apheka-view="estudio"], [data-apheka-view="tareas"], [data-apheka-view="cursos"], [data-apheka-view="curso_detalle"], [data-apheka-view="notas"]) [style*="var(--font-mono)"] {
   font-family: var(--font-primary) !important;
 }
+/* Upcoming sessions: two-line titles and a compact action so the list breathes. */
+[data-apheka-view="estudio"] .study-upcoming-row strong { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: normal; }
+[data-apheka-view="estudio"] .study-upcoming-row > button { height: 27px; min-height: 27px; padding: 0 10px; border-radius: 999px; font-size: 11.5px; }
