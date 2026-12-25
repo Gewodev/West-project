@@ -29,3 +29,6 @@ body :is([data-apheka-view="estudio"], [data-apheka-view="curso_detalle"], [data
 [data-apheka-view="estudio"] .bento-card div[style*="1px solid var(--line"] { border-color: transparent !important; }
 [data-apheka-view="estudio"] .bento-card div[style*="background: var(--surface-2)"],
 [data-apheka-view="estudio"] .bento-card div[style*="background: var(--bg-deep)"] { background: var(--w-fill-1) !important; border-radius: var(--w-r-md, 12px); }
+
+/* Notes list: one flat surface instead of a frame inside a frame. */
+body [data-apheka-view="notas"] :is([class*="notes-list"], [class*="notes-table"]) { border: 0 !important; background: var(--w-card) !important; border-radius: var(--w-r-lg, 18px) !important; }

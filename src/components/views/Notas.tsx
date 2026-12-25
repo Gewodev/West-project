@@ -449,9 +449,9 @@ function formatTimeAgo(date: string): string {
   if (mins < 1) return "Ahora";
   if (mins < 60) return "Hace " + mins + " min";
   const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return "Hace " + hrs + "h";
+  if (hrs < 24) return "Hace " + hrs + " h";
   const days = Math.floor(hrs / 24);
-  if (days < 7) return "Hace " + days + " días";
+  if (days < 7) return days === 1 ? "Ayer" : "Hace " + days + " días";
   return safeFormat(date, "d MMM");
 }
 
@@ -688,8 +688,8 @@ function NoteCard({ note, folderLabel, isSelected, onSelect: _onSelect, onOpen, 
       </div>
 
       {/* Word count */}
-      <div style={{ fontSize: 11.5, color: "var(--ink-3)", fontFamily: "var(--font-mono)", textAlign: "right" }}>
-        {words} pal.
+      <div style={{ fontSize: 11.5, color: "var(--ink-3)", fontFamily: "var(--font-primary)", textAlign: "right" }}>
+        {words} {words === 1 ? "palabra" : "palabras"}
       </div>
 
       {/* Updated */}
