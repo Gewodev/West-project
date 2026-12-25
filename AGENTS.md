@@ -15,7 +15,7 @@ Versión publicada: 6.56.0 (etiqueta `v6.56.0`). Nombres antiguos: OWA, APHEKA, 
 ## Dónde está cada cosa
 - Estado, guardado, audio y sincronización con Google: `src/store/AppContext.tsx`.
 - Música: `src/components/music/`, `src/lib/music*.ts`, `src/lib/lyrics.ts`, `src-tauri/src/youtube_stream.rs`, `spotify_account.rs`.
-- Planificador: `src/lib/plannerStore.ts`. Grabadora y voz: `src/components/recorder/`, `src-tauri/src/whisper_asr.rs`, `west_ai.rs`.
+- Planificador: `src/lib/plannerStore.ts`. Grabadora y voz: `src/components/recorder/`, `src-tauri/src/local_asr.rs`, `class_asr/`, `west_ai.rs`.
 - Comandos Rust: lista `generate_handler` en `src-tauri/src/main.rs`.
 - Interfaz: reglas en `docs/WEST-UI.md`, estilos en `src/west-ui.css`, piezas en `src/components/ui/kit/`.
 - Una opción nueva de Ajustes va en `src/components/settings/options.ts`.
