@@ -1,8 +1,9 @@
-import { lazy, type ComponentType, type LazyExoticComponent } from 'react';
+import { type ComponentType } from 'react';
 import {
   Bell, Brain, CalendarDays, CircleHelp, Download, Gauge, HardDrive, Home, Keyboard, Music, Palette, PanelLeft, Plug, Sparkles, UserRound,
   type LucideIcon,
 } from 'lucide-react';
+import { lazyView } from '../../lib/lazyView';
 
 export interface SettingsSection {
   id: string;
@@ -14,12 +15,15 @@ export interface SettingsSection {
   /** Extra words that find the section in the search. */
   words?: string;
   icon: LucideIcon;
-  Page: LazyExoticComponent<ComponentType>;
+  Page: ComponentType;
   /** Downloads the code of the section ahead of the click. */
   preload: () => void;
 }
 
-const page = (load: () => Promise<{ default: ComponentType }>) => ({ Page: lazy(load), preload: () => { void load().catch(() => {}); } });
+const page = (load: () => Promise<{ default: ComponentType }>) => {
+  const Page = lazyView(load);
+  return { Page, preload: Page.preload };
+};
 
 /** One entry here is all a new section needs. Old ids stay: other parts of the app open them by name. */
 export const SECTIONS: readonly SettingsSection[] = [

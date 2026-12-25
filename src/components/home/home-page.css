@@ -14,7 +14,7 @@
 
 /* ── Header ─────────────────────────────────────────────────────────── */
 .wh-top { display: flex; align-items: flex-end; gap: 24px; min-height: 56px; margin-bottom: 22px; }
-.wh-top-text { flex: 1; min-width: 0; animation: wh-text 420ms var(--w-ease); }
+.wh-top-text { flex: 1; min-width: 0; animation: wh-text 260ms var(--w-ease); }
 .wh-top h1 {
   margin: 0;
   overflow: hidden;
@@ -66,8 +66,8 @@
 }
 .wh-cell { container: widget / size; }
 .wh-cell-body { height: 100%; content-visibility: auto; overflow-clip-margin: 14px; transform-origin: 50% 50%; }
-.wh-grid[data-entering] .wh-cell-body { animation: wh-enter 560ms var(--w-ease) both; animation-delay: calc(var(--i) * 34ms); }
-@keyframes wh-enter { from { opacity: 0; transform: translateY(16px) scale(.98); } }
+.wh-grid[data-entering] .wh-cell-body { animation: wh-enter 300ms var(--w-ease) both; animation-delay: calc(var(--i) * 16ms); }
+@keyframes wh-enter { from { opacity: 0; transform: translateY(10px) scale(.99); } }
 
 /* ── Lattice ────────────────────────────────────────────────────────── */
 .wh-lattice { position: absolute; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; contain: strict; }

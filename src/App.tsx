@@ -33,7 +33,7 @@ import { pluginsStore, usePluginsStore } from './lib/pluginsStore';
 import { checkWestOwnerAccess } from './lib/westAccount';
 import WindowTitleBar from './components/ui/WindowTitleBar';
 import NativeAppMenu from './components/ui/NativeAppMenu';
-import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, Suspense } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Home, NotebookPen, Clock, ListTodo, Settings,
@@ -53,18 +53,21 @@ import { ensureYouTubeApi, extractYouTubeId, extractPlaylistId, generalYtControl
 import InicioComponent from './components/views/Inicio';
 
 const Inicio = React.memo(InicioComponent);
-const Estudio = React.memo(lazy(() => import('./components/views/Estudio')));
-const Tareas = React.memo(lazy(() => import('./components/views/Tareas')));
-const Notas = React.memo(lazy(() => import('./components/views/Notas')));
-const Musica = React.memo(lazy(() => import('./components/views/Musica')));
-const Planificacion = React.memo(lazy(() => import('./components/views/Planificacion')));
-const Ajustes = React.memo(lazy(() => import('./components/views/Ajustes')));
-const Cursos = React.memo(lazy(() => import('./components/views/Cursos')));
-const CursosHub = React.memo(lazy(() => import('./components/views/CursosHub')));
-const CharvisSidebar = React.memo(lazy(() => import('./components/ui/CharvisSidebar')));
-const IA = React.memo(lazy(() => import('./components/views/IA')));
-const Lienzo = React.memo(lazy(() => import('./components/views/Lienzo')));
-const Marketplace = React.memo(lazy(() => import('./components/views/Marketplace')));
+import { lazyView, preloadWhenIdle } from './lib/lazyView';
+const Estudio = lazyView(() => import('./components/views/Estudio'));
+const Tareas = lazyView(() => import('./components/views/Tareas'));
+const Notas = lazyView(() => import('./components/views/Notas'));
+const Musica = lazyView(() => import('./components/views/Musica'));
+const Planificacion = lazyView(() => import('./components/views/Planificacion'));
+const Ajustes = lazyView(() => import('./components/views/Ajustes'));
+const Cursos = lazyView(() => import('./components/views/Cursos'));
+const CursosHub = lazyView(() => import('./components/views/CursosHub'));
+const CharvisSidebar = lazyView(() => import('./components/ui/CharvisSidebar'));
+const IA = lazyView(() => import('./components/views/IA'));
+const Lienzo = lazyView(() => import('./components/views/Lienzo'));
+const Marketplace = lazyView(() => import('./components/views/Marketplace'));
+// Most used first. Charvis stays out: it is only loaded when it is switched on.
+const PRELOAD = [Tareas, Cursos, Notas, Planificacion, Estudio, Ajustes, CursosHub, Musica, Lienzo, Marketplace];
 import OAuthCallback from './components/OAuthCallback';
 import GlobalPlayer from './components/GlobalPlayer';
 import SchedulePeek from './components/ui/SchedulePeek';
@@ -163,6 +166,7 @@ export function AppContent() {
     workspace.setView(normalized as any);
   }, [workspace.setView, aiSuspended]);
   useEffect(() => { if (aiSuspended && activeView === 'ia') setActiveView('inicio'); }, [aiSuspended, activeView, setActiveView]);
+  useEffect(() => (hydrated ? preloadWhenIdle(PRELOAD) : undefined), [hydrated]);
   const timerState=useAppSlice(['isTimerActive']);
   const [studyMounted,setStudyMounted]=useState(activeView==='estudio');
   useEffect(()=>{if(activeView==='estudio'||timerState.isTimerActive)setStudyMounted(true);},[activeView,timerState.isTimerActive]);
