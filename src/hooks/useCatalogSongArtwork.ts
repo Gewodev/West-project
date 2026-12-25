@@ -30,13 +30,14 @@ export function useCatalogSongArtwork({ title, artist, duration, cover, youtube 
   const [resolved, setResolved] = useState<{ key: string; url: string }>();
   const [failed, setFailed] = useState<string[]>([]);
   const markFailed = useCallback((url: string) => setFailed(previous => (previous.includes(url) ? previous : [...previous, url])), []);
-  const verifiedProviderArt = isOfficialSquareCoverUrl(cover) && !cover?.includes('lh3.googleusercontent.com/');
+  // Album art published with the song is already the right cover; only video stills need a better one.
+  const verifiedProviderArt = isOfficialSquareCoverUrl(cover);
   const catalogFallback = cover && !failed.includes(cover) ? cover : undefined;
   const key = `${title}\n${artist}\n${duration ?? ''}`;
-  const resolvedCover = youtube ? (resolved?.key === key ? resolved.url : getCachedOfficialArtwork(title, artist, duration)) : null;
+  const resolvedCover = youtube && !verifiedProviderArt ? (resolved?.key === key ? resolved.url : getCachedOfficialArtwork(title, artist, duration)) : null;
   const cleanResolved = resolvedCover && !failed.includes(resolvedCover) ? resolvedCover : undefined;
   const shouldLookup = youtube && !verifiedProviderArt && !cleanResolved;
-  // Prioritize official Deezer/iTunes square art when resolved; fall back to YouTube Music cover immediately so slots never go blank.
+  // The released cover when it is known; meanwhile the still, so the slot is never blank.
   const preferredCover = cleanResolved || catalogFallback;
   const isYtPreview = Boolean(preferredCover && /i\.ytimg\.com|img\.youtube\.com/i.test(preferredCover));
 

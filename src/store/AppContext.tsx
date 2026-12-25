@@ -24,6 +24,7 @@ import {prepareTaskSteps,appendTaskStep,taskMinutes} from '../lib/taskStudyPlan'
 import {isLibraryTrack,libraryRadioOrder,nextMusicSelection,radioTracks,recordRecentMusicPlay,removeRecentMusicPlays,sequentialContextOrder,sequentialUnseenOrder,MUSIC_REPEAT_MODES,type MusicRepeatMode} from '../lib/musicRadio';
 import {useNetworkOnline} from '../lib/networkState';
 import {canPlayOffline,canPlayTrack} from '../lib/musicAvailability';
+import { findMissingFiles, mergedDuplicate, replaceTrackIds, type DuplicateGroup, type MissingFiles } from '../lib/musicUpkeep';
 import { spotifyTrackLink } from '../lib/mediaSource';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import {seconds as studySeconds} from '../lib/studyAnalytics';
@@ -374,6 +375,17 @@ function mergeTrackPatch(track: Track, patch: Partial<Track>): Track {
   return next;
 }
 
+type MusicNames = Pick<Track, 'title' | 'artist' | 'coverImage' | 'coverUrl' | 'coverSource' | 'artistCatalogIds'>;
+/** What Normalizar changed in one song, so it can be shown and taken back. */
+export type MusicNameChange = { id: string; before: MusicNames; after: MusicNames };
+export type NormalizeMusicOptions = {
+  onlyMissing?: boolean;
+  onProgress?: (done: number, total: number) => void;
+  signal?: AbortSignal;
+};
+const musicNames = ({ title, artist, coverImage, coverUrl, coverSource, artistCatalogIds }: Track): MusicNames =>
+  ({ title, artist, coverImage, coverUrl, coverSource, artistCatalogIds });
+
 export interface Playlist {
   id: string;
   name: string;
@@ -401,6 +413,8 @@ export interface DownloadItem {
   errorMessage?: string;
   outputPath?: string;
   subfolder?: string;
+  /** Part of a collection kept without connection: its name is already clean. */
+  offline?: boolean;
 }
 
 export interface StudySession {
@@ -652,11 +666,13 @@ export interface AppContextType extends AppState {
   importLocalTracks: (paths: string[]) => Promise<void>;
   scanFolderForAudio: (folderPath: string) => Promise<Track[]>;
   checkLocalFileExists: (track: Track) => Promise<boolean>;
-  cleanupMissingLocalFiles: () => Promise<{ removed: number }>;
+  findMissingLocalFiles: () => Promise<MissingFiles>;
+  removeTracks: (ids: string[]) => Promise<number>;
   importLocalZeroCopy: (paths: string[], isFolder?: boolean) => Promise<number>;
   importFolderAsPlaylist: (folderPath: string) => Promise<{ playlistId: string; name: string; count: number } | null>;
-  removeDuplicateTracks: () => Promise<number>;
-  normalizeMusicFilenames: (onlyMissing?: boolean, onProgress?: (done: number, total: number) => void) => Promise<number>;
+  removeDuplicateTracks: (groups: DuplicateGroup[]) => Promise<number>;
+  normalizeMusicFilenames: (options?: NormalizeMusicOptions) => Promise<MusicNameChange[]>;
+  restoreMusicNames: (changes: MusicNameChange[]) => Promise<void>;
   setCoverModalTrackId: Dispatch<SetStateAction<string | null>>;
   isAudioLoading: boolean;
   currentTrackId: string | null;
@@ -3530,7 +3546,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
       persistenceOps.push(deleteTrackMetadata(delId));
       persistenceOps.push(deleteTrackFileFromDB(delId));
     }
+    // Two entries may share one file: it stays while any song still plays it.
+    const samePath = (path?: string) => normalizeLocalPath(path || '').toLowerCase();
+    const inUse = new Set(nextTracks.flatMap(track => [track.url, track.localAudioPath, track.audioFile].filter(Boolean).map(samePath)));
     for (const doomed of doomedList) {
+      if ([doomed.url, doomed.localAudioPath, doomed.audioFile].some(path => path && inUse.has(samePath(path)))) continue;
       // Only remove managed audio copies inside AppData/music (never touch external user folders).
       const hasManagedCandidate = Boolean(
         doomed.audioFile ||
@@ -3924,58 +3944,51 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  // --- Borrar duplicados: misma ruta/URL o mismo título+artista+duración ---
-  // Conserva la primera aparición (la más antigua en la biblioteca).
-  const removeDuplicateTracks = useCallback(async (): Promise<number> => {
-    const all = tracksRef.current;
-    if (all.length < 2) return 0;
-    const normStr = (s: string) =>
-      s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
-    const seenPath = new Set<string>();
-    const seenContent = new Set<string>();
-    const dupIds = new Set<string>();
-    for (const t of all) {
-      const pathKey = normalizeLocalPath(t.filePath || t.url || '').toLowerCase();
-      const contentKey = `${normStr(t.title || '')}|${normStr(t.artist || '')}|${Math.round((t.duration || 0) / 2)}`;
-      if ((pathKey && seenPath.has(pathKey)) || (t.title && seenContent.has(contentKey))) {
-        dupIds.add(t.id);
-        continue;
-      }
-      if (pathKey) seenPath.add(pathKey);
-      if (t.title) seenContent.add(contentKey);
+  // --- Duplicados: se conserva la mejor copia, con favoritos, portada, listas y reproducciones ---
+  const removeDuplicateTracks = useCallback(async (groups: DuplicateGroup[]): Promise<number> => {
+    const replaced = new Map<string, string>();
+    const kept = new Map<string, Track>();
+    for (const group of groups) {
+      const live = [group.keep, ...group.drop].map(track => tracksRef.current.find(item => item.id === track.id));
+      if (live.some(track => !track)) continue;
+      const [keep, ...drop] = live as Track[];
+      // Removing the copy that is playing would cut the music.
+      if (drop.some(track => track.id === currentTrackIdRef.current)) continue;
+      kept.set(keep.id, mergedDuplicate({ keep, drop }));
+      for (const track of drop) replaced.set(track.id, keep.id);
     }
-    if (dupIds.size === 0) return 0;
-    const removed = await deleteTracksInternal(Array.from(dupIds));
-    addNotification(`${removed} ${removed === 1 ? 'duplicado eliminado' : 'duplicados eliminados'}`, 'success');
-    return removed;
-  }, [deleteTracksInternal]);
+    if (!replaced.size) return 0;
 
-  // --- Limpieza de faltantes: verifica la ruta REPRODUCIBLE (url = copia gestionada) ---
-  // Usa tracksRef (siempre fresco) en vez del closure: evita purgas con datos viejos.
-  // No se mira filePath (el original puede haberse movido sin que importe: la copia sigue).
-  const cleanupMissingLocalFiles = useCallback(async () => {
-    const all = tracksRef.current;
-    const localTracks = all.filter(t => t.source === 'local' && t.url);
-    if (localTracks.length === 0) return { removed: 0 };
+    tracksRef.current = tracksRef.current.map(track => kept.get(track.id) || track);
+    setTracks(tracksRef.current);
+    await Promise.all([...kept.values()].map(track => saveTrackMetadata(track).catch(() => {})));
+    playlistsRef.current = playlistsRef.current.map(list => {
+      const trackIds = replaceTrackIds(list.trackIds, replaced);
+      return trackIds === list.trackIds ? list : { ...list, trackIds };
+    });
+    const nextArtists = artistsRef.current.map(artist => ({
+      ...artist,
+      ...(artist.trackIds ? { trackIds: replaceTrackIds(artist.trackIds, replaced) } : {}),
+    }));
+    if (nextArtists.some((artist, index) => artist.trackIds !== artistsRef.current[index].trackIds)) commitSavedArtists(nextArtists);
+    const counts = { ...playCountsRef.current };
+    for (const [from, to] of replaced) if (counts[from]) counts[to] = (counts[to] || 0) + counts[from];
+    playCountsRef.current = counts;
+    setPlayCounts(counts);
+    return deleteTracksInternal([...replaced.keys()]);
+  }, [commitSavedArtists, deleteTracksInternal]);
 
-    const goneIds = new Set<string>();
-    for (const track of localTracks) {
-      try {
-        const { stat } = await import('@tauri-apps/plugin-fs');
-        await stat(normalizeLocalPath(track.url!));
-      } catch {
-        goneIds.add(track.id);
-      }
-    }
+  // --- Archivos perdidos: solo cuenta el que falta en una carpeta que sí responde ---
+  const findMissingLocalFiles = useCallback(async (): Promise<MissingFiles> => {
+    if (!isTauri()) return { missing: [], unreachable: [] };
+    return findMissingFiles(tracksRef.current, {
+      exists: path => exists(normalizeLocalPath(path)),
+      musicDir: await getMusicDir().catch(() => ''),
+      hasCopy: async id => !!(await getTrackFileFromDB(id)),
+    });
+  }, []);
 
-    if (goneIds.size > 0) {
-      const removed = await deleteTracksInternal(Array.from(goneIds));
-      addNotification(`${removed} ${removed === 1 ? 'canción eliminada (archivo no encontrado)' : 'canciones eliminadas (archivo no encontrado)'}`, 'info');
-      return { removed };
-    }
-
-    return { removed: 0 };
-  }, [deleteTracksInternal]);
+  const removeTracks = deleteTracksInternal;
 
   // --- Alta local con COPIA a la carpeta propia (máxima fiabilidad) ---
   // Cada archivo se lee UNA vez a RAM y con ese mismo buffer se extrae metadata,
@@ -4150,9 +4163,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return { playlistId, name: finalName, count: trackIds.length };
   }, [collectAudioFiles, importLocalZeroCopy]);
 
-  // --- Normaliza y repara biblioteca: metadatos embebidos + consenso Deezer/iTunes/LRCLIB (título, letra, artista y portada) ---
-  const normalizeMusicFilenames = useCallback(async (onlyMissing = false, onProgress?: (done: number, total: number) => void): Promise<number> => {
-    let fixed = 0;
+  // --- Normaliza la biblioteca: título, artista y portada de la grabación publicada; las etiquetas del archivo solo son una pista ---
+  const normalizeMusicFilenames = useCallback(async ({ onlyMissing = false, onProgress, signal }: NormalizeMusicOptions = {}): Promise<MusicNameChange[]> => {
     const allowOnline = !playbackSettingsRef.current.musicOffline;
     const snapshot = onlyMissing
       ? tracksRef.current.filter(track =>
@@ -4161,7 +4173,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           (!track.coverImage && track.coverSource !== 'manual' && !isOfficialSquareCoverUrl(track.coverUrl))
         )
       : [...tracksRef.current];
-    if (!snapshot.length) return 0;
+    if (!snapshot.length) return [];
 
     let musicDir = '';
     if (!onlyMissing && isTauri()) {
@@ -4172,21 +4184,25 @@ export function AppProvider({ children }: { children: ReactNode }) {
     );
 
     const updatedMap = new Map<string, Track>();
+    const confirmed = new Set<string>();
+    const changes: MusicNameChange[] = [];
     const CONCURRENCY = 5;
     let cursor = 0;
     let doneCount = 0;
 
     const worker = async () => {
-      while (cursor < snapshot.length) {
+      while (cursor < snapshot.length && !signal?.aborted) {
         const idx = cursor++;
         const t = snapshot[idx];
         if (!t) continue;
         try {
-          const { patch, changed } = await enrichTrackMetadata(t, {
+          const { patch, changed, official } = await enrichTrackMetadata(t, {
             allowOnline,
             preferOnlineTitle: !onlyMissing,
             deepNormalize: !onlyMissing,
+            signal,
           });
+          if (signal?.aborted) return;
           let next: Track = changed ? { ...t, ...patch } : t;
           let trackFixed = changed;
 
@@ -4216,7 +4232,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
           if (trackFixed) {
             updatedMap.set(next.id, next);
-            fixed++;
+            if (official && !onlyMissing) confirmed.add(next.id);
           }
         } catch { /* non-fatal per track */ }
         doneCount++;
@@ -4233,7 +4249,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       for (const live of tracksRef.current) {
         const repair = updatedMap.get(live.id);
         if (!repair) continue;
-        const preferOfficial = Boolean(
+        const replaceCover = confirmed.has(live.id) && live.coverSource !== 'manual' && !!repair.coverUrl;
+        const preferOfficial = replaceCover || Boolean(
           repair.coverUrl &&
           isOfficialSquareCoverUrl(repair.coverUrl) &&
           !live.coverImage &&
@@ -4242,12 +4259,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
         );
         const next = {
           ...repair,
-          coverImage: live.coverImage || repair.coverImage,
+          coverImage: replaceCover ? repair.coverImage : live.coverImage || repair.coverImage,
           coverUrl: preferOfficial ? repair.coverUrl : (live.coverUrl || repair.coverUrl),
           coverSource: live.coverSource || repair.coverSource,
           lyricsOffsetSeconds: live.lyricsOffsetSeconds ?? repair.lyricsOffsetSeconds,
         };
         updated.set(live.id, next);
+        if (next.title !== live.title || next.artist !== live.artist || next.coverUrl !== live.coverUrl || next.coverImage !== live.coverImage) {
+          changes.push({ id: live.id, before: musicNames(live), after: musicNames(next) });
+        }
         void saveTrackMetadata(next).catch(() => {});
       }
       tracksRef.current = tracksRef.current.map(x => updated.get(x.id) || x);
@@ -4259,8 +4279,21 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }));
       writeMirroredState('tracks_metadata', 'west_tracks_metadata_v1', compact);
     }
-    return fixed;
+    return changes;
   }, []);
+
+  const restoreMusicNames = useCallback(async (changes: MusicNameChange[]) => {
+    for (const { id, before } of changes) {
+      // updateTrack also puts the file name back; it protects covers, so those are restored apart.
+      await updateTrack(id, { title: before.title, artist: before.artist });
+      const live = tracksRef.current.find(track => track.id === id);
+      if (!live) continue;
+      const next = { ...live, ...before };
+      tracksRef.current = tracksRef.current.map(track => (track.id === id ? next : track));
+      setTracks(prev => prev.map(track => (track.id === id ? { ...track, ...before } : track)));
+      await saveTrackMetadata(next).catch(() => {});
+    }
+  }, [updateTrack]);
 
   // Durable disk mirror of track metadata (west-prefs/tracks_metadata.json) so IDs, artists,
   // covers and playlist links survive WebView2/IndexedDB resets across updates and migrations.
@@ -4300,7 +4333,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       return;
     }
     try { localStorage.setItem('west_music_meta_repair_v3', '1'); } catch { /* noop */ }
-    void normalizeMusicFilenames(true).catch(() => {});
+    void normalizeMusicFilenames({ onlyMissing: true }).catch(() => {});
   }, [hydrated, tracks.length, normalizeMusicFilenames]);
 
   // One-time upgrade to replace compilation or YouTube 16:9 covers with official single/studio artwork.
@@ -5887,7 +5920,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     addEvent, updateEvent, deleteEvent,
     addHabit, recordHabitMetric, updateHabit, deleteHabit, setHabits,
     addTrack, updateTrack, deleteTrack, toggleTrackFavorite, importLocalTracks,
-    scanFolderForAudio, checkLocalFileExists, cleanupMissingLocalFiles, importLocalZeroCopy, importFolderAsPlaylist, removeDuplicateTracks, normalizeMusicFilenames,
+    scanFolderForAudio, checkLocalFileExists, findMissingLocalFiles, removeTracks, importLocalZeroCopy, importFolderAsPlaylist, removeDuplicateTracks, normalizeMusicFilenames, restoreMusicNames,
     playTrack, toggleMusicPlayback, setIsPlayingMusic, clearCurrentTrack, setMusicVolume: setMusicVolumeCb, setMusicProgress: setMusicProgressCb, setMusicProgressRaw: setMusicProgress,
     setShuffleMode, setRepeatMode, setMusicQueue, addToUpNext, removeFromUpNext, reorderUpNext, clearUpNext, resetMusicCycle, setQueueSource:setQueueSourcePersisted, clearAllMusicData,
     exportMusicLibrary, importMusicLibrary,

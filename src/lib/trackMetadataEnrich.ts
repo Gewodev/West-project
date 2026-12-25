@@ -5,6 +5,10 @@ import { musicText } from './musicSearch';
 import { toDisplayName } from './musicDb';
 import { creditedArtist } from './artistIdentity';
 import { cleanMusicDisplayText } from './textSanitize';
+import { findOfficialIdentity, type IdentityClue } from './officialIdentity';
+import { offlineCover } from './offlineCover';
+import { compareWithPublished } from './recordingAudio';
+import { youtubeVideoId } from './youtubeRecording';
 
 const UNKNOWN_ARTIST_RE = /^(?:|artista desconocido|unknown artist|unknown|desconocido|sin artista|various artists?|varios artistas?|youtube|music|música|audio|local)$/i;
 const AUDIO_EXTENSION = /\.(?:mp3|flac|m4a|wav|ogg|opus|aac|webm|wma|mp4|aiff|ape)$/i;
@@ -697,7 +701,7 @@ export async function lookupTrackMetadataOnline(
   };
 }
 
-const ARTWORK_CACHE_KEY = 'west_official_artwork_cache_v6';
+const ARTWORK_CACHE_KEY = 'west_official_artwork_cache_v7';
 
 function isCompilationArtwork(
   album: unknown,
@@ -850,6 +854,14 @@ export async function resolveOfficialArtwork(
         } catch { /* fallback to Deezer / iTunes */ }
       }
 
+      const released = validA
+        ? await findOfficialIdentity({ duration, clues: [{ title: cleanT, artist: validA }] }, AbortSignal.timeout(9000)).catch(() => null)
+        : null;
+      if (released?.cover) {
+        artworkMemCache.set(cacheKey, released.cover);
+        persistArtworkCacheEntry(cacheKey, released.cover);
+        return released.cover;
+      }
       const hit = await lookupTrackMetadataOnline(cleanT, validA, duration, undefined, {
         artworkOnly: true,
         deep: Boolean(options?.bypassCache),
@@ -876,7 +888,7 @@ export async function resolveOfficialArtwork(
 export async function enrichTrackMetadata(
   track: Track,
   options?: { allowOnline?: boolean; preferOnlineTitle?: boolean; deepNormalize?: boolean; signal?: AbortSignal }
-): Promise<{ patch: Partial<Track>; changed: boolean }> {
+): Promise<{ patch: Partial<Track>; changed: boolean; official?: 'source' | 'name' | 'sound' }> {
   const allowOnline = options?.allowOnline !== false;
   const preferOnlineTitle = options?.preferOnlineTitle === true;
   const deepNormalize = options?.deepNormalize === true;
@@ -885,10 +897,10 @@ export async function enrichTrackMetadata(
   let coverImage = track.coverImage;
   let coverUrl = track.coverUrl;
   let duration = Number(track.duration) || 0;
-  let embeddedArtistFound = false;
+  let tagged: IdentityClue | undefined;
   let existingLyrics: string | undefined;
 
-  // 1. Read embedded ID3/MP4/FLAC tags (and embedded lyrics) from local file FIRST so real tags beat guesses
+  // 1. Read the file's own tags. They are a hint: whoever uploaded the file may have written them.
   const needsTags =
     isUnknownArtist(artist) ||
     isJunkUploaderArtist(artist) ||
@@ -901,9 +913,8 @@ export async function enrichTrackMetadata(
       const { extractAudioMetadata } = await import('./audioMetadata');
       const meta = await extractAudioMetadata(localPath);
       const tagArtist = cleanArtistName(meta.artist);
-      if (tagArtist && !isJunkUploaderArtist(tagArtist)) {
-        artist = tagArtist;
-        embeddedArtistFound = true;
+      if (meta.title || tagArtist) {
+        tagged = { title: meta.title || title, artist: tagArtist && !isJunkUploaderArtist(tagArtist) ? tagArtist : undefined };
       }
       if (meta.title && (!title || title.length < 3 || /\.(mp3|m4a|flac|wav|ogg)$/i.test(track.title))) {
         title = cleanMetadataTitle(meta.title) || title;
@@ -931,8 +942,47 @@ export async function enrichTrackMetadata(
     } catch { /* ignore */ }
   }
 
-  // 2. Extract real artist/title from YouTube title+channel or local filename when still missing/uploader-polluted
-  if (!embeddedArtistFound) {
+  // 2. The released recording says what the song is called and who made it
+  if (allowOnline && track.source !== 'audius' && (deepNormalize || isJunkUploaderArtist(artist))) {
+    const fileName = localPath || track.audioFile || '';
+    const official = await findOfficialIdentity(
+      {
+        videoId: youtubeVideoId(track),
+        duration,
+        clues: [
+          { title: track.title, artist: isJunkUploaderArtist(artist) ? undefined : artist },
+          ...(tagged ? [tagged] : []),
+          ...(fileName ? [{ title: audioFileStem(fileName) }] : []),
+        ],
+        sameSound: async videoId => (await compareWithPublished(track, videoId, options?.signal ?? AbortSignal.timeout(45000))) !== null,
+      },
+      options?.signal ?? AbortSignal.timeout(45000)
+    ).catch(() => null);
+    if (official) {
+      const patch: Partial<Track> = {};
+      if (official.title !== track.title) patch.title = official.title;
+      if (official.artist !== track.artist) patch.artist = official.artist;
+      if (official.artistIds.length && official.artistIds.join() !== track.artistCatalogIds?.join()) patch.artistCatalogIds = official.artistIds;
+      if (duration <= 0 && official.duration) patch.duration = official.duration;
+      else if (duration !== track.duration) patch.duration = duration;
+      if (track.coverSource !== 'manual' && official.cover) {
+        if (coverUrl !== official.cover && (deepNormalize || !isOfficialSquareCoverUrl(coverUrl))) patch.coverUrl = official.cover;
+        // A picture stored in the file stays until the released one is safely stored in its place.
+        if (deepNormalize && coverImage && patch.coverUrl) {
+          const stored = await offlineCover(official.cover, options?.signal);
+          if (stored) patch.coverImage = stored;
+        }
+      }
+      if (coverImage && !patch.coverImage && coverImage !== track.coverImage) patch.coverImage = coverImage;
+      const names = patch.title !== undefined || patch.artist !== undefined || patch.coverUrl !== undefined || patch.coverImage !== undefined;
+      return { patch, changed: names || patch.duration !== undefined || patch.artistCatalogIds !== undefined, official: official.proof };
+    }
+  }
+
+  // 3. Not released, or no connection: tidy up what we were told
+  if (tagged?.artist && isJunkUploaderArtist(artist)) {
+    artist = tagged.artist;
+  } else {
     const isYtSource = track.source === 'youtube' || /^ytm?:/i.test(track.catalogId || '');
     if (isYtSource) {
       const parsedYt = extractArtistAndTitleFromYouTube(title, artist);
@@ -956,7 +1006,7 @@ export async function enrichTrackMetadata(
     }
   }
 
-  // 3. Multi-provider catalog + LRCLIB lookup when artist is missing/wrong, official cover missing, or deepNormalize
+  // 4. Multi-provider catalog + LRCLIB lookup when artist is missing/wrong, official cover missing, or deepNormalize
   const needsOfficialCover = !coverImage && track.coverSource !== 'manual' && !isOfficialSquareCoverUrl(coverUrl);
   const artistMissingOrJunk = isJunkUploaderArtist(artist);
   if (allowOnline && (artistMissingOrJunk || needsOfficialCover || deepNormalize)) {

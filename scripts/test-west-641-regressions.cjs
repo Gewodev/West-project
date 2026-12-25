@@ -45,7 +45,7 @@ async function main() {
       const { default: LyricsPanel } = await import('/src/components/music/LyricsPanel.tsx');
       const { default: ProfileUsage } = await import('/src/components/ui/ProfileUsage.tsx');
       const { default: AnalyticsDrawer } = await import('/src/components/ui/AnalyticsDrawer.tsx');
-      const { default: SymbioteAuraBackground } = await import('/src/components/music/SymbioteAuraBackground.tsx');
+      const { default: CoverBackdrop } = await import('/src/components/music/CoverBackdrop.tsx');
       const { default: GlobalPlayer } = await import('/src/components/GlobalPlayer.tsx');
       const { default: TrackArtworkDialog } = await import('/src/components/music/TrackArtworkDialog.tsx');
       const { default: MusicListeningRoom } = await import('/src/components/music/MusicListeningRoom.tsx');
@@ -99,12 +99,18 @@ async function main() {
         return h(AnalyticsDrawer, { isOpen: true, onClose: () => {}, studySessions, tasks: [] });
       }
       function Aura() {
-        return h(SymbioteAuraBackground, { isPlaying: true, visible: true, colors: ['#6688bb', '#473066'] });
+        const cover = document.createElement('canvas');
+        cover.width = cover.height = 40;
+        const paint = cover.getContext('2d');
+        paint.fillStyle = '#c02020'; paint.fillRect(0, 0, 40, 40);
+        paint.fillStyle = '#2040c0'; paint.fillRect(20, 0, 20, 40);
+        return h(CoverBackdrop, { cover: cover.toDataURL(), moving: true });
       }
       function CanvasClip() {
         return h(MusicRoomCanvasClip, {
           clip: { kind: 'clip', url: window.qaVideo, loopStart: 0, loopDuration: 6 },
           playing: true,
+          videoRef: window.qaClipRef ||= { current: null },
           onFramePalette: (url, palette) => { window.qaClipPalettes.push({ url, palette }); },
           onFallback: () => { window.qaVideoFallback = true; },
         });
@@ -256,14 +262,16 @@ async function main() {
     assert.equal(await scatter.locator('[data-analytics-point]').count(), 1);
 
     await page.evaluate(() => window.renderFixture('aura'));
-    const aura = page.locator('.symbiote-aura-stage');
-    await aura.waitFor({state:'attached'});
-    await page.setViewportSize({ width: 1366, height: 720 });
-    await page.setViewportSize({ width: 780, height: 580 });
-    await page.waitForFunction(() => new Promise(resolve => setTimeout(() => resolve(true), 380)));
-    assert.equal(await aura.locator('canvas, img').count(), 0);
-    assert.match(await aura.evaluate(element => getComputedStyle(element).backgroundImage), /radial-gradient/);
-    assert.equal(await aura.evaluate(element => element.style.getPropertyValue('--aura-primary')), '#6688bb');
+    // The room shows the cover itself, blurred: its red side stays left and its blue side right.
+    const backdrop = page.locator('.msc-backdrop-layer canvas');
+    await backdrop.waitFor({ state: 'attached' });
+    const sides = await backdrop.evaluate(canvas => {
+      const paint = canvas.getContext('2d');
+      return [0.1, 0.5, 0.9].map(x => [...paint.getImageData(Math.round(canvas.width * x), canvas.height >> 1, 1, 1).data]);
+    });
+    assert.ok(sides[0][0] > 150 && sides[0][2] < 80, 'left side keeps the red of the cover');
+    assert.ok(sides[2][2] > 150 && sides[2][0] < 80, 'right side keeps the blue of the cover');
+    assert.ok(sides[1][0] > 60 && sides[1][2] > 60, 'the edge between both is blurred');
 
     // A three-frame, 64×36 VP8 clip of a solid red color.
     const redClip = 'GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAJEEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHWTbuMU6uEElTDZ1OsggEyTbuMU6uEHFO7a1OsggIu7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmsCrXsYMPQkBNgIxMYXZmNjMuMS4xMDFXQYxMYXZmNjMuMS4xMDFEiYhAf0AAAAAAABZUrmvXrgEAAAAAAABO14EBc8WIV0dL0PeODgicgQAitZyDdW5kiIEAhoVWX1ZQOIOBASPjg4QJ7yGq4JCwgUC6gSSagQJVsIRVuYEBVe6BAOwBAAAAAAAAAgAAElTDZ/pzc59jwIBnyJlFo4dFTkNPREVSRIeMTGF2ZjYzLjEuMTAxc3PVY8CLY8WIV0dL0PeODghnyKBFo4dFTkNPREVSRIeTTGF2YzYzLjEuMTAxIGxpYnZweGfIoUWjiERVUkFUSU9ORIeTMDA6MDA6MDAuNTAwMDAwMDAwAB9DtnX454EAo8OBAACAUAMAnQEqQAAkAABHCIWFiIWEiAICAnWqA/gCBwjVZ5mPN9IA/vp5X/9/qvf1Xv6r/dp/+6BP3QJ+6BP/c2gAo5aBAKcA0QEABRCsABgAGFgv9AAIjAAAo5aBAU0A0QEABRCsABgAGFgv9AAIjAAAHFO7a5G7j7OBALeK94EB8YIBsfCBAw==';
@@ -367,7 +375,7 @@ async function main() {
         !state.playlists.some(list => list.trackIds.includes('qa-track')) && state.currentTrackId === null;
     });
     assert.deepEqual(errors, []);
-    console.log(`Pizarra: ${idleRenders} renders en reposo y ${writesDuringDrag} escrituras durante el arrastre. Fondo de paleta sin canvas. Ajustes, selectores, atajos, gráficas, letras y voz verificados.`);
+    console.log(`Pizarra: ${idleRenders} renders en reposo y ${writesDuringDrag} escrituras durante el arrastre. Fondo con la portada difuminada. Ajustes, selectores, atajos, gráficas, letras y voz verificados.`);
   } finally {
     await browser.close();
   }

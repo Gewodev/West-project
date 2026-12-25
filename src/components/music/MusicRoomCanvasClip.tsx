@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type RefObject } from 'react';
 import { convertFileSrc, isTauri } from '@tauri-apps/api/core';
 import type { CanvasClipResult } from '../../lib/canvasClip';
 import { measureLetterboxFraction, paletteFromPixels } from '../../lib/imagePalette';
@@ -13,6 +13,7 @@ export default function MusicRoomCanvasClip({
   onStageClick,
   onStageContextMenu,
   onFallback,
+  videoRef,
 }: {
   clip: Extract<CanvasClipResult, { kind: 'clip' }>;
   coverUrl?: string;
@@ -22,9 +23,10 @@ export default function MusicRoomCanvasClip({
   onStageClick?: () => void;
   onStageContextMenu?: (e: MouseEvent) => void;
   onFallback: () => void;
+  /** Shared with the background, which takes its light from the clip. */
+  videoRef: RefObject<HTMLVideoElement | null>;
 }) {
   const { tier } = usePerformanceProfile();
-  const videoRef = useRef<HTMLVideoElement>(null);
   const [ready, setReady] = useState(false);
   const [detectedScale, setDetectedScale] = useState(1);
   const failedRef = useRef(false);

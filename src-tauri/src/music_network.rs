@@ -27,7 +27,7 @@ fn catalog_target(value:&str)->Result<reqwest::Url,String>{
         "api.lyrics.ovh"=>url.path().starts_with("/v1/")&&url.path().split('/').count()==4,
         "api.song.link"=>url.path()=="/v1-alpha.1/links",
         "musicbrainz.org"=>url.path().starts_with("/ws/2/"),
-        "translate.googleapis.com"=>url.path()=="/translate_a/single",
+        "translate.googleapis.com"=>matches!(url.path(),"/translate_a/single"|"/translate_a/t"),
         "api.mymemory.translated.net"=>url.path()=="/get",
         _=>false,
     };

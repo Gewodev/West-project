@@ -5,7 +5,7 @@ import { useAppSlice } from '../../store/AppContext';
 import { useDialogFocus } from '../../hooks/useDialogFocus';
 import MusicPlaylistPicker from './MusicPlaylistPicker';
 import SongArtwork from './SongArtwork';
-import { isJunkUploaderArtist, isUnknownArtist, lookupTrackMetadataOnline, splitArtistTitle } from '../../lib/trackMetadataEnrich';
+import { isJunkUploaderArtist, isUnknownArtist, enrichTrackMetadata, splitArtistTitle } from '../../lib/trackMetadataEnrich';
 import toast from 'react-hot-toast';
 
 export default function MusicTrackDialog({ trackId, onClose }: { trackId: string; onClose: () => void }) {
@@ -77,19 +77,24 @@ export default function MusicTrackDialog({ trackId, onClose }: { trackId: string
     }
     setDetecting(true);
     try {
-      const hit = await lookupTrackMetadataOnline(queryTitle, queryArtist, track.duration, undefined, { deep: true });
-      if (!hit) {
-        toast('No se encontraron metadatos exactos para esta canción.');
+      const { patch, official } = await enrichTrackMetadata(
+        { ...track, title: queryTitle, artist: queryArtist, coverSource: undefined },
+        { preferOnlineTitle: true, deepNormalize: true }
+      );
+      const nextTitle = patch.title || queryTitle;
+      const nextArtist = patch.artist || queryArtist;
+      if (!official && !patch.title && !patch.artist && !patch.coverUrl) {
+        toast('No se encontró la grabación original de esta canción.');
         return;
       }
-      if (hit.title) setTitle(hit.title);
-      if (hit.artist) setArtist(hit.artist);
-      if (hit.coverUrl) {
-        setDraftCoverImage(undefined);
-        setDraftCoverUrl(hit.coverUrl);
+      setTitle(nextTitle);
+      setArtist(nextArtist);
+      if (patch.coverUrl) {
+        setDraftCoverImage(patch.coverImage);
+        setDraftCoverUrl(patch.coverUrl);
         setCoverChanged(true);
       }
-      toast.success(`Detectado vía ${hit.source}: ${hit.artist} — ${hit.title}`);
+      toast.success(`${nextTitle}, de ${nextArtist}`);
     } catch {
       toast.error('No se pudo consultar el catálogo en línea.');
     } finally {

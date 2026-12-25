@@ -1,4 +1,5 @@
 import {canPlayTrack} from './musicAvailability';
+import {primaryArtist} from './recordingMatch';
 import type {Track} from '../store/AppContext';
 
 const RECENT_MEMORY_KEY = 'west_music_recent_memory_v1';
@@ -65,8 +66,9 @@ export function randomMusicQueue(ids: string[], excluded: Iterable<string>, rand
  return fisherYates([...new Set(ids)].filter(id => !seen.has(id)), random);
 }
 
+/** Collaborations count as their main artist. */
 function artistKey(track?:Track|null):string{
- return (track?.artist||'').trim().toLocaleLowerCase();
+ return primaryArtist(track?.artist||'').trim().toLocaleLowerCase();
 }
 
 /**
@@ -74,7 +76,7 @@ function artistKey(track?:Track|null):string{
  * 1. Exhausts all unseen tracks in the current cycle before allowing any repeat.
  * 2. Protects against rapid repeats across cycle boundaries and app restarts using persistent recency memory.
  * 3. Balances discovery (fresher/less-recently played tracks first) with organic randomness.
- * 4. Enforces multi-slot artist cooldown so the same artist doesn't clump back-to-back.
+ * 4. Spreads each artist evenly over the queue, so none of them clumps.
  */
 export function libraryRadioOrder(
  tracks:Track[],
@@ -147,47 +149,53 @@ export function libraryRadioOrder(
   .slice()
   .sort((a,b)=>(recencyRank.get(b.id)??0)-(recencyRank.get(a.id)??0));
 
- const pool=[...scoreTier(coldPool),...scoreTier(warmPool)];
- const artistBuckets=new Map<string,{tracks:Track[];next:number}>();
- for(const item of pool){
-  const key=artistKey(item)||`__solo_${item.id}`;
-  const bucket=artistBuckets.get(key);
-  if(bucket)bucket.tracks.push(item);
-  else artistBuckets.set(key,{tracks:[item],next:0});
- }
+ // The artists heard last, so the queue does not open with one of them.
+ const byId=new Map(tracks.map(t=>[t.id,t]));
+ const lastArtists=[...recencyRank.keys()].slice(0,3).map(id=>artistKey(byId.get(id))).filter(Boolean);
+ const spread=spreadArtists(
+  [...spreadArtists(scoreTier(coldPool),random),...spreadArtists(scoreTier(warmPool),random)],
+  lastArtists
+ );
+ return [...spread,...orderedCooldown].map(track=>track.id);
+}
 
- const uniqueArtists=artistBuckets.size;
- const artistWindow=Math.min(4,Math.max(1,uniqueArtists-1));
- const artistsById=new Map(tracks.map(t=>[t.id,artistKey(t)]));
- const recentArtists=[...new Set([...recencyRank.keys()].map(id=>artistsById.get(id)).filter((key):key is string=>!!key))].slice(0,artistWindow).reverse();
-
- const result:string[]=[];
- while(artistBuckets.size){
-  let chosenKey='';
-  let bestRank=Infinity;
-  for(const ak of artistBuckets.keys()){
-   const recentPos=recentArtists.lastIndexOf(ak);
-   if(recentPos===-1){
-    // Not recently played — preserve original freshness ordering (first encountered bucket wins)
-    chosenKey=ak;
-    break;
-   }
-   // Otherwise prefer the artist played longest ago
-   if(recentPos<bestRank){
-    bestRank=recentPos;
-    chosenKey=ak;
-   }
+/**
+ * Places each artist's songs at even distances over the whole queue, however many
+ * they have. Taking artists in turns would leave the biggest one in a clump at the end.
+ */
+function spreadArtists(tier:Track[],random:()=>number):Track[];
+function spreadArtists(queue:Track[],recent:string[]):Track[];
+function spreadArtists(list:Track[],how:(()=>number)|string[]):Track[]{
+ if(typeof how==='function'){
+  const groups=new Map<string,Track[]>();
+  for(const track of list){
+   const key=artistKey(track)||`__solo_${track.id}`;
+   const group=groups.get(key);
+   if(group)group.push(track);else groups.set(key,[track]);
   }
-  if(!chosenKey)break;
-  const bucket=artistBuckets.get(chosenKey)!;
-  const picked=bucket.tracks[bucket.next++];
-  result.push(picked.id);
-  artistBuckets.delete(chosenKey);
-  if(bucket.next<bucket.tracks.length)artistBuckets.set(chosenKey,bucket);
-  recentArtists.push(chosenKey);
-  if(recentArtists.length>artistWindow)recentArtists.shift();
+  const rank=new Map(list.map((track,index)=>[track,index/list.length]));
+  return [...groups.values()]
+   .flatMap(group=>{
+    // The start of each artist leans a little towards the preferred songs.
+    const offset=how()*.8+(rank.get(group[0])||0)*.2;
+    return group.map((track,index)=>({track,at:(index+offset+(how()-.5)*.3)/group.length}));
+   })
+   .sort((a,b)=>a.at-b.at)
+   .map(entry=>entry.track);
  }
- return [...result,...orderedCooldown.map(track=>track.id)];
+ // Where two songs of one artist still touch, bring a nearby different one between them.
+ const queue=list.slice();
+ const before=how.slice();
+ for(let i=0;i<queue.length;i++){
+  const taken=i?[artistKey(queue[i-1])]:before;
+  if(!artistKey(queue[i])||!taken.includes(artistKey(queue[i])))continue;
+  for(let k=i+1;k<Math.min(queue.length,i+7);k++){
+   if(taken.includes(artistKey(queue[k])))continue;
+   queue.splice(i,0,...queue.splice(k,1));
+   break;
+  }
+ }
+ return queue;
 }
 
 export function sequentialUnseenOrder(poolIds:string[],currentId:string|null,cyclePlayed:string[]=[]):string[]{

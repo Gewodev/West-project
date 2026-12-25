@@ -875,6 +875,58 @@ pub async fn resolve_audio_stream_info(
     Ok(res)
 }
 
+const COMPARISON_CHUNK: u64 = 1024 * 1024;
+const COMPARISON_LIMIT: usize = 6 * 1024 * 1024;
+
+fn is_media_host(url: &reqwest::Url) -> bool {
+    url.scheme() == "https" && url.host_str().is_some_and(|host| host.ends_with(".googlevideo.com"))
+}
+
+/// Lowest-bitrate audio of a public recording, kept in memory only to compare its timing with
+/// the cut that is playing. Lyrics published for one cut can then be placed on the other.
+pub async fn fetch_comparison_audio(
+    video_id: &str,
+    proxy_mode: Option<&str>,
+    proxy_url: Option<&str>,
+) -> Result<Vec<u8>, String> {
+    if !is_valid_id(video_id) {
+        return Err("Identificador de canción no válido".into());
+    }
+    let page = format!("https://music.youtube.com/watch?v={video_id}");
+    let info = resolve_audio_stream_info(&page, proxy_mode, proxy_url, false, Some("saver")).await?;
+    let url = reqwest::Url::parse(&info.url).map_err(|_| "Audio de comparación no válido")?;
+    if !is_media_host(&url) {
+        return Err("Audio de comparación no disponible".into());
+    }
+    let client = build_client(proxy_mode, proxy_url)?;
+    let mut bytes: Vec<u8> = Vec::new();
+    // Without ranges the server slows the transfer down to playback speed.
+    loop {
+        let start = bytes.len() as u64;
+        let response = client
+            .get(url.clone())
+            .header(reqwest::header::RANGE, format!("bytes={start}-{}", start + COMPARISON_CHUNK - 1))
+            .send()
+            .await
+            .map_err(|_| "No se pudo leer el audio de comparación")?;
+        if response.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE && start > 0 {
+            break;
+        }
+        if response.status() != reqwest::StatusCode::PARTIAL_CONTENT || !is_media_host(response.url()) {
+            return Err("No se pudo leer el audio de comparación".into());
+        }
+        let part = response.bytes().await.map_err(|_| "Se interrumpió el audio de comparación")?;
+        bytes.extend_from_slice(&part);
+        if bytes.len() > COMPARISON_LIMIT {
+            return Err("La grabación es demasiado larga para compararla".into());
+        }
+        if (part.len() as u64) < COMPARISON_CHUNK {
+            break;
+        }
+    }
+    Ok(bytes)
+}
+
 /// Resolve a direct playable HTTPS audio stream URL via YouTube InnerTube (`VISIONOS` + `ANDROID_VR`).
 #[cfg(test)]
 pub async fn resolve_audio_stream(
@@ -1322,6 +1374,15 @@ mod tests {
         });
         // Fluid ("balanced") mode rejects software VP9 when hardware H.264 is absent
         assert_eq!(select_best_canvas_video_with_quality(&vp9_720_only, "balanced"), None);
+    }
+
+    #[test]
+    fn comparison_audio_only_reads_media_hosts() {
+        let allowed = |url: &str| is_media_host(&reqwest::Url::parse(url).unwrap());
+        assert!(allowed("https://rr1---sn-abc.googlevideo.com/videoplayback?itag=139"));
+        assert!(!allowed("http://rr1---sn-abc.googlevideo.com/videoplayback"));
+        assert!(!allowed("https://googlevideo.com.evil.test/videoplayback"));
+        assert!(!allowed("https://127.0.0.1/videoplayback"));
     }
 
     #[ignore = "Requires live YouTube network"]

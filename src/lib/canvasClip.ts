@@ -2,9 +2,10 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { getCanvasQuality } from './audioQualityState';
 import { getPerformanceTier } from './performanceProfile';
 import { catalogFetch, musicConnection } from './musicNetwork';
-import { cleanMusicQuery, musicText } from './musicSearch';
-import { cleanArtistName } from './trackMetadataEnrich';
-import { findOfficialMusicVideos } from './youtubeMusic';
+import { cleanMusicQuery } from './musicSearch';
+import { recordingMatch, withoutArtist } from './recordingMatch';
+import { cleanArtistName, isJunkUploaderArtist } from './trackMetadataEnrich';
+import { findOfficialVideos, recordingById, youtubeIsResting } from './youtubeRecording';
 
 export type CanvasClipResult =
   | {
@@ -50,7 +51,14 @@ export function getCachedCanvasClip(args: ResolveCanvasArgs): CanvasClipResult |
   return clipCache.get(makeKey(args)) || null;
 }
 
+/** Direct links expire; the next request looks for a fresh one. */
+export function forgetCanvasClip(args: ResolveCanvasArgs): void {
+  clipCache.delete(makeKey(args));
+}
+
 function storeCache(key: string, value: CanvasClipResult): CanvasClipResult {
+  // "No video" is only an answer when YouTube could be asked.
+  if (value.kind === 'none' && youtubeIsResting()) return value;
   if (clipCache.size >= 100) {
     const oldest = clipCache.keys().next().value;
     if (oldest) clipCache.delete(oldest);
@@ -58,24 +66,6 @@ function storeCache(key: string, value: CanvasClipResult): CanvasClipResult {
   clipCache.set(key, value);
   return value;
 }
-
-function tokenOverlap(a: string, b: string): number {
-  const normA = musicText(a);
-  const normB = musicText(b);
-  if (!normA || !normB) return 0;
-  if (normA === normB) return 1;
-  if (normA.includes(normB) || normB.includes(normA)) {
-    return 0.72 + (Math.min(normA.length, normB.length) / Math.max(normA.length, normB.length)) * 0.28;
-  }
-  const sa = new Set(normA.split(' ').filter(Boolean));
-  const sb = new Set(normB.split(' ').filter(Boolean));
-  if (!sa.size || !sb.size) return 0;
-  let shared = 0;
-  for (const tok of sa) if (sb.has(tok)) shared++;
-  return shared / Math.min(sa.size, sb.size);
-}
-
-const EXCLUDE_MV_VARIANTS = ['karaoke', 'live', 'en vivo', 'concert', 'concierto', 'acoustic', 'acustico', 'remix', 'teaser', 'trailer', 'behind the scenes'];
 
 async function searchItunesMusicVideoPreview(
   title: string,
@@ -85,7 +75,7 @@ async function searchItunesMusicVideoPreview(
 ): Promise<{ url: string; artworkUrl?: string; width: number; height: number } | null> {
   const cleanT = cleanMusicQuery(title);
   const cleanA = cleanArtistName(artist);
-  if (!cleanT) return null;
+  if (!cleanT || !cleanA) return null;
   const term = [cleanT, cleanA].filter(Boolean).join(' ').slice(0, 140);
   try {
     const sig = signal ? AbortSignal.any([signal, AbortSignal.timeout(4800)]) : AbortSignal.timeout(4800);
@@ -101,26 +91,20 @@ async function searchItunesMusicVideoPreview(
     if (!res.ok) return null;
     const json = await res.json();
     const rows = Array.isArray(json?.results) ? json.results : [];
-    const queryLower = musicText(`${title} ${artist}`);
     let bestHit: { url: string; artworkUrl?: string; width: number; height: number } | null = null;
     let bestScore = 0;
     for (const row of rows) {
       const preview = typeof row?.previewUrl === 'string' ? row.previewUrl.trim() : '';
       if (!preview || !/^https:\/\/.+\.(?:m4v|mp4)(?:\?|$)/i.test(preview)) continue;
-      const candTitle = String(row?.trackName || '').trim();
-      const candArtist = String(row?.artistName || '').trim();
-      if (!candTitle || !candArtist) continue;
-      const candLower = musicText(candTitle);
-      if (EXCLUDE_MV_VARIANTS.some(v => candLower.includes(v) && !queryLower.includes(v))) continue;
-      const tSim = tokenOverlap(cleanT, cleanMusicQuery(candTitle));
-      const aSim = cleanA ? tokenOverlap(cleanA, cleanArtistName(candArtist)) : 0.7;
-      if (tSim < 0.72 || (cleanA && aSim < 0.6)) continue;
-      const candDur = Number(row?.trackTimeMillis || 0) / 1000;
-      if (candDur > 15 && duration && duration > 15 && Math.abs(candDur - duration) > 55) continue;
+      const candidate = { title: String(row?.trackName || ''), artist: String(row?.artistName || '') };
+      const match = candidate.title && candidate.artist ? recordingMatch({ title, artist }, candidate) : 0;
+      if (!match) continue;
+      const length = Number(row?.trackTimeMillis || 0) / 1000;
+      if (length > 15 && duration && (length - duration < -45 || length - duration > 150)) continue;
       const is1080 = /(?:1920w|1080p|h264lc)/i.test(preview);
       const is720 = /(?:1280w|720p)/i.test(preview);
       const hdBonus = is1080 ? 18 : is720 ? 10 : 0;
-      const score = tSim * 60 + aSim * 40 + hdBonus;
+      const score = match * 100 + hdBonus;
       if (score > bestScore) {
         bestScore = score;
         bestHit = {
@@ -138,6 +122,17 @@ async function searchItunesMusicVideoPreview(
   }
 }
 
+/** The song's own video first; then its official ones. Nothing is better than another song's video. */
+async function officialVideoIds(args: ResolveCanvasArgs): Promise<string[]> {
+  const signal = args.signal ? AbortSignal.any([args.signal, AbortSignal.timeout(12000)]) : AbortSignal.timeout(12000);
+  const own = args.directVideoId ? await recordingById(args.directVideoId, signal).catch(() => null) : null;
+  const named = own && own.kind !== 'upload' && own.artists.length
+    ? { title: withoutArtist(own.title, own.artists.map(artist => artist.name)), artist: own.artists.map(artist => artist.name).join(', ') }
+    : { title: args.title, artist: isJunkUploaderArtist(args.artist) ? '' : cleanArtistName(args.artist) };
+  const videos = named.artist ? await findOfficialVideos({ ...named, duration: args.duration }, signal).catch(() => []) : [];
+  return [...new Set([...(own?.kind === 'video' ? [own.id] : []), ...videos.map(video => video.id)])];
+}
+
 export async function resolveTrackCanvasClip(args: ResolveCanvasArgs): Promise<CanvasClipResult> {
   const key = makeKey(args);
   const hit = clipCache.get(key);
@@ -149,12 +144,7 @@ export async function resolveTrackCanvasClip(args: ResolveCanvasArgs): Promise<C
 
   const [itunesSettled, omvSettled] = await Promise.allSettled([
     searchItunesMusicVideoPreview(args.title, args.artist, args.duration, args.signal),
-    findOfficialMusicVideos(
-      args.title,
-      args.artist,
-      args.duration,
-      args.signal
-    ),
+    officialVideoIds(args),
   ]);
   if (args.signal?.aborted) throw new DOMException('Cancelado', 'AbortError');
 

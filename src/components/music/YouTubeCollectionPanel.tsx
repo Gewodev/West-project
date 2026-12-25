@@ -34,6 +34,8 @@ import {
 import { SmoothArtworkImage } from './SongArtwork';
 import CatalogSongArtwork from './CatalogSongArtwork';
 import { YouTubeMusicMark } from './YouTubeAccountSettings';
+import OfflineButton from './OfflineButton';
+import type { OfflineSong } from '../../lib/offlineMusic';
 
 type YouTubeTab = 'favorites' | 'lists' | 'artists' | 'discover';
 
@@ -183,6 +185,11 @@ function songToYouTubeItem(song: MusicSong): YouTubeItem {
   };
 }
 
+const offlineSong = (item: YouTubeItem): OfflineSong => {
+  const { title, artist } = parseYouTubeTrackMeta(item);
+  return { id: item.id, title, artist, cover: item.thumbnail || undefined, duration: item.duration };
+};
+
 function fmtDur(seconds?: number): string {
   if (!seconds || seconds <= 0) return '';
   const m = Math.floor(seconds / 60);
@@ -283,8 +290,10 @@ function ExploreCarousel({
   );
 }
 
-export default function YouTubeCollectionPanel({ view: initialView, onSettings }: {
+export default function YouTubeCollectionPanel({ view: initialView, onSettings, locked }: {
   view?: YouTubePageView; onSettings: () => void;
+  /** Shows only the given section, as when Favoritas embeds the liked songs. */
+  locked?: boolean;
 }) {
   const account = useWestAccount();
   const isLinked = Boolean(account.youtubeLinked || account.youtubeReady);
@@ -329,15 +338,17 @@ export default function YouTubeCollectionPanel({ view: initialView, onSettings }
   });
 
   useEffect(() => {
+    if (locked) return;
     try { localStorage.setItem(YT_ACTIVE_TAB_KEY, tab); } catch { /* ignore */ }
-  }, [tab]);
+  }, [tab, locked]);
 
   useEffect(() => {
+    if (locked) return;
     try {
       if (tab === 'lists' && list) sessionStorage.setItem(YT_ACTIVE_LIST_KEY, JSON.stringify(list));
       else sessionStorage.removeItem(YT_ACTIVE_LIST_KEY);
     } catch { /* ignore */ }
-  }, [tab, list]);
+  }, [tab, list, locked]);
   const [page, setPage] = useState<string | undefined>();
   const [musicOnly, setMusicOnly] = useState<boolean | undefined>();
   const [loading, setLoading] = useState(false);
@@ -348,7 +359,8 @@ export default function YouTubeCollectionPanel({ view: initialView, onSettings }
   const [attempt, setAttempt] = useState(0);
 
   // Personalized YouTube Music Explore state (Para ti + Porque escuchas a... + Moods)
-  const [exploreRotation, setExploreRotation] = useState(0);
+  const [exploreRotation, setExploreRotation] = useState(() => readExploreCache()?.rotation || 0);
+  const servedAttempt = useRef(0);
   const [exploreFeed, setExploreFeed] = useState<PersonalizedExploreFeed | null>(() => readExploreCache());
   const [exploreAlbum, setExploreAlbum] = useState<YtmExploreAlbum | null>(null);
   const [exploreAlbumSongs, setExploreAlbumSongs] = useState<MusicSong[]>([]);
@@ -389,6 +401,15 @@ export default function YouTubeCollectionPanel({ view: initialView, onSettings }
   // Personalized Explorar feed loader when tab === 'discover' && !list && !search.trim()
   useEffect(() => {
     if (tab !== 'discover' || list || search.trim() || !isLinked || settings.musicOffline) return;
+    // A feed under an hour old is shown as it is: nothing is asked again until "Actualizar".
+    const fresh = readExploreCache();
+    if (attempt === servedAttempt.current && fresh && fresh.rotation === exploreRotation) {
+      setExploreFeed(fresh);
+      setLoading(false);
+      setError('');
+      return;
+    }
+    servedAttempt.current = attempt;
     const controller = new AbortController();
     let active = true;
     setLoading(true);
@@ -439,6 +460,7 @@ export default function YouTubeCollectionPanel({ view: initialView, onSettings }
             }
           } catch { /* fall through */ }
         }
+        if (active && !readExploreCache()) setError('No se pudo cargar Explorar. Revisa tu conexión y pulsa Actualizar.');
       })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; controller.abort(); };
@@ -529,6 +551,8 @@ export default function YouTubeCollectionPanel({ view: initialView, onSettings }
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [canSyncPersonal, isLinked, settings.musicOffline, musicOnly, effectiveView, tab, list, page, search, attempt, cacheKey]);
+
+  const offlineSongs = useMemo(() => items.filter(item => item.id.length === 11).map(offlineSong), [items]);
 
   const savedByYtId = useMemo(() => {
     const map = new Map<string, string>();
@@ -1013,6 +1037,8 @@ export default function YouTubeCollectionPanel({ view: initialView, onSettings }
                 <small>{items.length ? `${items.length} canciones` : 'Lista de YouTube Music'}</small>
               </div>
             </>
+          ) : locked ? (
+            <div className="west-yt-title-stack"><h2>Me gusta</h2><small>{items.length ? `${items.length} canciones` : 'YouTube Music'}</small></div>
           ) : (
             <nav className="west-yt-subtabs" aria-label="Secciones de YouTube Music">
               {TABS.map(entry => (
@@ -1053,9 +1079,12 @@ export default function YouTubeCollectionPanel({ view: initialView, onSettings }
               {syncingAll ? 'Sincronizando…' : 'Sincronizar todo'}
             </button>
           )}
+          {!list && tab === 'favorites' && (
+            <OfflineButton collection="ytm:liked" name="Me gusta" songs={offlineSongs} />
+          )}
           {!list && tab === 'favorites' && rows.length > 0 && (
             <button type="button" className="btn-secondary west-yt-sync-btn" onClick={importCurrentFavorites}>
-              <ListPlus size={13} /> Importar a Mis canciones
+              <ListPlus size={13} /> {locked ? 'Añadir a mis favoritas' : 'Importar a Mis canciones'}
             </button>
           )}
           {!list && tab === 'artists' && rows.length > 0 && (
@@ -1139,6 +1168,7 @@ export default function YouTubeCollectionPanel({ view: initialView, onSettings }
                 <button type="button" className="btn-secondary" onClick={importCurrentPlaylist}>
                   <ListPlus size={14} /> Importar a West
                 </button>
+                <OfflineButton collection={`ytm:list:${list.id}`} name={cleanTitle(list.title)} songs={offlineSongs} />
               </div>
             )}
           </div>
@@ -1215,6 +1245,7 @@ export default function YouTubeCollectionPanel({ view: initialView, onSettings }
                   >
                     <ListPlus size={14} /> Importar a West
                   </button>
+                  <OfflineButton collection={`ytm:list:${exploreAlbum.id}`} name={exploreAlbum.title} songs={exploreAlbumSongs.map(song => offlineSong(songToYouTubeItem(song)))} />
                 </div>
               )}
             </div>
