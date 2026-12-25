@@ -207,20 +207,102 @@ function SortableTaskRow({ task, children }: { task: Task; children: (dragProps:
   return <div className="task-sortable-row" ref={setNodeRef} style={style} {...attributes} {...listeners}>{children({ isDragging })}</div>;
 }
 
-function DraggableCalendarTask({ id, children }: { id: string; children: (props: { attributes: any; listeners: any; setNodeRef: any; isDragging: boolean; transform: any }) => React.ReactNode }) {
-  const { attributes, listeners, setNodeRef, isDragging, transform } = useDraggable({ id });
-  return <>{children({ attributes, listeners, setNodeRef, isDragging, transform })}</>;
-}
 
-function DroppableCalendarDay({ id, children }: { id: string; children: (props: { setNodeRef: any; isOver: boolean }) => React.ReactNode }) {
-  const { setNodeRef, isOver } = useDroppable({ id });
-  return <>{children({ setNodeRef, isOver })}</>;
-}
 
-function SortableCalendarTask({ task, children }: { task: Task; children: (dragProps: { attributes: any; listeners: any; setNodeRef: any; style: any; isDragging: boolean }) => React.ReactNode }) {
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: task.id });
-  const style = { transform: CSS.Transform.toString(transform), transition, zIndex: isDragging ? 10 : 'auto' };
-  return <div ref={setNodeRef} style={style}>{children({ attributes, listeners, setNodeRef, style, isDragging })}</div>;
+
+// A real component with its own key: a hook inside the conditional preview block crashed the screen.
+function MiniBrowser({ url, pdf }: { url: string; pdf: boolean }) {
+  const [navUrl, setNavUrl] = useState(url);
+  const [currentUrl, setCurrentUrl] = useState(url);
+  const [canGoBack, setCanGoBack] = useState(false);
+  const [canGoForward, setCanGoForward] = useState(false);
+  const historyRef = useRef<string[]>([url]);
+  const positionRef = useRef(0);
+  const iframeRef = useRef<HTMLIFrameElement>(null);
+
+  const navigate = (newUrl: string) => {
+    const fullUrl = newUrl.startsWith('http://') || newUrl.startsWith('https://') ? newUrl : `https://${newUrl}`;
+    setCurrentUrl(fullUrl);
+    setNavUrl(fullUrl);
+    historyRef.current = historyRef.current.slice(0, positionRef.current + 1);
+    historyRef.current.push(fullUrl);
+    positionRef.current = historyRef.current.length - 1;
+    setCanGoBack(positionRef.current > 0);
+    setCanGoForward(false);
+  };
+
+  const goBack = () => {
+    if (positionRef.current <= 0) return;
+    positionRef.current--;
+    const prev = historyRef.current[positionRef.current];
+    setCurrentUrl(prev);
+    setNavUrl(prev);
+    setCanGoBack(positionRef.current > 0);
+    setCanGoForward(true);
+  };
+
+  const goForward = () => {
+    if (positionRef.current >= historyRef.current.length - 1) return;
+    positionRef.current++;
+    const next = historyRef.current[positionRef.current];
+    setCurrentUrl(next);
+    setNavUrl(next);
+    setCanGoBack(true);
+    setCanGoForward(positionRef.current < historyRef.current.length - 1);
+  };
+
+  const refresh = () => setCurrentUrl(prev => prev + (prev.includes('?') ? '&_t=' : '?_t=') + Date.now());
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'Enter') navigate(navUrl);
+  };
+
+  return (
+    <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column' }}>
+      {/* Browser Toolbar */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '8px 12px', borderBottom: '1px solid var(--border-subtle)', background: 'var(--bg-surface)' }}>
+        <button data-ui-control="" onClick={goBack} disabled={!canGoBack} title="Atrás"
+          style={{ padding: 4, borderRadius: 5, background: 'none', border: 'none', color: canGoBack ? 'var(--text-primary)' : 'var(--text-muted)', cursor: canGoBack ? 'pointer' : 'default', display: 'flex', opacity: canGoBack ? 1 : 0.3 }}>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M15 18l-6-6 6-6"/></svg>
+        </button>
+        <button data-ui-control="" onClick={goForward} disabled={!canGoForward} title="Adelante"
+          style={{ padding: 4, borderRadius: 5, background: 'none', border: 'none', color: canGoForward ? 'var(--text-primary)' : 'var(--text-muted)', cursor: canGoForward ? 'pointer' : 'default', display: 'flex', opacity: canGoForward ? 1 : 0.3 }}>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M9 18l6-6-6-6"/></svg>
+        </button>
+        <button data-ui-control="" onClick={refresh} title="Recargar"
+          style={{ padding: 4, borderRadius: 5, background: 'none', border: 'none', color: 'var(--text-primary)', cursor: 'pointer', display: 'flex' }}>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M1 4v6h6M23 20v-6h-6"/><path d="M20.49 9A9 9 0 0 0 5.64 5.64L1 10m22 4l-4.64 4.36A9 9 0 0 1 3.51 15"/></svg>
+        </button>
+        <div style={{ flex: 1, position: 'relative' }}>
+          <input value={navUrl} onChange={e => setNavUrl(e.target.value)} onKeyDown={handleKeyDown}
+            placeholder="Buscar o escribir URL..."
+            style={{ width: '100%', padding: '5px 10px 5px 26px', borderRadius: 6, background: 'var(--bg-deep)', border: '1px solid var(--border-soft)', fontSize: 11, color: 'var(--text-primary)', outline: 'none' }} />
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ position: 'absolute', left: 8, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-tertiary)' }}><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+        </div>
+        <button data-ui-control="" onClick={() => window.open(currentUrl, '_blank')} title="Abrir en navegador externo"
+          style={{ padding: 4, borderRadius: 5, background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', display: 'flex' }}>
+          <ExternalLink size={12} />
+        </button>
+      </div>
+      {/* Content */}
+      <div style={{ flex: 1, background: 'var(--bg-elevated)' }}>
+        {currentUrl.startsWith('http') ? (
+          <iframe ref={iframeRef} src={currentUrl} style={{ width: '100%', height: '100%', border: 'none' }} title="Mini navegador" allow="autoplay; encrypted-media" sandbox="allow-scripts allow-same-origin allow-popups allow-forms" />
+        ) : currentUrl.startsWith('data:') || currentUrl.startsWith('blob:') ? (
+          pdf ? (
+            <iframe src={currentUrl} style={{ width: '100%', height: '100%', border: 'none' }} title="PDF Preview" />
+          ) : (
+            <img src={currentUrl} alt="Preview" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
+          )
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100%', gap: 8, color: 'var(--text-tertiary)' }}>
+            <Eye size={28} style={{ opacity: 0.3 }} />
+            <span style={{ fontSize: 11, fontWeight: 600 }}>Archivo local — usa el botón de abrir</span>
+          </div>
+        )}
+      </div>
+    </div>
+  );
 }
 
 export default function Tareas() {
@@ -499,24 +581,18 @@ export default function Tareas() {
       let newIndex = over ? ids.indexOf(over.id) : ids.length - 1;
       if (newIndex >= 0 && oldIndex !== newIndex && active.id !== over?.id) {
         const newIds = arrayMove([...ids], oldIndex, newIndex);
-        reorderTasks(newIds);
+        // The visible tasks swap places among themselves; hidden ones keep theirs.
+        const order = [...tasks].sort((a, b) => (a.sortOrder ?? Number.MAX_SAFE_INTEGER) - (b.sortOrder ?? Number.MAX_SAFE_INTEGER)).map(t => t.id);
+        const visible = new Set(newIds);
+        let next = 0;
+        reorderTasks(order.map(id => (visible.has(id) ? newIds[next++] : id)));
         setSortBy('manual');
       }
     }
     setActiveDragId(null);
     setTimeout(() => { dragSuppressRef.current = false; }, 250);
-  }, [filteredTasks, reorderTasks]);
+  }, [tasks, filteredTasks, reorderTasks]);
 
-  const handleDragEndCalendar = useCallback((event: any) => {
-    const { active, over } = event;
-    if (over && active.id !== over.id) {
-      const targetDateStr = over.id.toString().replace('day-', '');
-      if (targetDateStr) {
-        updateTask(active.id.toString(), { dueDate: targetDateStr });
-      }
-    }
-    setCalendarDragTaskId(null);
-  }, [updateTask]);
 
   const selectedTask = tasks.find(t => t.id === selectedTaskId);
   const taskId = selectedTask?.id;
@@ -569,31 +645,7 @@ export default function Tareas() {
     }
   };
   const handleDragEnd = () => setDraggingTaskId(null);
-  const handleDrop = (e: React.DragEvent, targetDate: Date) => {
-    e.preventDefault();
-    const taskId = e.dataTransfer.getData('text/plain');
-    if (taskId) {
-      updateTask(taskId, { dueDate: toLocalDateStr(targetDate) });
-    }
-  };
 
-  const handleQuickAdd = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!quickTitle.trim()) return;
-    const activeCourse = quickCourse || (courses[0]?.name || 'General');
-    const color = courses.find(c => c.name === activeCourse)?.color || '#3B82F6';
-    addTask({
-      title: quickTitle.trim(),
-      course: activeCourse,
-      courseColor: color,
-      priority: quickPriority,
-      urgent: false,
-      important: false,
-      dueDate: calendarSelectedDay ? toLocalDateStr(calendarSelectedDay) : toLocalDateStr(new Date()),
-      estimatedMinutes: 60,
-    });
-    setQuickTitle('');
-  };
 
   const handlePrevPeriod = () => {
     if (calendarSubMode === 'semana') {
@@ -1455,101 +1507,6 @@ export default function Tareas() {
         const isWebUrl = url.startsWith('http') && !url.includes('youtube.com/embed');
         if (!url) return null;
 
-        // Identidad estable entre renders (el reloj re-renderiza cada segundo y antes
-        // desmontaba/remontaba el iframe del preview en cada tick).
-        const MiniBrowser = useMemo(() => () => {
-          const [navUrl, setNavUrl] = useState(url);
-          const [currentUrl, setCurrentUrl] = useState(url);
-          const [canGoBack, setCanGoBack] = useState(false);
-          const [canGoForward, setCanGoForward] = useState(false);
-          const historyRef = useRef<string[]>([url]);
-          const positionRef = useRef(0);
-          const iframeRef = useRef<HTMLIFrameElement>(null);
-
-          const navigate = (newUrl: string) => {
-            const fullUrl = newUrl.startsWith('http://') || newUrl.startsWith('https://') ? newUrl : `https://${newUrl}`;
-            setCurrentUrl(fullUrl);
-            setNavUrl(fullUrl);
-            historyRef.current = historyRef.current.slice(0, positionRef.current + 1);
-            historyRef.current.push(fullUrl);
-            positionRef.current = historyRef.current.length - 1;
-            setCanGoBack(positionRef.current > 0);
-            setCanGoForward(false);
-          };
-
-          const goBack = () => {
-            if (positionRef.current <= 0) return;
-            positionRef.current--;
-            const prev = historyRef.current[positionRef.current];
-            setCurrentUrl(prev);
-            setNavUrl(prev);
-            setCanGoBack(positionRef.current > 0);
-            setCanGoForward(true);
-          };
-
-          const goForward = () => {
-            if (positionRef.current >= historyRef.current.length - 1) return;
-            positionRef.current++;
-            const next = historyRef.current[positionRef.current];
-            setCurrentUrl(next);
-            setNavUrl(next);
-            setCanGoBack(true);
-            setCanGoForward(positionRef.current < historyRef.current.length - 1);
-          };
-
-          const refresh = () => setCurrentUrl(prev => prev + (prev.includes('?') ? '&_t=' : '?_t=') + Date.now());
-
-          const handleKeyDown = (e: React.KeyboardEvent) => {
-            if (e.key === 'Enter') navigate(navUrl);
-          };
-
-          return (
-            <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column' }}>
-              {/* Browser Toolbar */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '8px 12px', borderBottom: '1px solid var(--border-subtle)', background: 'var(--bg-surface)' }}>
-                <button data-ui-control="" onClick={goBack} disabled={!canGoBack} title="Atrás"
-                  style={{ padding: 4, borderRadius: 5, background: 'none', border: 'none', color: canGoBack ? 'var(--text-primary)' : 'var(--text-muted)', cursor: canGoBack ? 'pointer' : 'default', display: 'flex', opacity: canGoBack ? 1 : 0.3 }}>
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M15 18l-6-6 6-6"/></svg>
-                </button>
-                <button data-ui-control="" onClick={goForward} disabled={!canGoForward} title="Adelante"
-                  style={{ padding: 4, borderRadius: 5, background: 'none', border: 'none', color: canGoForward ? 'var(--text-primary)' : 'var(--text-muted)', cursor: canGoForward ? 'pointer' : 'default', display: 'flex', opacity: canGoForward ? 1 : 0.3 }}>
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M9 18l6-6-6-6"/></svg>
-                </button>
-                <button data-ui-control="" onClick={refresh} title="Recargar"
-                  style={{ padding: 4, borderRadius: 5, background: 'none', border: 'none', color: 'var(--text-primary)', cursor: 'pointer', display: 'flex' }}>
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M1 4v6h6M23 20v-6h-6"/><path d="M20.49 9A9 9 0 0 0 5.64 5.64L1 10m22 4l-4.64 4.36A9 9 0 0 1 3.51 15"/></svg>
-                </button>
-                <div style={{ flex: 1, position: 'relative' }}>
-                  <input value={navUrl} onChange={e => setNavUrl(e.target.value)} onKeyDown={handleKeyDown}
-                    placeholder="Buscar o escribir URL..."
-                    style={{ width: '100%', padding: '5px 10px 5px 26px', borderRadius: 6, background: 'var(--bg-deep)', border: '1px solid var(--border-soft)', fontSize: 11, color: 'var(--text-primary)', outline: 'none' }} />
-                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ position: 'absolute', left: 8, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-tertiary)' }}><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
-                </div>
-                <button data-ui-control="" onClick={() => window.open(currentUrl, '_blank')} title="Abrir en navegador externo"
-                  style={{ padding: 4, borderRadius: 5, background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', display: 'flex' }}>
-                  <ExternalLink size={12} />
-                </button>
-              </div>
-              {/* Content */}
-              <div style={{ flex: 1, background: 'var(--bg-elevated)' }}>
-                {currentUrl.startsWith('http') ? (
-                  <iframe ref={iframeRef} src={currentUrl} style={{ width: '100%', height: '100%', border: 'none' }} title="Mini navegador" allow="autoplay; encrypted-media" sandbox="allow-scripts allow-same-origin allow-popups allow-forms" />
-                ) : currentUrl.startsWith('data:') || currentUrl.startsWith('blob:') ? (
-                  pdfPreviewUrl ? (
-                    <iframe src={currentUrl} style={{ width: '100%', height: '100%', border: 'none' }} title="PDF Preview" />
-                  ) : (
-                    <img src={currentUrl} alt="Preview" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />
-                  )
-                ) : (
-                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100%', gap: 8, color: 'var(--text-tertiary)' }}>
-                    <Eye size={28} style={{ opacity: 0.3 }} />
-                    <span style={{ fontSize: 11, fontWeight: 600 }}>Archivo local — usa el botón de abrir</span>
-                  </div>
-                )}
-              </div>
-            </div>
-          );
-        }, [url, pdfPreviewUrl]);
 
         return createPortal(
           <div style={{ position: 'fixed', inset: 0, zIndex: 99995, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.8)', backdropFilter: 'blur(10px)' }}
@@ -1561,7 +1518,7 @@ export default function Tareas() {
                 </span>
                 <button data-ui-control="" onClick={() => { setPdfPreviewUrl(null); setPreviewModalUrl(null); }} style={{ width: 28, height: 28, borderRadius: 6, background: 'var(--bg-elevated)', border: '1px solid var(--border-default)', color: 'var(--text-secondary)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><X size={14} /></button>
               </div>
-              {isWebUrl ? <MiniBrowser /> : (
+              {isWebUrl ? <MiniBrowser key={url} url={url} pdf={!!pdfPreviewUrl} /> : (
                 <div style={{ flex: 1, background: 'var(--bg-elevated)' }}>
                   {url.startsWith('http') ? (
                     <iframe src={url} style={{ width: '100%', height: '100%', border: 'none' }} title="Preview" allow="autoplay; encrypted-media" />

@@ -521,5 +521,3 @@ body .planner-day-panel { border: 0 !important; background: var(--w-card, var(--
 .wp-day-classes > div { display: grid; gap: 2px; padding: 10px 14px; border-radius: var(--w-r-md, 12px); background: color-mix(in srgb, var(--tone) 14%, transparent); }
 .wp-day-classes span { font-size: 14px; font-weight: 600; }
 .wp-day-classes small { font-size: 12px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
-.wp-undo { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.wp-undo button { padding: 4px 10px; border: 0; border-radius: 999px; background: var(--w-fill-2, rgba(127,127,127,.18)); color: inherit; font-weight: 600; cursor: pointer; }
