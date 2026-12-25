@@ -275,7 +275,7 @@ function GeminiApiKeyCard({
               </span>
             </div>
             <p style={{ fontSize: 12, color: 'var(--ink-3)', margin: '3px 0 0', lineHeight: 1.45 }}>
-              Clave personal para analizar imágenes de horarios, Grabadora IA y órdenes rápidas por voz (Gemini Flash Lite con respaldo automático).
+              Clave personal para analizar imágenes de horarios, crear tareas y órdenes rápidas por voz (Gemini Flash Lite con respaldo automático).
             </p>
           </div>
         </div>
@@ -381,7 +381,7 @@ function CardHeader({ icon, title, desc }: { icon: React.ReactNode; title: strin
         boxShadow: '0 2px 8px color-mix(in srgb, var(--accent) 10%, transparent)',
       }}>{icon}</span>
       <div style={{ minWidth: 0 }}>
-        <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-tertiary)', letterSpacing: '0.08em', textTransform: 'uppercase', display: 'block', lineHeight: 1.2 }}>{title}</span>
+        <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-tertiary)', letterSpacing: '0.08em', textTransform: 'none', display: 'block', lineHeight: 1.2 }}>{title}</span>
         {desc && <span style={{ fontSize: 12, color: 'var(--text-primary)', display: 'block', marginTop: 3, fontWeight: 400 }}>{desc}</span>}
       </div>
     </div>
@@ -1167,7 +1167,7 @@ export default function Legacy({ tab: activeTab }: { tab: SettingsTab }) {
                   </div>
                   <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 10 }}>
                     <div>
-                      <label style={{ fontSize: 11, fontWeight: 560, color: 'var(--text-tertiary)', letterSpacing: '0.05em', textTransform: 'uppercase', display: 'block', marginBottom: 6 }}>Nombre</label>
+                      <label style={{ fontSize: 11, fontWeight: 560, color: 'var(--text-tertiary)', letterSpacing: '0.05em', textTransform: 'none', display: 'block', marginBottom: 6 }}>Nombre</label>
                       <input type="text" aria-label="Tu nombre" maxLength={80} value={settings.userName}
                         onChange={e => updateSettings({ userName: e.target.value })}
                         className="input-base" style={{ width: '100%', height: 40, fontSize: 15, fontWeight: 580, padding: '0 13px' }}
@@ -1400,19 +1400,19 @@ export default function Legacy({ tab: activeTab }: { tab: SettingsTab }) {
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10 }}>
                     <div style={{ padding: '10px 12px', borderRadius: 9, background: 'var(--surface-1)', border: '1px solid var(--line-soft)' }}>
-                      <div style={{ fontSize: 10.5, fontWeight: 600, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Estado</div>
+                      <div style={{ fontSize: 10.5, fontWeight: 600, color: 'var(--ink-3)', textTransform: 'none', letterSpacing: '0.04em' }}>Estado</div>
                       <div style={{ fontSize: 13.5, fontWeight: 620, color: netInfo.online ? '#10B981' : '#EF4444', marginTop: 3 }}>
                         {netInfo.online ? 'En línea' : 'Sin conexión'}
                       </div>
                     </div>
                     <div style={{ padding: '10px 12px', borderRadius: 9, background: 'var(--surface-1)', border: '1px solid var(--line-soft)' }}>
-                      <div style={{ fontSize: 10.5, fontWeight: 600, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Latencia</div>
+                      <div style={{ fontSize: 10.5, fontWeight: 600, color: 'var(--ink-3)', textTransform: 'none', letterSpacing: '0.04em' }}>Latencia</div>
                       <div style={{ fontSize: 13.5, fontWeight: 620, color: 'var(--ink)', fontFamily: 'var(--font-mono)', marginTop: 3 }}>
                         {netInfo.latency != null ? `${Math.round(netInfo.latency)} ms` : '—'}
                       </div>
                     </div>
                     <div style={{ padding: '10px 12px', borderRadius: 9, background: 'var(--surface-1)', border: '1px solid var(--line-soft)' }}>
-                      <div style={{ fontSize: 10.5, fontWeight: 600, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Descarga</div>
+                      <div style={{ fontSize: 10.5, fontWeight: 600, color: 'var(--ink-3)', textTransform: 'none', letterSpacing: '0.04em' }}>Descarga</div>
                       <div style={{ fontSize: 13.5, fontWeight: 620, color: 'var(--ink)', fontFamily: 'var(--font-mono)', marginTop: 3 }}>
                         {netInfo.downSpeed != null ? `${netInfo.downSpeed.toFixed(1)} Mbps` : netInfo.downlink != null ? `~${netInfo.downlink} Mbps` : '—'}
                       </div>
@@ -1628,7 +1628,7 @@ export default function Legacy({ tab: activeTab }: { tab: SettingsTab }) {
                   <div className="study-duration-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 16 }}>
                     <DurationControl presets={[25,45,60]} label="Enfoque" value={settings.pomodoroTime / 60} min={1} max={120} unit="min" onChange={v => updateSettings({ pomodoroTime: v * 60 })} />
                     <DurationControl presets={[0,25,45,60]} label="Cronómetro (meta por ronda)" description="0 min: medición libre, sin rondas" value={(settings.chronoGoal ?? 1500) / 60} min={0} max={180} unit="min" onChange={v => updateSettings({ chronoGoal: v * 60 })} />
-                    <DurationControl presets={[120,240,360]} step={5} label="Meta Diaria" value={settings.dailyGoal} min={30} max={600} unit="min" onChange={v => updateSettings({ dailyGoal: v })} />
+                    <DurationControl presets={[120,240,360]} step={5} label="Meta diaria" value={settings.dailyGoal} min={30} max={600} unit="min" onChange={v => updateSettings({ dailyGoal: v })} />
                     <p style={{ fontSize: 11, color: 'var(--text-muted)', lineHeight: 1.5, marginTop: -2 }}>
                       Escribe los minutos, usa las flechas o elige un intervalo. Los cambios se guardan automáticamente.
                     </p>
@@ -1637,7 +1637,7 @@ export default function Legacy({ tab: activeTab }: { tab: SettingsTab }) {
                   {/* Break section with visual cycle indicator */}
                   <div style={{ borderTop: '1px solid var(--border-subtle)', paddingTop: 20 }}>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
-                      <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-primary)', letterSpacing: '0.04em', textTransform: 'uppercase' }}>Ciclo de Descansos</span>
+                      <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-primary)', letterSpacing: '0.04em', textTransform: 'none' }}>Ciclo de Descansos</span>
                       <div className="pomodoro-cycle-preview" style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '4px 10px', borderRadius: 6, background: 'var(--bg-deep)', border: '1px solid var(--border-subtle)' }}>
                         {Array.from({ length: settings.pomodoroGoal || 4 }, (_, i) => (
                           <div key={i} style={{
@@ -1661,7 +1661,7 @@ export default function Legacy({ tab: activeTab }: { tab: SettingsTab }) {
 
                 {/* Colores de Temporizadores */}
                 <div className="bento-card" style={{ padding: '24px', display: 'flex', flexDirection: 'column', gap: 12 }}>
-                  <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-secondary)', letterSpacing: '0.06em', textTransform: 'uppercase', marginBottom: 4, display: 'block' }}>Colores de Temporizadores</span>
+                  <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-secondary)', letterSpacing: '0.06em', textTransform: 'none', marginBottom: 4, display: 'block' }}>Colores de Temporizadores</span>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 10 }}>
                     {[
                       { key: 'timerFocusColor', label: 'Enfoque', def: '#E11D48' },
@@ -1699,7 +1699,7 @@ export default function Legacy({ tab: activeTab }: { tab: SettingsTab }) {
                     display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 20,
                   }}>
                     <div>
-                      <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-tertiary)', letterSpacing: '0.08em', textTransform: 'uppercase' }}>Timer Flotante</span>
+                      <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-tertiary)', letterSpacing: '0.08em', textTransform: 'none' }}>Timer Flotante</span>
                       <h3 style={{ fontSize: 16, fontWeight: 500, color: 'var(--text-primary)', fontFamily: 'var(--font-heading)', margin: '4px 0 2px' }}>Ventana independiente</h3>
                       <p style={{ fontSize: 11, color: 'var(--text-tertiary)', fontWeight: 500, margin: 0 }}>Aparece al iniciar un enfoque desde el panel de estudio</p>
                     </div>
@@ -1710,7 +1710,7 @@ export default function Legacy({ tab: activeTab }: { tab: SettingsTab }) {
                       display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 2, flexShrink: 0,
                       fontFamily: 'var(--font-heading)', color: '#E11D48',
                     }}>
-                      <span style={{ fontSize: 6, fontWeight: 700, letterSpacing: '0.12em', textTransform: 'uppercase', color: 'rgba(255,255,255,0.4)' }}>ENFOQUE</span>
+                      <span style={{ fontSize: 6, fontWeight: 700, letterSpacing: '0.12em', textTransform: 'none', color: 'rgba(255,255,255,0.4)' }}>ENFOQUE</span>
                       <span style={{
                         fontSize: 13, fontWeight: 500, lineHeight: 1, letterSpacing: '0.04em',
                         fontFamily: FLOATING_FONTS[settings.floatingFont]?.family || FLOATING_FONTS.led.family,
@@ -1869,7 +1869,7 @@ export default function Legacy({ tab: activeTab }: { tab: SettingsTab }) {
                 <MusicConnectionSettings/>
                 {/* Calidad del canal de streaming y Canvas oficial */}
                 <div className="bento-card" data-settings-title="Calidad de canal y Canvas" style={{ padding: '24px', border: '1px solid var(--border-subtle)' }}>
-                  <span style={{ fontSize: 11, fontWeight: 500, color: 'var(--text-tertiary)', letterSpacing: '0.06em', textTransform: 'uppercase', marginBottom: 14, display: 'block' }}>
+                  <span style={{ fontSize: 11, fontWeight: 500, color: 'var(--text-tertiary)', letterSpacing: '0.06em', textTransform: 'none', marginBottom: 14, display: 'block' }}>
                     Canal de audio en streaming y Canvas
                   </span>
                   <div style={{ display: 'grid', gap: 14 }}>
@@ -1936,7 +1936,7 @@ export default function Legacy({ tab: activeTab }: { tab: SettingsTab }) {
 
                 {/* Perfil de sonido DSP y nivelación (audio local / CORS seguro) */}
                 <div className="bento-card" data-settings-title="Perfil de sonido" style={{ padding: '22px 24px', border: '1px solid var(--border-subtle)' }}>
-                  <span style={{ fontSize: 11, fontWeight: 500, color: 'var(--text-tertiary)', letterSpacing: '0.06em', textTransform: 'uppercase', marginBottom: 12, display: 'block' }}>
+                  <span style={{ fontSize: 11, fontWeight: 500, color: 'var(--text-tertiary)', letterSpacing: '0.06em', textTransform: 'none', marginBottom: 12, display: 'block' }}>
                     Perfil de sonido (audio local)
                   </span>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 14 }} role="group" aria-label="Perfil de sonido">
@@ -1970,7 +1970,7 @@ export default function Legacy({ tab: activeTab }: { tab: SettingsTab }) {
                 </div>
                 {/* Audio Format */}
                 <div className="bento-card" style={{ padding: '24px', border: '1px solid var(--border-subtle)' }}>
-                  <span style={{ fontSize: 11, fontWeight: 500, color: 'var(--text-tertiary)', letterSpacing: '0.06em', textTransform: 'uppercase', marginBottom: 16, display: 'block' }}>
+                  <span style={{ fontSize: 11, fontWeight: 500, color: 'var(--text-tertiary)', letterSpacing: '0.06em', textTransform: 'none', marginBottom: 16, display: 'block' }}>
                     Formato de Descarga
                   </span>
                   <div style={{ display: 'flex', gap: 10 }}>
@@ -1997,7 +1997,7 @@ export default function Legacy({ tab: activeTab }: { tab: SettingsTab }) {
 
                 {/* Audio Quality */}
                 <div className="bento-card" style={{ padding: '24px', border: '1px solid var(--border-subtle)' }}>
-                  <span style={{ fontSize: 11, fontWeight: 500, color: 'var(--text-tertiary)', letterSpacing: '0.06em', textTransform: 'uppercase', marginBottom: 16, display: 'block' }}>
+                  <span style={{ fontSize: 11, fontWeight: 500, color: 'var(--text-tertiary)', letterSpacing: '0.06em', textTransform: 'none', marginBottom: 16, display: 'block' }}>
                     {settings.downloadFormat==='mp4'?'Calidad de vídeo':'Calidad de audio'}
                   </span>
                   <div style={{ display: 'flex', gap: 10 }}>
@@ -2024,7 +2024,7 @@ export default function Legacy({ tab: activeTab }: { tab: SettingsTab }) {
 
                 {/* Reproducción — grouped card for toggles + info */}
                 <div className="bento-card" style={{ padding: '24px', border: '1px solid var(--border-subtle)' }}>
-                  <span style={{ fontSize: 11, fontWeight: 500, color: 'var(--text-tertiary)', letterSpacing: '0.06em', textTransform: 'uppercase', marginBottom: 16, display: 'block' }}>
+                  <span style={{ fontSize: 11, fontWeight: 500, color: 'var(--text-tertiary)', letterSpacing: '0.06em', textTransform: 'none', marginBottom: 16, display: 'block' }}>
                     Reproducción y Descargas
                   </span>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -2053,7 +2053,7 @@ export default function Legacy({ tab: activeTab }: { tab: SettingsTab }) {
 
                 {/* Import / Export metadata */}
                 <div className="bento-card" style={{ padding: '20px 22px', border: '1px solid var(--border-subtle)' }}>
-                  <span style={{ fontSize: 11, fontWeight: 500, color: 'var(--text-tertiary)', letterSpacing: '0.06em', textTransform: 'uppercase', marginBottom: 4, display: 'block' }}>
+                  <span style={{ fontSize: 11, fontWeight: 500, color: 'var(--text-tertiary)', letterSpacing: '0.06em', textTransform: 'none', marginBottom: 4, display: 'block' }}>
                     Importar / Exportar Metadatos
                   </span>
                   <p style={{ fontSize: 11.5, color: 'var(--text-tertiary)', lineHeight: 1.5, marginBottom: 14 }}>
@@ -2178,7 +2178,7 @@ export default function Legacy({ tab: activeTab }: { tab: SettingsTab }) {
 
                 {/* Biblioteca completa: audios + nombres idénticos */}
                 <div className="bento-card" style={{ padding: '20px 22px', border: '1px solid var(--border-subtle)' }}>
-                  <span style={{ fontSize: 11, fontWeight: 500, color: 'var(--text-tertiary)', letterSpacing: '0.06em', textTransform: 'uppercase', marginBottom: 4, display: 'block' }}>
+                  <span style={{ fontSize: 11, fontWeight: 500, color: 'var(--text-tertiary)', letterSpacing: '0.06em', textTransform: 'none', marginBottom: 4, display: 'block' }}>
                     Biblioteca completa de música
                   </span>
                   <p style={{ fontSize: 11.5, color: 'var(--text-tertiary)', lineHeight: 1.5, marginBottom: 14 }}>
@@ -2310,23 +2310,23 @@ export default function Legacy({ tab: activeTab }: { tab: SettingsTab }) {
               <section style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
                 {/* General Toggles */}
                 <div className="bento-card" style={{ padding: '20px 22px', border: '1px solid var(--border-subtle)' }}>
-                  <span style={{ fontSize: 11, fontWeight: 500, color: 'var(--text-tertiary)', letterSpacing: '0.06em', textTransform: 'uppercase', marginBottom: 14, display: 'block' }}>Configuración General</span>
+                  <span style={{ fontSize: 11, fontWeight: 500, color: 'var(--text-tertiary)', letterSpacing: '0.06em', textTransform: 'none', marginBottom: 14, display: 'block' }}>Configuración General</span>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                     <Toggle checked={settings.notifications} onChange={v => updateSettings({ notifications: v })}
-                      label="Notificaciones Visuales del Temporizador" desc="Mostrar notificación nativa al finalizar ciclos de estudio o descansos programados." />
+                      label="Avisos del temporizador" desc="Mostrar notificación nativa al finalizar ciclos de estudio o descansos programados." />
                     <Toggle checked={settings.soundEffects} onChange={v => updateSettings({ soundEffects: v })}
-                      label="Sonidos de Interfaz" desc="Reproducir retroalimentación acústica al interactuar con botones, pestañas, modales y arrastrar elementos." />
+                      label="Sonidos de la interfaz" desc="Reproducir retroalimentación acústica al interactuar con botones, pestañas, modales y arrastrar elementos." />
                   </div>
                 </div>
 
                 {/* Event-specific settings */}
                 <div className="bento-card" style={{ padding: '20px 22px', border: '1px solid var(--border-subtle)' }}>
-                  <span style={{ fontSize: 11, fontWeight: 500, color: 'var(--text-tertiary)', letterSpacing: '0.06em', textTransform: 'uppercase', marginBottom: 14, display: 'block' }}>Eventos de Temporizador</span>
+                  <span style={{ fontSize: 11, fontWeight: 500, color: 'var(--text-tertiary)', letterSpacing: '0.06em', textTransform: 'none', marginBottom: 14, display: 'block' }}>Eventos de Temporizador</span>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                     {[
                       { id: 'pomodoro', label: 'Fin de Pomodoro', desc: 'Al completar un ciclo de concentración', color: '#E11D48' },
-                      { id: 'break', label: 'Fin de Descanso', desc: 'Al terminar un período de descanso', color: '#10B981' },
-                      { id: 'task', label: 'Tareas por Vencer', desc: 'Recordatorio de tareas próximas a vencer', color: '#F59E0B' },
+                      { id: 'break', label: 'Fin del descanso', desc: 'Al terminar un período de descanso', color: '#10B981' },
+                      { id: 'task', label: 'Tareas por vencer', desc: 'Recordatorio de tareas próximas a vencer', color: '#F59E0B' },
                     ].map(ev => {
                       const key = `event_${ev.id}` as keyof typeof settings;
                       const enabled = settings[key] !== false;
@@ -2351,7 +2351,7 @@ export default function Legacy({ tab: activeTab }: { tab: SettingsTab }) {
 
                 {/* Alertas y Notificaciones */}
                 <div className="bento-card" style={{ padding: '20px 22px', border: '1px solid var(--border-subtle)' }}>
-                  <span style={{ fontSize: 11, fontWeight: 500, color: 'var(--text-tertiary)', letterSpacing: '0.06em', textTransform: 'uppercase', marginBottom: 14, display: 'block' }}>Alertas y Notificaciones</span>
+                  <span style={{ fontSize: 11, fontWeight: 500, color: 'var(--text-tertiary)', letterSpacing: '0.06em', textTransform: 'none', marginBottom: 14, display: 'block' }}>Alertas y Notificaciones</span>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
                       <div>
@@ -2363,7 +2363,7 @@ export default function Legacy({ tab: activeTab }: { tab: SettingsTab }) {
                         const ok = await requestNativePermission();
                         addNotification(ok ? 'Permiso concedido' : 'Permiso denegado', ok ? 'success' : 'error');
                       }} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, height: 32, padding: '0 13px', fontSize: 12 }}>
-                        <ShieldCheck size={13.5} /> Solicitar Permiso
+                        <ShieldCheck size={13.5} /> Permitir avisos
                       </button>
                     </div>
                     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -2371,10 +2371,10 @@ export default function Legacy({ tab: activeTab }: { tab: SettingsTab }) {
                         const { sendNativeNotification } = await import('../../../lib/notifications');
                         sendNativeNotification('West', 'Notificación nativa de prueba enviada',{kind:'settings'});
                       }} style={{ display: 'inline-flex', alignItems: 'center', gap: 7, height: 32, padding: '0 13px', fontSize: 12 }}>
-                        <Bell size={13.5} /> Probar Nativa
+                        <Bell size={13.5} /> Probar aviso del sistema
                       </button>
                       <button data-app-action="secondary" data-ui-control="" className="btn-secondary" onClick={() => { addNotification('Notificación de prueba enviada', 'success'); }} style={{ display: 'inline-flex', alignItems: 'center', gap: 7, height: 32, padding: '0 13px', fontSize: 12 }}>
-                        <Bell size={13.5} /> Probar Toast
+                        <Bell size={13.5} /> Probar aviso en West
                       </button>
                     </div>
                     <p style={{ fontSize: 11.5, color: 'var(--text-muted)', lineHeight: 1.5, margin: 0 }}>Los recordatorios reales (tareas por vencer, tareas vencidas, eventos y sesiones de estudio) llegan solos cuando corresponde, una vez por ocurrencia.</p>
@@ -2491,7 +2491,7 @@ export default function Legacy({ tab: activeTab }: { tab: SettingsTab }) {
                         {/* Total weight header */}
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', paddingBottom: 12, borderBottom: '1px solid var(--border-soft)', marginBottom: 14 }}>
                           <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, flexWrap: 'wrap' }}>
-                            <span style={{ fontSize: 11, fontWeight: 560, color: 'var(--text-tertiary)', letterSpacing: '0.04em', textTransform: 'uppercase' }}>
+                            <span style={{ fontSize: 11, fontWeight: 560, color: 'var(--text-tertiary)', letterSpacing: '0.04em', textTransform: 'none' }}>
                               {useDisk ? 'En disco' : 'Total'}
                             </span>
                             <span style={{ fontSize: 18, fontWeight: 650, color: 'var(--text-primary)', fontFamily: 'var(--font-mono)', letterSpacing: '-0.02em' }}>
@@ -2667,7 +2667,7 @@ export default function Legacy({ tab: activeTab }: { tab: SettingsTab }) {
                             {d.root ? <Boxes size={13} /> : <HardDrive size={13} />}
                           </span>
                           <div style={{ minWidth: 0, flex: 1 }}>
-                            <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-tertiary)', letterSpacing: '0.04em', textTransform: 'uppercase' }}>{d.label}</div>
+                            <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-tertiary)', letterSpacing: '0.04em', textTransform: 'none' }}>{d.label}</div>
                             <div style={{ fontSize: 11, color: 'var(--text-secondary)', fontFamily: 'var(--font-mono)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={d.path}>{d.path}</div>
                           </div>
                           <CopyButton text={d.path} />
@@ -2687,7 +2687,7 @@ export default function Legacy({ tab: activeTab }: { tab: SettingsTab }) {
 
                 {/* Respaldo y migración */}
                 <div className="bento-card" style={{ padding: '20px 22px', display: 'flex', flexDirection: 'column', gap: 12 }}>
-                  <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-secondary)', letterSpacing: '0.06em', textTransform: 'uppercase', marginBottom: 2, display: 'block' }}>Respaldo y migración de datos</span>
+                  <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-secondary)', letterSpacing: '0.06em', textTransform: 'none', marginBottom: 2, display: 'block' }}>Respaldo y migración de datos</span>
                   <div style={{ fontSize: 11.5, color: 'var(--text-tertiary)', lineHeight: 1.6 }}>
                     Exporta todo tu contenido (notas, tareas, cursos, eventos, hábitos, música, ajustes) a un archivo
                     para pasarlo a otra computadora o a una futura versión. Al instalar una versión nueva sobre esta
@@ -2718,7 +2718,7 @@ export default function Legacy({ tab: activeTab }: { tab: SettingsTab }) {
 
                 {/* Hecho por */}
                 <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2, padding: '18px 0 6px' }}>
-                  <span style={{ fontSize: 11, fontWeight: 500, color: 'var(--text-tertiary)', letterSpacing: '0.08em', textTransform: 'uppercase' }}>Hecho por</span>
+                  <span style={{ fontSize: 11, fontWeight: 500, color: 'var(--text-tertiary)', letterSpacing: '0.08em', textTransform: 'none' }}>Hecho por</span>
                   <span style={{ fontSize: 17, fontWeight: 600, color: 'var(--text-primary)', fontFamily: 'var(--font-heading)', letterSpacing: '-0.01em' }}>MaxCB</span>
                 </div>
 
@@ -3255,7 +3255,7 @@ function CharacterDrawModal({ currentDraw, currentSpeeds, characterSize, onSave,
 
         {/* Preview within bar */}
         <div style={{ padding: '14px', borderRadius: 10, background: 'var(--bg-deep)', border: '1px solid var(--border-default)', marginBottom: 16 }}>
-          <div style={{ fontSize: 11, fontWeight: 500, color: 'var(--text-muted)', letterSpacing: '0.06em', textTransform: 'uppercase', marginBottom: 10 }}>Preview en la barra</div>
+          <div style={{ fontSize: 11, fontWeight: 500, color: 'var(--text-muted)', letterSpacing: '0.06em', textTransform: 'none', marginBottom: 10 }}>Preview en la barra</div>
           <div style={{ position: 'relative', height: 48, display: 'flex', alignItems: 'center', padding: '0 4px' }}>
             <div style={{ flex: 1, height: 3, borderRadius: 2, background: 'rgba(255,255,255,0.06)', position: 'relative' }}>
               <div style={{ width: '45%', height: '100%', borderRadius: 2, background: 'var(--accent)' }} />

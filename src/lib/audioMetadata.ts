@@ -1,5 +1,5 @@
 import { readFile } from '@tauri-apps/plugin-fs';
-import * as mm from 'music-metadata';
+import type { IAudioMetadata } from 'music-metadata';
 import { cleanMusicDisplayText } from './textSanitize';
 
 function decodeUtf8OrWin1252(data: Uint8Array): string {
@@ -404,7 +404,9 @@ export async function extractAudioMetadata(
     const mimeType = mimeMap[ext] || 'audio/mpeg';
 
     // music-metadata (silencioso: si falla se usa el parseo manual)
-    let metadata: mm.IAudioMetadata | null = null;
+    let metadata: IAudioMetadata | null = null;
+    // Loaded on the first import of a song, not when West starts.
+    const mm = await import('music-metadata');
     try {
       const audioFile = new File([data], fileName, { type: mimeType });
       metadata = await mm.parseBlob(audioFile);
