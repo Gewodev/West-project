@@ -150,3 +150,7 @@
 .msc-drag:is(:hover, :focus-within) .msc-song-position svg, .msc-drag:is(:hover, :focus-within) .msc-song-remove { opacity: 1; }
 .msc-drag:is(:hover, :focus-within) .msc-song-position b { opacity: 0; }
 @media (hover: none) { .msc-song-remove { opacity: 1; } }
+
+.msc-favorites { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.msc-source { justify-self: start; }
+.msc-youtube-cover { display: grid; place-items: center; background: var(--w-fill-2); }

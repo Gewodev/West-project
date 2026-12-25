@@ -21,6 +21,7 @@ import WindowedList from './WindowedList';
 type MusicSortMode = 'recent' | 'title' | 'artist' | 'duration' | 'daily';
 type MusicViewMode = 'list' | 'grid';
 import OfflineButton from './OfflineButton';
+import { Cover } from './MusicPlaylists';
 import { offlineSongsOf } from '../../lib/offlineMusic';
 
 export default function MusicLibrary({ workspaceId = 'default',favoritesOnly=false }: {
@@ -191,14 +192,24 @@ export default function MusicLibrary({ workspaceId = 'default',favoritesOnly=fal
     };
 
     return <section className="music-library" aria-label={favoritesOnly ? 'Favoritas' : 'Mis canciones'}>
-      <header className="msc-head">
+      {favoritesOnly ? <header className="msc-hero">
+        <Cover list={{ name: 'Favoritas' }} tracks={baseLibrary}/>
+        <div>
+          <h2>Favoritas</h2>
+          <p>{listLength(tracks)}</p>
+          <div className="msc-hero-actions">
+            <IconButton label="Reproducir favoritas" variant="primary" size={46} disabled={!a.hydrated || !tracks.length} onClick={() => playAll(false)}><Play size={20} fill="currentColor" strokeWidth={0}/></IconButton>
+            <IconButton label="Reproducir favoritas en aleatorio" size={46} disabled={!a.hydrated || !tracks.length} onClick={() => playAll(true)}><Shuffle size={19}/></IconButton>
+            <OfflineButton collection="west:favorites" name="Favoritas" songs={offlineSongs}/>
+          </div>
+        </div>
+      </header> : <header className="msc-head">
         <div className="msc-head-play">
-          <IconButton label={favoritesOnly ? 'Reproducir favoritas' : 'Reproducir mis canciones'} variant="primary" size={42} disabled={!a.hydrated || !tracks.length} onClick={() => playAll(false)}><Play size={19} fill="currentColor" strokeWidth={0}/></IconButton>
+          <IconButton label="Reproducir mis canciones" variant="primary" size={42} disabled={!a.hydrated || !tracks.length} onClick={() => playAll(false)}><Play size={19} fill="currentColor" strokeWidth={0}/></IconButton>
           <IconButton label="Reproducir en aleatorio" size={42} disabled={!a.hydrated || !tracks.length} onClick={() => playAll(true)}><Shuffle size={18}/></IconButton>
           <span className="msc-count">{listLength(tracks)}</span>
         </div>
         <div className="msc-head-tools">
-          {favoritesOnly && <OfflineButton collection="west:favorites" name="Favoritas" songs={offlineSongs}/>}
           <button className="btn-secondary" disabled={!a.hydrated} onClick={() => void importFiles(true)}><FolderOpen size={16}/>Carpeta</button>
           <button className="btn-primary" disabled={!a.hydrated} onClick={() => void importFiles()}><Upload size={16}/>Importar</button>
           <div ref={menu.root} className="msc-select">
@@ -209,7 +220,7 @@ export default function MusicLibrary({ workspaceId = 'default',favoritesOnly=fal
             </div>}
           </div>
         </div>
-      </header>
+      </header>}
       <div className="msc-filters">
         <label className="msc-search">
           <Search size={16}/>

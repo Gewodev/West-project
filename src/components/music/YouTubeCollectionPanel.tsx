@@ -290,8 +290,10 @@ function ExploreCarousel({
   );
 }
 
-export default function YouTubeCollectionPanel({ view: initialView, onSettings }: {
+export default function YouTubeCollectionPanel({ view: initialView, onSettings, locked }: {
   view?: YouTubePageView; onSettings: () => void;
+  /** Shows only the given section, as when Favoritas embeds the liked songs. */
+  locked?: boolean;
 }) {
   const account = useWestAccount();
   const isLinked = Boolean(account.youtubeLinked || account.youtubeReady);
@@ -336,8 +338,9 @@ export default function YouTubeCollectionPanel({ view: initialView, onSettings }
   });
 
   useEffect(() => {
+    if (locked) return;
     try { localStorage.setItem(YT_ACTIVE_TAB_KEY, tab); } catch { /* ignore */ }
-  }, [tab]);
+  }, [tab, locked]);
 
   useEffect(() => {
     try {
@@ -1022,6 +1025,8 @@ export default function YouTubeCollectionPanel({ view: initialView, onSettings }
                 <small>{items.length ? `${items.length} canciones` : 'Lista de YouTube Music'}</small>
               </div>
             </>
+          ) : locked ? (
+            <div className="west-yt-title-stack"><h2>Me gusta</h2><small>{items.length ? `${items.length} canciones` : 'YouTube Music'}</small></div>
           ) : (
             <nav className="west-yt-subtabs" aria-label="Secciones de YouTube Music">
               {TABS.map(entry => (
@@ -1067,7 +1072,7 @@ export default function YouTubeCollectionPanel({ view: initialView, onSettings }
           )}
           {!list && tab === 'favorites' && rows.length > 0 && (
             <button type="button" className="btn-secondary west-yt-sync-btn" onClick={importCurrentFavorites}>
-              <ListPlus size={13} /> Importar a Mis canciones
+              <ListPlus size={13} /> {locked ? 'Añadir a mis favoritas' : 'Importar a Mis canciones'}
             </button>
           )}
           {!list && tab === 'artists' && rows.length > 0 && (
