@@ -137,14 +137,10 @@ export default function WestSelect({
           height: compact ? 30 : 34,
           minHeight: compact ? 30 : 34,
           minWidth: compact ? 110 : 148,
-          padding: compact ? '0 9px' : '0 10px',
-          fontSize: compact ? 11.5 : 12.5,
-          color: 'var(--ink, var(--text-primary))',
-          background: 'var(--surface-1, var(--bg-elevated))',
-          border: open ? '1px solid var(--accent)' : '1px solid var(--line, var(--border-default))',
-          borderRadius: 8,
-          cursor: disabled ? 'not-allowed' : 'pointer',
-          opacity: disabled ? 0.55 : 1,
+          padding: compact ? '0 10px' : '0 12px',
+          fontSize: compact ? 12 : 13,
+          cursor: disabled ? 'default' : 'pointer',
+          opacity: disabled ? 0.5 : 1,
           textAlign: 'left',
           boxSizing: 'border-box',
           ...style,
@@ -204,7 +200,7 @@ export default function WestSelect({
             aria-label={ariaLabel}
             onMouseDown={e => e.stopPropagation()}
             onClick={e => e.stopPropagation()}
-            className="no-scrollbar"
+            className="w-pop no-scrollbar"
             style={{
               position: 'fixed', right: 'auto', bottom: 'auto', margin: 0, pointerEvents: 'auto',
               top: pos.top,
@@ -214,14 +210,6 @@ export default function WestSelect({
               maxHeight: 280,
               overflowY: 'auto',
               zIndex: 100090,
-              background: 'var(--bg-elevated-raw, var(--canvas, #141418))',
-              border: '1px solid var(--line-strong, rgba(255,255,255,0.16))',
-              borderRadius: 11,
-              boxShadow: '0 20px 54px rgba(0,0,0,0.52), 0 0 0 1px rgba(255,255,255,0.05)',
-              padding: 5,
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 2,
             }}
           >
             {options.map((opt, idx) => {
@@ -240,32 +228,8 @@ export default function WestSelect({
                     onChange(opt.value);
                     setOpen(false);
                   }}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 8,
-                    width: '100%',
-                    padding: '7px 9px',
-                    borderRadius: 7,
-                    border: 'none',
-                    background: active
-                      ? 'color-mix(in srgb, var(--accent) 16%, transparent)'
-                      : hovered
-                        ? 'color-mix(in srgb, var(--ink) 7%, transparent)'
-                        : 'transparent',
-                    color: active
-                      ? 'var(--ink, var(--text-primary))'
-                      : hovered
-                        ? 'var(--ink, var(--text-primary))'
-                        : 'var(--ink-2, var(--text-secondary))',
-                    fontSize: 12,
-                    fontWeight: active ? 600 : 480,
-                    cursor: opt.disabled ? 'not-allowed' : 'pointer',
-                    opacity: opt.disabled ? 0.45 : 1,
-                    textAlign: 'left',
-                    transition: 'background-color 100ms ease',
-                  }}
+                  className="unstyled-btn w-menu-item"
+                  data-active={hovered || undefined}
                 >
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0, flex: 1 }}>
                     {opt.color && (
@@ -283,7 +247,7 @@ export default function WestSelect({
                       {opt.label}
                     </span>
                   </span>
-                  {active && <Check size={13} style={{ color: 'var(--accent)', flexShrink: 0 }} />}
+                  {active && <Check size={14} />}
                 </button>
               );
             })}

@@ -1,0 +1,100 @@
+/* Inicio: shared look of the widgets. Each family adds its own sheet. */
+.wh-card {
+  --pad: 18px;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  padding: var(--pad);
+  font: 450 13px/1.35 var(--font-primary);
+  letter-spacing: -.006em;
+}
+@container widget (max-height: 135px) { .wh-card { --pad: 14px 16px; } }
+.wh-card[data-flush] { --pad: 0px; }
+.wh-card[data-flush] .wh-body { overflow: clip; border-radius: var(--r); }
+
+/* A card filled with colour. Text picks black or white by the lightness of the fill. */
+.wh-card[data-fill] {
+  --on: #fff;
+  --ink: var(--on);
+  --ink-2: color-mix(in srgb, var(--on) 82%, transparent);
+  --ink-3: color-mix(in srgb, var(--on) 68%, transparent);
+  --w-fill-1: color-mix(in srgb, var(--on) 14%, transparent);
+  --w-fill-2: color-mix(in srgb, var(--on) 20%, transparent);
+  --w-fill-3: color-mix(in srgb, var(--on) 30%, transparent);
+  color: var(--on);
+}
+@supports (color: oklch(from red l c h)) {
+  .wh-card[data-fill] { --on: oklch(from var(--fill) clamp(.16, (.68 - l) * 1000, 1) 0 h); }
+}
+.wh-card[data-fill] > .w-card-surface { background: var(--fill); }
+
+.wh-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex: none;
+  min-width: 0;
+  margin-bottom: 10px;
+}
+.wh-card[data-cut] .wh-head { padding-right: 38px; }
+.wh-head h3 {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink);
+  font: 600 13.5px/1.3 var(--font-primary);
+  letter-spacing: -.012em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wh-aside { flex: none; color: var(--ink-3); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.wh-body { position: relative; display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
+
+/* Whole-card button under the content */
+.wh-open { position: absolute; inset: 0; z-index: 0; border-radius: var(--r) !important; cursor: pointer; }
+.wh-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.wh-card[data-open] .wh-head, .wh-card[data-open] .wh-body { pointer-events: none; }
+.wh-card[data-open] :is(.wh-above, .w-card-action) { pointer-events: auto; position: relative; z-index: 1; }
+.wh-card[data-open] > .w-card-action { position: absolute; z-index: 2; }
+@media (hover: hover) {
+  .wh-card[data-open]:has(> .wh-open:hover) > .w-card-surface { background: color-mix(in srgb, var(--ink) 3%, var(--w-card)); }
+  .wh-card[data-fill][data-open]:has(> .wh-open:hover) > .w-card-surface { background: color-mix(in srgb, var(--on) 7%, var(--fill)); }
+}
+
+/* Numbers: the one big thing in a small widget */
+.wh-num {
+  color: var(--ink);
+  font: 600 clamp(26px, 30cqmin, 64px)/1 var(--font-primary);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -.045em;
+}
+.wh-num small { margin-left: .12em; color: var(--ink-3); font-size: .46em; font-weight: 550; letter-spacing: -.02em; }
+.wh-note { margin: 0; color: var(--ink-3); font-size: 12px; line-height: 1.4; }
+
+/* Lists */
+.wh-list { display: grid; flex: 1; align-content: start; column-gap: 20px; min-height: 0; margin: 0; padding: 0; overflow: hidden; list-style: none; }
+.wh-list > li { display: flex; align-items: center; min-width: 0; }
+.wh-more { color: var(--ink-3); font-size: 12px; }
+.wh-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  text-align: left;
+}
+.wh-row-text { display: grid; flex: 1; min-width: 0; }
+.wh-row-text > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wh-row-text b { color: var(--ink); font-weight: 520; }
+.wh-row-text small { color: var(--ink-3); font-size: 11.5px; }
+.wh-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--tone, var(--accent)); }
+
+.wh-empty { display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-end; flex: 1; gap: 10px; min-height: 0; }
+.wh-empty p { max-width: 34ch; margin: 0; color: var(--ink-2); font-size: 13px; line-height: 1.45; text-wrap: pretty; }
+@container widget (max-height: 135px) {
+  .wh-empty { flex-direction: row; align-items: flex-end; justify-content: space-between; }
+  .wh-empty p { font-size: 12.5px; line-height: 1.35; }
+  .wh-empty > button { flex: none; }
+}

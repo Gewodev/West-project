@@ -1,11 +1,10 @@
 /* ═══════════════════════════════════════════════════════════════════════════
    WEST / ANGU + ORCA IDE MINIMALIST DESIGN SYSTEM & RESPONSIVE SHELL
-   Preserves morphological button borders (7px 3px 7px 3px) while elevating
+   Buttons and controls live in west-ui.css; this file covers
    blocks, cards, hairlines, Orca sidebar, settings overlay, notes, and plugins.
    ═══════════════════════════════════════════════════════════════════════════ */
 
 :root {
-  --action-radius: 7px 3px 7px 3px;
   --block-radius: 10px;
   --panel-radius: 12px;
 }
@@ -67,49 +66,6 @@ body,
 h1, h2, h3, h4, .page-title, .section-title {
   letter-spacing: -0.022em;
   line-height: 1.22;
-}
-
-/* ─── Morphological Button Refinement (Preserving asymmetric border shape) ─── */
-button:not(.unstyled-btn):not(.color-swatch-btn):not(.angu-swatch-circle):not(.canvas-tool-dot):not(.orca-sidebar-icon-btn),
-.btn-primary,
-.btn-secondary,
-.btn-ghost {
-  border-radius: var(--action-radius);
-  font-family: var(--font-primary);
-  letter-spacing: -0.005em;
-  transition: background-color 140ms var(--ease), border-color 140ms var(--ease), color 140ms var(--ease), transform 100ms var(--ease), box-shadow 140ms var(--ease);
-}
-
-:is(.single-environment, .desktop-edit-backdrop, .mcp-approval, body) .btn-primary {
-  background: var(--accent) !important;
-  color: var(--accent-text, #ffffff) !important;
-  border: 1px solid color-mix(in srgb, var(--accent) 82%, rgba(255, 255, 255, 0.22)) !important;
-  box-shadow: none !important;
-  min-height: 31px !important;
-  padding: 5px 12px !important;
-  font-size: 12.5px !important;
-  font-weight: 550 !important;
-}
-
-:is(.single-environment, .desktop-edit-backdrop, .mcp-approval, body) .btn-primary:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--accent) 90%, #ffffff 10%) !important;
-  box-shadow: none !important;
-}
-
-:is(.single-environment, .desktop-edit-backdrop, .mcp-approval, body) .btn-secondary {
-  background: var(--bg-surface) !important;
-  color: var(--text-primary) !important;
-  border: 1px solid var(--border-default) !important;
-  box-shadow: none !important;
-  min-height: 31px !important;
-  padding: 5px 12px !important;
-  font-size: 12.5px !important;
-  font-weight: 500 !important;
-}
-
-:is(.single-environment, .desktop-edit-backdrop, .mcp-approval, body) .btn-secondary:hover:not(:disabled) {
-  background: var(--bg-elevated) !important;
-  border-color: var(--border-strong) !important;
 }
 
 /* ─── Ultra-Minimalist Main Stage, Headers & Zero-Gap Native Viewport ─── */
@@ -5176,50 +5132,6 @@ html[data-window-maximized="false"] body::after {
 }
 
 /* ─── Final Orca Toolbar, Segmented Controls, Planner Tabs & Mobile Tasks Grid ─── */
-.single-environment :is(.btn-primary, .btn-secondary) {
-  border-radius: 7px !important;
-  min-height: 30px !important;
-  box-shadow: none !important;
-}
-
-.single-environment :is(.workspace-segmented, .task-view-switcher, .planner-view-tabs) {
-  border-radius: 8px !important;
-  border: 1px solid var(--line) !important;
-  background: var(--surface-1) !important;
-  padding: 3px !important;
-  gap: 2px !important;
-  height: 32px !important;
-  box-shadow: none !important;
-}
-
-.single-environment :is(.workspace-segmented, .task-view-switcher, .planner-view-tabs) button {
-  width: auto !important;
-  min-width: 0 !important;
-  height: 24px !important;
-  min-height: 24px !important;
-  padding: 0 10px !important;
-  border-radius: 6px !important;
-  font-size: 12px !important;
-  line-height: 1 !important;
-  display: inline-flex !important;
-  align-items: center !important;
-  justify-content: center !important;
-  gap: 5px !important;
-  box-shadow: none !important;
-}
-
-.single-environment :is(.workspace-segmented, .task-view-switcher, .planner-view-tabs) button[aria-pressed="true"] {
-  background: var(--canvas) !important;
-  color: var(--ink) !important;
-  border: 1px solid var(--line-strong) !important;
-}
-
-.single-environment :is(.workspace-segmented, .task-view-switcher, .planner-view-tabs) button[aria-pressed="false"] {
-  background: transparent !important;
-  color: var(--ink-3) !important;
-  border: 1px solid transparent !important;
-}
-
 .single-environment .planner-workspace-toolbar {
   flex-wrap: wrap !important;
   gap: 10px 12px !important;
