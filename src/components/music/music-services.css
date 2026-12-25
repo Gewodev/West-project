@@ -268,3 +268,8 @@
 .lyrics-study footer button { flex: 1; justify-content: center; }
 .lyrics-study footer .btn-secondary { background: rgb(255 255 255 / .12); color: #fff; }
 @keyframes lyrics-study-in { from { opacity: 0; transform: translateY(14px) scale(.97); } }
+
+/* La que suena y los botones de reproducir todo en Descubrir. */
+.catalog-song[data-current] .catalog-song-open{color:var(--accent)}
+.discover-play-all{display:inline-flex;gap:8px;margin-left:auto}
+.discover-section-head:has(.discover-play-all){display:flex;align-items:center;gap:12px;flex-wrap:wrap}
