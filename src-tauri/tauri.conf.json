@@ -31,9 +31,46 @@
                                  "dangerousDisableAssetCspModification":  ["style-src"],
                                  "assetProtocol":  {
                                                        "enable":  true,
-                                                       "scope":  [
-                                                                     "**"
-                                                                 ]
+                                                       "scope":  {
+                                                       "allow": ["**"],
+                                                       "deny": [
+                                                           "$HOME/.ssh/**",
+                                                           "$HOME/.aws/**",
+                                                           "$HOME/.azure/**",
+                                                           "$HOME/.config/**",
+                                                           "$HOME/.docker/**",
+                                                           "$HOME/.gnupg/**",
+                                                           "$HOME/.kube/**",
+                                                           "$HOME/.claude/**",
+                                                           "$HOME/.codex/**",
+                                                           "$HOME/.git-credentials",
+                                                           "$HOME/.gitconfig",
+                                                           "$HOME/.netrc",
+                                                           "$HOME/.npmrc",
+                                                           "$HOME/AppData/Local/1Password/**",
+                                                           "$HOME/AppData/Local/BraveSoftware/**",
+                                                           "$HOME/AppData/Local/Chromium/**",
+                                                           "$HOME/AppData/Local/Google/**",
+                                                           "$HOME/AppData/Local/Microsoft/**",
+                                                           "$HOME/AppData/Local/Mozilla/**",
+                                                           "$HOME/AppData/Local/Vivaldi/**",
+                                                           "$HOME/AppData/Roaming/Bitwarden*/**",
+                                                           "$HOME/AppData/Roaming/Claude/**",
+                                                           "$HOME/AppData/Roaming/Code/**",
+                                                           "$HOME/AppData/Roaming/Cursor/**",
+                                                           "$HOME/AppData/Roaming/GitHub CLI/**",
+                                                           "$HOME/AppData/Roaming/KeePass*/**",
+                                                           "$HOME/AppData/Roaming/Microsoft/**",
+                                                           "$HOME/AppData/Roaming/Mozilla/**",
+                                                           "$HOME/AppData/Roaming/Opera Software/**",
+                                                           "$HOME/AppData/Roaming/Telegram Desktop/**",
+                                                           "$HOME/AppData/Roaming/discord/**",
+                                                           "$HOME/AppData/Roaming/gcloud/**",
+                                                           "**/west-account.*",
+                                                           "**/west-spotify.*",
+                                                           "**/apheka-mcp-key.*"
+                                                       ]
+                                                     }
                                                    }
                              }
             },

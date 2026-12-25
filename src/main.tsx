@@ -7,6 +7,7 @@ import FloatingTimer from "./components/FloatingTimer";
 import PdfViewerWindow from "./components/PdfViewerWindow";
 import {invoke,isTauri} from "@tauri-apps/api/core";
 import {retireMediaState} from "./lib/retiredMedia";
+import {protectLegacyAiKey} from "./lib/aiKeyMigration";
 import '@fontsource/geist/latin-400.css';
 import '@fontsource/geist/latin-500.css';
 import '@fontsource/geist/latin-600.css';
@@ -95,6 +96,7 @@ if (label === "floating-timer") {
 } else if (label === "youtube-player") {
   rootEl.replaceChildren();
 } else {
+  void protectLegacyAiKey();
   ReactDOM.createRoot(rootEl).render(
     <ErrorBoundary>
       <App />
