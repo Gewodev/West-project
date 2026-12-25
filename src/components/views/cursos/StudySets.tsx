@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import type { TopicFlashcard } from '../../../store/AppContext';
+import { intervalLabel, reviewInterval } from '../../../lib/flashcardSchedule';
 
 // Tarjeta de estudio: TopicFlashcard + groupName (carpeta/set dentro del tema, persistido como campo extra)
 export type SetCard = TopicFlashcard & { groupName?: string };
@@ -27,9 +28,6 @@ const CARD_COLOR = '#8B5CF6';
 const TEST_COLOR = '#F59E0B';
 const MATCH_COLOR = '#10B981';
 const EASE = 'cubic-bezier(0.16,1,0.3,1)';
-
-// Intervalos SRS idénticos al repaso del tema (Cursos.tsx)
-const SRS_MS = { again: 10 * 60 * 1000, hard: 24 * 3600 * 1000, good: 3 * 24 * 3600 * 1000, easy: 7 * 24 * 3600 * 1000 } as const;
 
 const shuffle = <T,>(arr: T[]): T[] => {
   const a = [...arr];
@@ -221,7 +219,7 @@ export default function StudySets({ open, topicTitle, groupName, accent, flashca
     onChange(flashcards.map(c => c.id === card.id ? {
       ...c,
       difficulty: g === 'again' ? 'dificil' : g === 'easy' ? 'facil' : c.difficulty === 'facil' ? 'bueno' : c.difficulty,
-      lastReviewed: now, nextReview: now + SRS_MS[g],
+      lastReviewed: now, nextReview: now + reviewInterval(c, g),
     } : c));
     setStats(s => ({ done: s.done + 1, again: s.again + (g === 'again' ? 1 : 0), easy: s.easy + (g === 'easy' ? 1 : 0) }));
     if (g === 'again') {
@@ -339,7 +337,7 @@ export default function StudySets({ open, topicTitle, groupName, accent, flashca
         setMatchDone(true);
         // Repaso ligero: marca las emparejadas como repasadas
         const now = Date.now();
-        onChange(flashcards.map(c => next.has(c.id) ? { ...c, lastReviewed: now, nextReview: now + SRS_MS.good } : c));
+        onChange(flashcards.map(c => next.has(c.id) ? { ...c, lastReviewed: now, nextReview: now + reviewInterval(c, 'good') } : c));
       }
     } else {
       setWrongPair([picked.key, t.key]); setMatchFails(f => f + 1); setPicked(null);
@@ -549,17 +547,17 @@ export default function StudySets({ open, topicTitle, groupName, accent, flashca
                 {flipped && (
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
                     {([
-                      { g: 'again', label: 'Otra vez', sub: '10 min', color: '#EF4444' },
-                      { g: 'hard', label: 'Difícil', sub: '1 día', color: '#F59E0B' },
-                      { g: 'good', label: 'Bien', sub: '3 días', color: '#3B82F6' },
-                      { g: 'easy', label: 'Fácil', sub: '7 días', color: '#10B981' },
+                      { g: 'again', label: 'Otra vez', color: '#EF4444' },
+                      { g: 'hard', label: 'Difícil', color: '#F59E0B' },
+                      { g: 'good', label: 'Bien', color: '#3B82F6' },
+                      { g: 'easy', label: 'Fácil', color: '#10B981' },
                     ] as const).map(b => (
                       <button key={b.g} onClick={() => grade(b.g)}
                         style={{ minWidth: 104, padding: '10px 15px', borderRadius: 11, border: `1px solid ${b.color}30`, background: `${b.color}0d`, cursor: 'pointer', transition: 'all 130ms' }}
                         onMouseEnter={e => { e.currentTarget.style.background = `${b.color}1c`; e.currentTarget.style.transform = 'translateY(-1px)'; }}
                         onMouseLeave={e => { e.currentTarget.style.background = `${b.color}0d`; e.currentTarget.style.transform = 'translateY(0)'; }}>
                         <div style={{ fontSize: 11.5, fontWeight: 700, color: b.color }}>{b.label}</div>
-                        <div style={{ fontSize: 8.5, color: 'var(--text-tertiary)', marginTop: 2 }}>Próximo en {b.sub}</div>
+                        <div style={{ fontSize: 8.5, color: 'var(--text-tertiary)', marginTop: 2 }}>Próximo en {intervalLabel(deck[idx], b.g)}</div>
                       </button>
                     ))}
                   </div>

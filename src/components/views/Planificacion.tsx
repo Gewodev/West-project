@@ -1,7 +1,5 @@
 import StudySessionControls from '../ui/StudySessionControls';
 import {useTaskPresentationSlice} from "../../store/AppContext";
-import TimeControl from '../ui/TimeControl';
-import DurationControl from '../ui/DurationControl';
 import {clockMinutes,clockFromMinutes,sessionTimingError} from '../../lib/timeControl';
 import PlanSelectDropdown from '../ui/PlanSelectDropdown';
 import WestDatePicker from '../ui/WestDatePicker';
@@ -10,46 +8,36 @@ import WorkspaceHeader from '../ui/WorkspaceHeader';
  * Planificacion.tsx — Enterprise Academic Planner (v2 Revamp)
  */
 
-import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import toast from 'react-hot-toast';
-import LiveClock from '../ui/LiveClock';
 import { createPortal } from 'react-dom';
 import {
-  ChevronLeft, ChevronRight, ChevronUp, ChevronDown, FolderOpen, Plus, Minus, Calendar, CalendarDays, CalendarRange, CalendarClock, LayoutGrid, Clock, X, Trash2, Check, CheckSquare, CheckCircle2, Pencil, BookOpen
+  ChevronLeft, ChevronRight, Plus, Calendar, CalendarDays, CalendarRange, CalendarClock, LayoutGrid, Clock, X, Trash2, CheckSquare
 } from 'lucide-react';
-import { useApp, fmtClock, fmtTimeRange } from '../../store/AppContext';
+import { type PlannedSession } from '../../store/AppContext';
 import {
   format, addMonths, subMonths, startOfMonth, endOfMonth,
   startOfWeek, endOfWeek, eachDayOfInterval, isSameMonth,
-  isSameDay, isToday, addDays, subDays, addWeeks, subWeeks,
+  isToday, addDays, subDays, addWeeks, subWeeks,
   isBefore,
 } from 'date-fns';
 import { es } from 'date-fns/locale';
-import NotificationBell from '../ui/NotificationBell';
-import {
-  DndContext, DragOverlay,
-  useDraggable, useDroppable,
-  PointerSensor, useSensor, useSensors,
-} from '@dnd-kit/core';
 
 import EventModal, { PlanEvent } from './planificacion/EventModal';
 import ScheduleBuilder, { ScheduleClass } from './planificacion/ScheduleBuilder';
 import { SCHEDULE_EDITOR_EVENT } from '../../lib/scheduleShortcut';
-import { getPlannerScheduleProfileIds, hydrateScheduleStoreFromBackup, loadScheduleStore, SCHEDULE_STORE_EVENT, type ScheduleStoreState } from '../../lib/scheduleProfiles';
+import { getPlannerScheduleProfileIds } from '../../lib/scheduleProfiles';
+import { useScheduleStore } from '../../hooks/useScheduleStore';
 import HabitsView from './planificacion/HabitsView';
 import LateralPanel, { SelectedItem } from './planificacion/LateralPanel';
-import { fuzzyMatch } from '../../lib/fuzzy';
-import { safeSet } from '../../lib/safeStorage';
+import WeekDayView, { type SessionPatch } from './planificacion/WeekDayView';
+import { eventsOn, sessionsOn, isRecurring, moveSeries, overrideOccurrence, removeOccurrence, type EventOccurrence, type EventPatch } from '../../lib/plannerOccurrences';
 import { loadPlanner as loadStore, peekPlanner as peekStore, PLANNER_CHANGED, savePlanner as saveStore } from '../../lib/plannerStore';
 import { dedupePlannerEvents } from '../../lib/google/syncDedupe';
 import {holdAmbientMotion} from '../../lib/ambientMotion';
 import { clearFeaturedEvent } from '../../lib/featuredEvent';
 
-const H_START = 0;
-const H_END   = 23;
-const H_PX    = 64; 
 const DAY_LABELS = ['Lun','Mar','Mié','Jue','Vie','Sáb','Dom'];
-const REVIEW_LEVEL_COLORS = ['#EF4444', '#F97316', '#F59E0B', '#FBBF24', '#EAB308', '#A3E635', '#84CC16', '#4ADE80', '#22C55E', '#10B981'];
 
 
 type PlanView = 'week' | 'day' | 'month' | 'year';
@@ -71,67 +59,8 @@ function timeToFrac(t: string): number {
   const [h, m] = t.split(':').map(Number);
   return h + m / 60;
 }
-function fracToTime(f: number): string {
-  const h = Math.floor(f), m = Math.round((f - h) * 60);
-  return `${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}`;
-}
-function nowFrac() { const n = new Date(); return n.getHours() + n.getMinutes()/60 + n.getSeconds()/3600; }
 
-function eventTop(ev: PlanEvent | ScheduleClass): number { return (timeToFrac(ev.startTime) - H_START) * H_PX; }
-function eventHeight(ev: PlanEvent | ScheduleClass): number {
-  const d = timeToFrac(ev.endTime) - timeToFrac(ev.startTime);
-  return Math.max(d * H_PX, 24); // Remove -2 to make blocks flush and sharp
-}
 
-const HOURS = Array.from({ length: H_END - H_START + 1 }, (_, i) => H_START + i);
-
-function getLayout(events: (PlanEvent | ScheduleClass)[], overlays: { id: string; start: number; end: number }[]) {
-  const sorted = [...events.map(event => ({ id: event.id, start: timeToFrac(event.startTime), end: timeToFrac(event.endTime) })), ...overlays]
-    .sort((a, b) => a.start - b.start);
-  let groups: (typeof sorted)[] = [];
-  let currentGroup: typeof sorted = [];
-  let groupEnd = 0;
-  
-  for (const ev of sorted) {
-    const s = ev.start;
-    const e = ev.end;
-    if (currentGroup.length === 0) {
-      currentGroup.push(ev);
-      groupEnd = e;
-    } else if (s < groupEnd) {
-      currentGroup.push(ev);
-      groupEnd = Math.max(groupEnd, e);
-    } else {
-      groups.push(currentGroup);
-      currentGroup = [ev];
-      groupEnd = e;
-    }
-  }
-  if (currentGroup.length > 0) groups.push(currentGroup);
-  
-  const layout = new Map<string, { left: number, width: number }>();
-  for (const g of groups) {
-    const cols: (typeof sorted)[] = [];
-    for (const ev of g) {
-      let placed = false;
-      for (let i=0; i<cols.length; i++) {
-        const last = cols[i][cols[i].length - 1];
-        if (last.end <= ev.start) {
-          cols[i].push(ev);
-          placed = true;
-          break;
-        }
-      }
-      if (!placed) cols.push([ev]);
-    }
-    for (let i=0; i<cols.length; i++) {
-      for (const ev of cols[i]) {
-        layout.set(ev.id, { left: (i / cols.length) * 100, width: (1 / cols.length) * 100 });
-      }
-    }
-  }
-  return layout;
-}
 
 // Function to visually merge consecutive schedule classes of the same type
 function getMergedClasses(classes: ScheduleClass[]) {
@@ -169,21 +98,7 @@ export default function Planificacion() {
 
   const [events, setEvents]    = useState<PlanEvent[]>([]);
   const [classes, setClasses]  = useState<ScheduleClass[]>([]);
-  const [scheduleStore, setScheduleStore] = useState(loadScheduleStore);
-  useEffect(() => {
-    let alive = true;
-    const sync = (event: Event) => {
-      setScheduleStore((event as CustomEvent<ScheduleStoreState>).detail || loadScheduleStore());
-    };
-    window.addEventListener(SCHEDULE_STORE_EVENT, sync);
-    window.addEventListener('storage', sync);
-    void hydrateScheduleStoreFromBackup().then(store => { if (alive && store) setScheduleStore(store); });
-    return () => {
-      alive = false;
-      window.removeEventListener(SCHEDULE_STORE_EVENT, sync);
-      window.removeEventListener('storage', sync);
-    };
-  }, []);
+  const scheduleStore = useScheduleStore();
 
   const classesByDay = useMemo(() => {
     const courseColors = new Map(courses.map(course => [course.id, course.color]));
@@ -284,15 +199,8 @@ export default function Planificacion() {
     setShowPlanModal(true);
   };
 
-  const [activeDragPlanId, setActiveDragPlanId] = useState<string | null>(null);
-  const [dragOverSlot, setDragOverSlot] = useState<{ dayIdx: number; hour: number } | null>(null);
 
-  const planSensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { delay: 200, tolerance: 6 } })
-  );
 
-  const imgInputRef = useRef<HTMLInputElement>(null);
-  const [scheduleImageUrl, setScheduleImageUrl] = useState<string | null>(null);
   const [showScheduleBuilder, setShowScheduleBuilder] = useState(() => {
     try { return localStorage.getItem('owa_show_schedule') === 'true'; } catch { return false; }
   });
@@ -377,7 +285,6 @@ export default function Planificacion() {
   }, [events, classes]);
 
   const dayCache=useMemo(()=>new Map<string,any[]>(),[events,classes,plannedSessions,studySessions]);
-  const studyDates=useMemo(()=>studySessions.flatMap(s=>{if(!s.startedAt||!Number.isFinite(Date.parse(s.startedAt)))return [];const start=format(new Date(s.startedAt),'yyyy-MM-dd'),end=s.endedAt&&Number.isFinite(Date.parse(s.endedAt))?format(new Date(s.endedAt),'yyyy-MM-dd'):start;return [{s,start,end}];}),[studySessions]);
   const tasksByDate=useMemo(()=>{const index=new Map<string,typeof tasks>();for(const task of tasks){if(!task.dueDate)continue;const day=task.dueDate.slice(0,10);const bucket=index.get(day);if(bucket)bucket.push(task);else index.set(day,[task]);}return index;},[tasks]);
   const {weekDays,monthStart,weekRows}=useMemo(()=>{
     const weekStart=startOfWeek(navDate,{weekStartsOn:1});
@@ -387,30 +294,7 @@ export default function Planificacion() {
     const weekRows=calDays.reduce<Date[][]>((rows,day,i)=>{if(i%7===0)rows.push([]);rows[rows.length-1].push(day);return rows;},[]);
     return {weekDays,monthStart,weekRows};
   },[navDate]);
-
-  const handleDragEndPlan = useCallback((event: any) => {
-    const { active, over } = event;
-    setActiveDragPlanId(null);
-    setDragOverSlot(null);
-    if (!over || !active) return;
-    const overId = over.id as string;
-    if (!overId.startsWith('plan-slot-')) return;
-    const parts = overId.replace('plan-slot-', '').split('-');
-    if (parts.length !== 2) return;
-    const dayIdx = parseInt(parts[0], 10);
-    const hour = parseInt(parts[1], 10);
-    if (isNaN(dayIdx) || isNaN(hour)) return;
-    const evId = active.id as string;
-    const ev = events.find(e => e.id === evId);
-    if (!ev) return;
-    const dur = timeToFrac(ev.endTime) - timeToFrac(ev.startTime);
-    const newStart = Math.max(H_START, Math.min(H_END - dur, hour));
-    const newEnd = newStart + dur;
-    const newDate = format(weekDays[dayIdx], 'yyyy-MM-dd');
-    setEvents(p => p.map(e => e.id === evId
-      ? { ...e, date: newDate, startTime: fracToTime(newStart), endTime: fracToTime(newEnd) }
-      : e));
-  }, [events, weekDays]);
+  const gridDays=useMemo(()=>planView==='day'?[navDate]:weekDays,[planView,navDate,weekDays]);
 
   const nav = (dir: 1 | -1) => {
     if (planView === 'year') setNavDate(dir===1 ? addMonths(navDate,12) : subMonths(navDate,12));
@@ -427,221 +311,97 @@ export default function Planificacion() {
     return '';
   }, [planView, navDate, weekDays]);
 
-  function getEventsForDate(iso: string): PlanEvent[] {
-    const key='events:'+iso;if(dayCache.has(key))return dayCache.get(key) as PlanEvent[];const result=events.filter(e => {
-      // Excluded occurrence (edited as "only this event")
-      if (e.exceptions && e.exceptions.includes(iso)) return false;
-      // Check repeat bounds
-      if (e.repeatUntil && isBefore(new Date(e.repeatUntil+'T23:59:59'), new Date(iso+'T00:00:00'))) return false;
-
-      if (e.date === iso) return true;
-      if (e.repeat === 'daily') return !isBefore(new Date(iso+'T12:00:00'), new Date(e.date+'T12:00:00'));
-      if (e.repeat === 'weekly') {
-        const orig = new Date(e.date + 'T12:00:00');
-        const tgt  = new Date(iso + 'T12:00:00');
-        return orig.getDay() === tgt.getDay() && !isBefore(tgt, orig);
-      }
-      if (e.repeat === 'custom_days' && e.repeatDays) {
-        const orig = new Date(e.date + 'T12:00:00');
-        const tgt  = new Date(iso + 'T12:00:00');
-        const jsDay = tgt.getDay();
-        const mappedDay = (jsDay + 6) % 7; 
-        return e.repeatDays.includes(mappedDay) && !isBefore(tgt, orig);
-      }
-      return false;
-    }).map(e => {
-      const ov = e.occurrenceOverrides?.[iso];
-      return ov ? { ...e, ...ov } : e;
-    });dayCache.set(key,result);return result;
+  function getEventsForDate(iso: string): EventOccurrence[] {
+    const key='events:'+iso;if(dayCache.has(key))return dayCache.get(key) as EventOccurrence[];
+    const result=eventsOn(events,iso);dayCache.set(key,result);return result;
   }
 
-  function getTimedEventsForDate(iso: string): PlanEvent[] { return getEventsForDate(iso).filter(e => !e.allDay); }
-  function getAllDayEventsForDate(iso: string): PlanEvent[] { return getEventsForDate(iso).filter(e => e.allDay); }
-  function getClassesForDay(di: number): ScheduleClass[] { return classesByDay[di]; }
-
-  function renderClass(block: ScheduleClass, date: Date, pos: { left: number; width: number }) {
-    const time = fmtTimeRange(block.startTime, block.endTime, settings?.timeFormat);
-    const color = block.type === 'break' ? 'var(--text-muted)' : block.type === 'meal' ? '#f59e0b' : block.color;
-    return (
-      <button key={block.id} type="button" className="planner-schedule-block unstyled-btn"
-        aria-label={`${block.title}, ${time}`} title={`${block.title} · ${time}`}
-        onClick={() => setSelectedItem({ type: 'schedule', block, date })}
-        style={{ position: 'absolute', top: eventTop(block), left: `${pos.left}%`, width: `${pos.width}%`, height: eventHeight(block), '--schedule-color': color } as React.CSSProperties}>
-        <span>{block.title}</span>
-        {eventHeight(block) >= 36 && <small>{time}</small>}
-      </button>
-    );
+  function openEvent(occurrence: EventOccurrence) {
+    setOccurrenceDate(isRecurring(occurrence) ? occurrence.occurrence : null);
+    setSelectedItem({ type: 'event', event: occurrence, base: events.find(e => e.id === occurrence.id) });
   }
 
-  function isValidDateStr(d: string | undefined | null): d is string {
-    if (!d) return false;
-    const t = new Date(d).getTime();
-    return !isNaN(t);
+  function openDay(date: Date) {
+    const iso = format(date, 'yyyy-MM-dd');
+    const dayEvents = getEventsForDate(iso);
+    const linked = new Set(dayEvents.map(ev => ev.taskId).filter(Boolean));
+    setSelectedItem({ type: 'day', date, events: dayEvents, tasks: (tasksByDate.get(iso) || []).filter(t => !linked.has(t.id)), sessions: getPlannedSessionsForDate(iso), classes: classesByDay[(date.getDay() + 6) % 7] });
   }
 
-  function getStudySessionsForDate(iso:string){const key='study:'+iso;if(dayCache.has(key))return dayCache.get(key) as typeof studySessions;const result=studyDates.filter(row=>row.start<=iso&&row.end>=iso).map(row=>row.s);dayCache.set(key,result);return result;}
-
-  function getPlannedSessionsForDate(iso: string) {
-    const key='planned:'+iso;if(dayCache.has(key))return dayCache.get(key) as typeof plannedSessions;const result=(plannedSessions || []).filter(s => {
-      if (s.exceptions && s.exceptions.includes(iso)) return false;
-      if (s.repeatUntil && isBefore(new Date(s.repeatUntil + 'T23:59:59'), new Date(iso + 'T00:00:00'))) return false;
-      if (s.date === iso) return true;
-      if (s.repeat === 'daily') return !isBefore(new Date(iso + 'T12:00:00'), new Date(s.date + 'T12:00:00'));
-      if (s.repeat === 'weekly') {
-        const orig = new Date(s.date + 'T12:00:00');
-        const tgt = new Date(iso + 'T12:00:00');
-        return orig.getDay() === tgt.getDay() && !isBefore(tgt, orig);
-      }
-      if (s.repeat === 'custom_days' && s.repeatDays) {
-        const orig = new Date(s.date + 'T12:00:00');
-        const tgt = new Date(iso + 'T12:00:00');
-        const mappedDay = (tgt.getDay() + 6) % 7;
-        return s.repeatDays.includes(mappedDay) && !isBefore(tgt, orig);
-      }
-      return false;
-    });dayCache.set(key,result);return result;
+  function getPlannedSessionsForDate(iso: string): PlannedSession[] {
+    const key='planned:'+iso;if(dayCache.has(key))return dayCache.get(key) as PlannedSession[];
+    const result=sessionsOn(plannedSessions||[],iso);dayCache.set(key,result);return result;
   }
 
-  function getTimelineOverlays(iso: string, timedEvs: PlanEvent[], minStudyHeight: number) {
-    const dayStudy = getStudySessionsForDate(iso).filter(s => isValidDateStr(s.startedAt)).map(s => {
-      const stD = new Date(s.startedAt);
-      const stH = stD.getHours() + stD.getMinutes() / 60 + stD.getSeconds() / 3600;
-      return { id: s.id, kind: 'study' as const, start: stH, end: stH + s.duration / 3600, sTop: (stH - H_START) * H_PX, sH: Math.max((s.duration / 3600) * H_PX, minStudyHeight), s };
+
+  function syncEvent(ev: PlanEvent) {
+    if (!googleConnected || !calendarSyncEnabled) return;
+    void syncPlanEventToGoogle({ ...ev, description: ev.description || '' }).then(gid => {
+      if (gid && gid !== ev.googleEventId) setEvents(p => p.map(e => e.id === ev.id ? { ...e, googleEventId: gid } : e));
     });
-    const dayPlanned = getPlannedSessionsForDate(iso).filter(ps => !!ps.startTime && !dayStudy.some(x => x.s.plannedSessionId === ps.id)).map(ps => {
-      const [sh, sm] = (ps.startTime as string).split(':').map(Number);
-      const stH = sh + sm / 60;
-      const sH = Math.max((ps.durationMinutes / 60) * H_PX, 22);
-      const sTop = (stH - H_START) * H_PX;
-      if (sTop < -sH) return null;
-      return { id: `planned-${ps.id}`, kind: 'planned' as const, start: stH, end: stH + ps.durationMinutes / 60, sTop, sH, ps };
-    }).filter((x): x is NonNullable<typeof x> => !!x);
-    const evLinkedIds = new Set(timedEvs.map(e => e.taskId).filter(Boolean));
-    const dayTasksTimed = (tasksByDate.get(iso)||[]).filter(t=>!evLinkedIds.has(t.id)).map(t => {
-      const hasT = (t.dueDate as string).includes('T');
-      const hhmm = hasT ? (t.dueDate as string).slice(11, 16) : '';
-      const [th, tm] = (hasT ? hhmm.split(':').map(Number) : [H_START, 0]);
-      if (!isFinite(th) || !isFinite(tm)) return null;
-      const durMin = hasT ? 30 : 60;
-      const stH = th + tm / 60;
-      const sH = Math.max((durMin / 60) * H_PX, 22);
-      const sTop = (stH - H_START) * H_PX;
-      if (sTop < -sH) return null;
-      return { id: `task-${t.id}`, kind: 'task' as const, start: stH, end: stH + durMin / 60, sTop, sH, t, hasT };
-    }).filter((x): x is NonNullable<typeof x> => !!x);
-    return { dayStudy, dayPlanned, dayTasksTimed };
   }
 
-  const isOld = (dateStr: string) => {
-    const diff = (new Date().getTime() - new Date(dateStr + 'T12:00:00').getTime()) / 86400000;
-    return diff > 4;
-  };
+  const putEvent = (ev: PlanEvent) => setEvents(p => p.some(e => e.id === ev.id) ? p.map(e => e.id === ev.id ? ev : e) : [...p, ev]);
 
-  const studyBlock = (s: { id: string; type: string; startedAt: string; duration: number; title?: string; taskId?: string; courseId?: string; plannedSessionId?: string }) => {
-    const linkedPlan = s.plannedSessionId ? (plannedSessions || []).find(p => p.id === s.plannedSessionId) : null;
-    const linkedTask = s.taskId ? tasks.find(t => t.id === s.taskId) : null;
-    const linkedCourse = s.courseId ? courses.find(c => c.id === s.courseId) : null;
-    const fallback = s.type === 'pomodoro' ? 'Pomodoro' : 'Cronómetro';
-    let color: string;
-    let label: string;
-    if (linkedPlan) {
-      const psInt = Math.max(0, Math.min(10, linkedPlan.intensity || 0));
-      color = psInt > 0 ? REVIEW_LEVEL_COLORS[psInt - 1] : '#9CA3AF';
-      label = linkedPlan.title || fallback;
-    } else if (linkedTask) {
-      color = linkedTask.courseColor || '#9CA3AF';
-      label = linkedTask.title;
-    } else if (linkedCourse) {
-      color = linkedCourse.color || '#9CA3AF';
-      label = linkedCourse.name;
-    } else {
-      color = '#9CA3AF';
-      label = s.title || fallback;
-    }
-    return { color, label, mins: Math.round(s.duration / 60), isPlan: !!linkedPlan };
-  };
+  const undoToast = (text: string, actions: [string, () => void][]) => toast(t => (
+    <span className="wp-undo">{text}
+      {actions.map(([label, run]) => <button key={label} type="button" onClick={() => { run(); toast.dismiss(t.id); }}>{label}</button>)}
+    </span>
+  ), { duration: 7000 });
 
-  function saveOnePlanSession(originalId: string, occurrenceDate: string) {
-    const original = (plannedSessions || []).find(s => s.id === originalId);
-    if (!original) return;
-    updatePlannedSession(original.id, { exceptions: [...(original.exceptions || []), occurrenceDate] });
-    const payload = {
-      courseId: planCourseId || '', date: occurrenceDate, startTime: planStartTime || undefined,
-      title: planTitle.trim(), groupId: planGroupId || undefined, topicId: planTopicId || undefined,
-      durationMinutes: planDuration, type: planType, intensity: planIntensity, completed: false,
-      repeat: 'none' as const, repeatDays: undefined, repeatUntil: undefined,
-    };
-    addPlannedSession(payload);
+  function deleteSeries(target: PlanEvent) {
+    clearFeaturedEvent(target.id);
+    setEvents(p => p.filter(e => e.id !== target.id));
+    if (googleConnected && target.googleEventId) void deletePlanEventFromGoogle(target.googleEventId);
   }
 
   function deleteEvent(id: string) {
     const target = events.find(e => e.id === id);
-    clearFeaturedEvent(id);
-    setEvents(p => p.filter(e => e.id !== id));
     setEditingEvent(null);
     setShowEventModal(false);
     setSelectedItem(null);
-    if (googleConnected && target?.googleEventId) {
-      void deletePlanEventFromGoogle(target.googleEventId);
+    if (!target) return;
+    if (isRecurring(target) && occurrenceDate) {
+      putEvent(removeOccurrence(target, occurrenceDate));
+      undoToast('Se quitó solo ese día', [['Eliminar toda la serie', () => deleteSeries(target)], ['Deshacer', () => putEvent(target)]]);
+      return;
     }
+    deleteSeries(target);
   }
 
   function saveEvent(ev: PlanEvent) {
-    setEvents(p => {
-      const idx = p.findIndex(x => x.id === ev.id);
-      if (idx >= 0) { const n = [...p]; n[idx] = ev; return n; }
-      return [...p, ev];
-    });
+    putEvent(ev);
     setShowScheduleBuilder(false);setShowHabits(false);
     if(!editingEvent){const target=new Date(ev.date+'T12:00:00');if(Number.isFinite(target.getTime()))setNavDate(planView==='week'?startOfWeek(target,{weekStartsOn:1}):target);}
     setShowEventModal(false);
     setEditingEvent(null);
     setSelectedItem(null);
-    if (googleConnected && calendarSyncEnabled) {
-      void syncPlanEventToGoogle({ ...ev, description: ev.description || '' }).then(gid => {
-        if (gid && gid !== ev.googleEventId) {
-          setEvents(p => p.map(e => e.id === ev.id ? { ...e, googleEventId: gid } : e));
-        }
-      });
-    }
+    syncEvent(ev);
   }
 
-  function saveOneEvent(override: Partial<PlanEvent>, originalId: string, occDate: string) {
-    const baseEvent = events.find(x => x.id === originalId);
-    const movedTo = override.date && override.date !== occDate ? override.date : null;
-    setEvents(p => p.map(e => {
-      if (e.id !== originalId) return e;
-      const overrides = { ...(e.occurrenceOverrides || {}) };
-      const merged = { ...(overrides[occDate] || {}), ...override };
-      const clean: Record<string, unknown> = {};
-      for (const [k, v] of Object.entries(merged)) {
-        if (JSON.stringify(v) !== JSON.stringify((e as unknown as Record<string, unknown>)[k])) clean[k] = v;
-      }
-      if (Object.keys(clean).length) overrides[occDate] = clean as Partial<PlanEvent>;
-      else delete overrides[occDate];
-      const exceptions = movedTo && !(e.exceptions || []).includes(occDate) ? [...(e.exceptions || []), occDate] : e.exceptions;
-      return { ...e, exceptions, occurrenceOverrides: Object.keys(overrides).length ? overrides : undefined };
-    }));
-    setShowEventModal(false);
-    setEditingEvent(null);
-    setSelectedItem(null);
-    if (googleConnected && calendarSyncEnabled && movedTo && baseEvent?.googleEventId) {
-      void syncPlanEventToGoogle({ ...baseEvent, description: baseEvent.description || '' });
+  function moveEvent(occurrence: EventOccurrence, patch: EventPatch) {
+    const before = events.find(e => e.id === occurrence.id);
+    if (!before) return;
+    if (!isRecurring(before)) {
+      const next = { ...before, ...patch };
+      putEvent(next);
+      syncEvent(next);
+      return;
     }
+    putEvent(overrideOccurrence(before, occurrence.occurrence, patch));
+    undoToast('Se movió solo ese día', [
+      ['Mover todos', () => { const next = moveSeries(before, occurrence.occurrence, patch); putEvent(next); syncEvent(next); }],
+      ['Deshacer', () => putEvent(before)],
+    ]);
   }
 
-  const nowH  = nowFrac();
-  const nowPx = (nowH - H_START) * H_PX;
-
-  const timelineRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const el = timelineRef.current;
-    if (!el) return;
-    const viewH = el.clientHeight;
-    const target = nowPx - viewH / 2 + H_PX;
-    el.scrollTop = Math.max(0, target);
-  }, [planView, navDate]);
+  function moveSession(session: PlannedSession, iso: string, patch: SessionPatch) {
+    if (!isRecurring(session)) { updatePlannedSession(session.id, patch); return; }
+    const { id: _id, createdAt: _createdAt, exceptions, repeat: _repeat, repeatDays: _days, repeatUntil: _until, ...rest } = session;
+    updatePlannedSession(session.id, { exceptions: [...(exceptions || []), iso] });
+    addPlannedSession({ ...rest, ...patch, repeat: 'none', completed: false });
+    toast.success('Se movió solo ese día');
+  }
 
   return (
     <div className="page-container" style={{ display:'flex', flexDirection:'column', height:'100%', minHeight:0, overflow:'hidden' }}>
@@ -757,8 +517,8 @@ export default function Planificacion() {
       {showScheduleBuilder || showHabits ? (
         <div style={{ display:'flex', flex:1, gap:16, minHeight:0, overflow:'hidden' }}>
           {showScheduleBuilder && (
-            <div className="west-planner-schedule">
-              <ScheduleBuilder scheduleImageUrl={scheduleImageUrl} onSetScheduleImage={setScheduleImageUrl} imgInputRef={imgInputRef} />
+            <div className="wp-fill">
+              <ScheduleBuilder />
             </div>
           )}
           {showHabits && (
@@ -781,442 +541,26 @@ export default function Planificacion() {
           style={{ flex:1, display:'flex', flexDirection:'column', minWidth:0, minHeight:0, overflow:'hidden', padding:0, border:'1px solid var(--line)', boxShadow: 'none', background: 'var(--canvas)' }}
         >
 
-          {/* WEEK VIEW */}
-          {planView === 'week' && (
-            <>
-              <div style={{ display:'grid', gridTemplateColumns:`60px repeat(7,1fr)`, borderBottom:'1px solid var(--line-soft)', flexShrink:0 }}>
-                <div style={{ borderRight:'1px solid var(--line-soft)' }}/>
-                {weekDays.map((d,i) => {
-                  const tod = isToday(d);
-                  return (
-                    <div key={i}
-                      onClick={() => { const dIso = format(d, 'yyyy-MM-dd'); const dEvs = getEventsForDate(dIso); const dLinkedIds = new Set(dEvs.map(ev => (ev as PlanEvent).taskId).filter(Boolean)); setSelectedItem({ type: 'day', date: d, events: dEvs, tasks: tasks.filter(t => { if (!t.dueDate) return false; if (dLinkedIds.has(t.id)) return false; return (t.dueDate || '').slice(0, 10) === dIso; }), sessions: getPlannedSessionsForDate(dIso) }); }}
-                      style={{ padding:'10px 0', textAlign:'center', cursor:'pointer', borderLeft: i > 0 ? '1px solid var(--line-soft)' : 'none', background:tod?'color-mix(in srgb, var(--accent) 5%, transparent)':'transparent', position:'relative', transition:'background 140ms' }}
-                      onMouseEnter={e=>!tod && (e.currentTarget.style.background='var(--surface-1)')}
-                      onMouseLeave={e=>!tod && (e.currentTarget.style.background='transparent')}
-                    >
-                      {tod && <div style={{ position:'absolute', top:0, left:0, right:0, height:2, background:'var(--accent)' }}/>}
-                      <div style={{ fontSize:10.5, fontWeight:600, color:tod?'var(--accent)':'var(--ink-3)', fontFamily:'var(--font-mono)', textTransform:'uppercase', letterSpacing:'0.06em' }}>{DAY_LABELS[i]}</div>
-                      <div style={{
-                        width:28, height:28, borderRadius:7, display:'inline-flex', alignItems:'center', justifyContent:'center', margin: '4px 0',
-                        fontSize:14, fontWeight:tod?600:500,
-                        background:tod?'var(--accent)':'transparent',
-                        color:tod?'#fff':'var(--ink)',
-                        fontFamily:'var(--font-mono)',
-                      }}>{format(d,'d')}</div>
-                      <AllDayBar onSelectEvent={ev => { setOccurrenceDate(format(d,'yyyy-MM-dd')); setSelectedItem({ type: 'event', event: ev }); }} events={getAllDayEventsForDate(format(d,'yyyy-MM-dd'))} plannedSessions={getPlannedSessionsForDate(format(d,'yyyy-MM-dd'))} />
-                    </div>
-                  );
-                })}
-              </div>
-              <DndContext sensors={planSensors} onDragStart={e => { if (!('dayOfWeek' in (events.find(ev => ev.id === e.active.id) || {} as any))) setActiveDragPlanId(e.active.id as string); }} onDragEnd={handleDragEndPlan}>
-              <div ref={timelineRef} className="planner-scroll-body" style={{ flex:1, minHeight:0, overflowY:'auto', overscrollBehavior:'contain', touchAction:'pan-y', paddingBottom:24 }}>
-                <div style={{ display:'grid', gridTemplateColumns:`60px repeat(7,1fr)`, minHeight:(H_END-H_START+1)*H_PX }}>
-                  <div style={{ borderRight:'1px solid var(--border-soft)' }}>
-                    {HOURS.map(h => (
-                      <div key={h} style={{ height:H_PX, display:'flex', alignItems:'flex-start', justifyContent:'flex-end', paddingRight:12, paddingTop:6, borderBottom:'1px solid var(--border-soft)' }}>
-                        <span style={{ fontSize:10, fontWeight:600, color:'var(--text-muted)', fontFamily:"var(--font-mono)", letterSpacing:'0.04em' }}>
-                          {fmtClock(String(h).padStart(2,'0') + ':00', settings?.timeFormat)}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                  {weekDays.map((d,di) => {
-                    const iso = format(d,'yyyy-MM-dd');
-                    const tod = isToday(d);
-                    const timedEvs = getTimedEventsForDate(iso);
-                    const schedCls = getClassesForDay(di);
-                    const { dayStudy, dayPlanned, dayTasksTimed } = getTimelineOverlays(iso, timedEvs, 26);
-                    const layout = getLayout([...timedEvs, ...schedCls], [...dayStudy, ...dayPlanned, ...dayTasksTimed]);
-                    const opacity = isOld(iso) ? 0.35 : 1;
-
-                    return (
-                      <div key={di} style={{ position:'relative', borderLeft: di > 0 ? '1px solid var(--border-soft)' : 'none', background:tod?'rgba(225,29,72,0.02)':'transparent', opacity }}>
-                        {HOURS.map(h => {
-                          const slotId = `plan-slot-${di}-${h}`;
-                          const isOver = dragOverSlot?.dayIdx===di && dragOverSlot?.hour===h;
-                          return (
-                            <DroppablePlanSlot key={h} id={slotId}>
-                              {({ setNodeRef, isOver: isOverDnd }) => (
-                                <div ref={setNodeRef}
-                                  onClick={()=>{ setModalDefaults({ date:iso, startTime:fracToTime(h), endTime:fracToTime(h+1) }); setEditingEvent(null); setOccurrenceDate(null); setShowEventModal(true); }}
-                                  style={{ height:H_PX, borderBottom:'1px dashed var(--border-soft)', background:isOver||isOverDnd?'rgba(225,29,72,0.08)':'transparent', transition:'background 100ms', cursor:'cell' }}
-                                />
-                              )}
-                            </DroppablePlanSlot>
-                          );
-                        })}
-                        {[...schedCls, ...timedEvs].map(item => {
-                          const isClass = 'dayOfWeek' in item;
-                          const top = eventTop(item);
-                          const hpx = eventHeight(item);
-                          const pos = layout.get(item.id) || { left: 0, width: 100 };
-                          if (isClass) return renderClass(item, d, pos);
-                          const itemColor = item.color;
-                          
-                          return (
-                            <DraggablePlanEvent key={item.id} id={item.id}>
-                              {({ attributes, listeners, setNodeRef, isDragging }) => (
-                                <div ref={setNodeRef} {...attributes} {...listeners}
-                                  onClick={e => { e.stopPropagation(); setOccurrenceDate(iso); setSelectedItem({ type: 'event', event: item as PlanEvent }); }}
-                                  style={{
-                                    position:'absolute', top, left: `${pos.left}%`, width: `${pos.width}%`, height: hpx,
-                                    borderLeft: `3px solid ${itemColor}`,
-                                    borderRadius: '4px',
-                                    background: `color-mix(in srgb, ${itemColor} 12%, var(--bg-base))`,
-                                    boxShadow: `inset 0 1px 0 ${itemColor}10, 0 2px 8px rgba(0,0,0,0.08)`,
-                                    zIndex: 3, cursor: isDragging ? 'grabbing' : 'pointer', display:'flex', flexDirection:'column', padding: hpx <= 30 ? '3px 8px' : '6px 10px', overflow: 'hidden',
-                                    opacity: isDragging ? 0.4 : 1,
-                                    transition: 'opacity 150ms',
-                                  }}
-                                  onMouseEnter={e=>{ e.currentTarget.style.outline = `1px solid ${itemColor}59`; e.currentTarget.style.outlineOffset = '-1px'; e.currentTarget.style.zIndex='4'; }}
-                                  onMouseLeave={e=>{ e.currentTarget.style.outline = 'none'; e.currentTarget.style.zIndex='3'; }}
-                                  >
-                                  {hpx <= 62 ? (
-                                    <div title={item.title} style={{ display:'flex', flexDirection:'column', justifyContent:'center', minWidth:0, height:'100%' }}>
-                                      <span style={{ fontSize: hpx <= 30 ? 10 : 11, fontWeight:600, color:itemColor, lineHeight:1.2, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>{item.title}</span>
-                                      {hpx > 30 && pos.width > 40 && (
-                                        <span style={{ fontFamily:"var(--font-mono)", fontSize:8, fontWeight:700, color:'var(--text-muted)', lineHeight:1.3, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis', marginTop:1 }}>{fmtTimeRange(item.startTime, item.endTime, settings?.timeFormat)}</span>
-                                      )}
-                                    </div>
-                                  ) : (
-                                  <>
-                                  <span title={item.title} style={{ flexShrink:0, fontSize: hpx <= 40 ? 10 : 11, fontWeight: 600, color: itemColor, lineHeight: 1.25, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>{item.title}</span>
-                                  {hpx > 40 && pos.width > 35 && (item as PlanEvent).taskId && (() => { const lt = tasks.find(t => t.id === (item as PlanEvent).taskId); return lt ? (
-                                    <div style={{ display:'flex', alignItems:'center', gap:3, marginTop:1 }}>
-                                      <CheckCircle2 size={9} style={{ color:'var(--text-muted)', flexShrink:0 }} />
-                                      <span style={{ fontSize:9, color:'var(--text-muted)', whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>{lt.title}</span>
-                                    </div>
-                                  ) : null; })()}
-                                  <div title={fmtTimeRange(item.startTime, item.endTime, settings?.timeFormat)} style={{ display: 'flex', alignItems:'center', gap:4, marginTop: hpx <= 40 ? 1 : 2, flexShrink:0 }}>
-                                    <Clock size={9} style={{ color:'var(--text-muted)', flexShrink:0 }} />
-                                    <span style={{ fontSize: hpx <= 40 ? 9 : 10, color:'var(--text-muted)', whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>{fmtTimeRange(item.startTime, item.endTime, settings?.timeFormat)}</span>
-                                  </div>
-                                  </>
-                                  )}
-                                </div>
-                              )}
-                            </DraggablePlanEvent>
-                          );
-                        })}
-                        {(() => {
-                          return (
-                            <>
-                              {dayStudy.map(x => {
-                                const b = studyBlock(x.s);
-                                const lane = layout.get(x.id) || { left: 0, width: 100 };
-                                return (
-                                  <div key={x.id} title={`${b.label} — ${b.mins} min registrados${b.isPlan ? ' · sesión planificada' : ''}`}
-                                    style={{
-                                      position:'absolute', top: x.sTop, left: `${2 + lane.left * 0.96}%`, width: `${lane.width * 0.96}%`, height: x.sH,
-                                      borderRadius: 6, zIndex: 1, pointerEvents: 'none',
-                                      background: `linear-gradient(135deg, ${b.color}1c, ${b.color}06)`,
-                                      borderLeft: `3px ${b.isPlan ? 'dashed' : 'solid'} ${b.color}99`,
-                                      boxShadow: b.isPlan ? `inset 0 0 0 1px ${b.color}33, inset 0 1px 0 rgba(255,255,255,0.04)` : 'inset 0 1px 0 rgba(255,255,255,0.04)',
-                                      display:'flex', flexDirection:'column', justifyContent:'center', padding: '4px 9px 4px 10px', overflow: 'hidden',
-                                    }}>
-                                    <span style={{ fontSize: 11, fontWeight: 800, color: b.color, textTransform: 'uppercase', letterSpacing: '0.03em', fontFamily: 'var(--font-heading)', lineHeight: 1.25, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                      {b.label}
-                                    </span>
-                                    {x.sH > 30 && (
-                                      <span style={{ fontSize: 11, fontWeight: 500, color: b.color, opacity: 0.75, fontFamily: "var(--font-mono)", marginTop: 1, display: 'flex', alignItems: 'center', gap: 4 }}>
-                                        {b.isPlan && (
-                                          <span style={{ fontSize: 7.5, fontWeight: 800, letterSpacing: '0.08em', padding: '1px 4px', borderRadius: 4, border: `1px solid ${b.color}55`, color: b.color, opacity: 1, lineHeight: 1 }}>SESIÓN</span>
-                                        )}
-                                        <Check size={8} strokeWidth={3} style={{ flexShrink: 0 }} /> {b.mins} min registrados
-                                      </span>
-                                    )}
-                                  </div>
-                                );
-                              })}
-                              {dayPlanned.map(x => {
-                                const ps = x.ps;
-                                const lane = layout.get(x.id) || { left: 0, width: 100 };
-                                const courseInfo = courses.find(c => c.id === ps.courseId);
-                                const pCol = courseInfo?.color || '#9CA3AF';
-                                const psInt = Math.max(0, Math.min(10, ps.intensity || 0));
-                                const done = !!ps.completed;
-                                const [sh, sm] = (ps.startTime as string).split(':').map(Number);
-                                return (
-                                  <div key={`planned-${ps.id}`} title={`${ps.title || 'Sesión'} — ${ps.durationMinutes}m · intensidad ${psInt}/10${done ? ' · completada' : ''}`}
-                                    onClick={e => { e.stopPropagation(); setPlanOccurrenceDate(iso); setSelectedItem({ type: 'plansession', session: ps }); }}
-                                    style={{
-                                      position:'absolute', top: x.sTop, left: `${2 + lane.left * 0.96}%`, width: `${lane.width * 0.96}%`, height: x.sH,
-                                      borderRadius: 6, zIndex: 2, cursor: 'pointer',
-                                      background: `linear-gradient(135deg, ${pCol}16, ${pCol}05)`,
-                                      borderLeft: `3px solid ${pCol}66`,
-                                      display: 'flex', flexDirection: 'column', alignItems: 'flex-start', padding: '5px 9px',
-                                      transition: 'background 150ms ease, outline-color 150ms ease', opacity: done ? 0.72 : 1,
-                                    }}
-                                    onMouseEnter={e => { e.currentTarget.style.background = `linear-gradient(135deg, ${pCol}22, ${pCol}0a)`; e.currentTarget.style.outline = `1px solid ${pCol}59`; e.currentTarget.style.outlineOffset = '-1px'; }}
-                                    onMouseLeave={e => { e.currentTarget.style.background = `linear-gradient(135deg, ${pCol}16, ${pCol}05)`; e.currentTarget.style.outline = 'none'; }}
-                                  >
-                                    <span style={{ fontSize: 10.5, fontWeight: 700, color: pCol, fontFamily: 'var(--font-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%' }}>
-                                      {done && <span style={{ color: '#10B981', fontWeight: 800, marginRight: 4 }}>✓</span>}
-                                      {ps.title || 'Sesión de estudio'}
-                                    </span>
-                                    {x.sH > 30 && (
-                                      <span style={{ fontSize: 8.5, fontWeight: 500, color: pCol, opacity: 0.75, fontFamily: "var(--font-mono)", overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%', marginTop: 1 }}>
-                                        {fmtTimeRange(ps.startTime!, (() => { const m = Math.round(sh * 60 + sm + ps.durationMinutes); return `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; })(), settings?.timeFormat)} · {ps.durationMinutes}m
-                                      </span>
-                                    )}
-                                    {x.sH > 44 && (
-                                      <div style={{ display: 'flex', gap: 1.5, marginTop: 'auto', width: '100%', paddingTop: 2 }}>
-                                        {REVIEW_LEVEL_COLORS.map((col, i) => (
-                                          <div key={i} style={{ flex: 1, height: 4, borderRadius: 1, background: i < psInt ? col : 'var(--bg-deep)', opacity: i < psInt ? 0.9 : 0.5, boxShadow: i === psInt - 1 ? `0 0 6px ${col}88` : 'none' }} />
-                                        ))}
-                                      </div>
-                                    )}
-                                  </div>
-                                );
-                              })}
-                              {dayTasksTimed.map(x => {
-                                const t = x.t;
-                                const lane = layout.get(x.id) || { left: 0, width: 100 };
-                                const col = t.courseColor || '#9CA3AF';
-                                const done = t.status === 'completado';
-                                const hhmm = (t.dueDate as string).slice(11, 16);
-                                return (
-                                  <div key={x.id} title={`${t.title} — entrega ${x.hasT ? hhmm : 'sin hora'}`}
-                                    onClick={e => { e.stopPropagation(); setSelectedItem({ type: 'task', task: t }); }}
-                                    style={{
-                                      position:'absolute', top: x.sTop, left: `${2 + lane.left * 0.96}%`, width: `${lane.width * 0.96}%`, height: x.sH,
-                                      borderRadius: 6, zIndex: 2, cursor: 'pointer',
-                                      background: `linear-gradient(135deg, ${col}14, ${col}05)`,
-                                      borderLeft: `3px dashed ${col}99`,
-                                      display:'flex', flexDirection:'column', justifyContent:'center', padding:'4px 9px', overflow:'hidden',
-                                      transition:'background 150ms ease, border-color 150ms ease, box-shadow 150ms ease', opacity: done ? 0.65 : 1,
-                                    }}
-                                    onMouseEnter={e => { e.currentTarget.style.background = `linear-gradient(135deg, ${col}24, ${col}0e)`; e.currentTarget.style.borderLeft = `3px solid ${col}`; e.currentTarget.style.boxShadow = `inset 0 0 0 1px ${col}2e`; }}
-                                    onMouseLeave={e => { e.currentTarget.style.background = `linear-gradient(135deg, ${col}14, ${col}05)`; e.currentTarget.style.borderLeft = `3px dashed ${col}99`; e.currentTarget.style.boxShadow = 'none'; }}
-                                  >
-                                    <span style={{ fontSize: 10.5, fontWeight: 700, color: col, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%', textDecoration: done ? 'line-through' : 'none' }}>
-                                      {done && <span style={{ color:'#10B981', fontWeight:800, marginRight:4 }}>✓</span>}
-                                      {t.title}
-                                    </span>
-                                    <span style={{ fontSize: 11, fontWeight: 500, color: col, opacity: 0.75, fontFamily:"var(--font-mono)", marginTop: 1 }}>{x.hasT ? `Entrega ${fmtClock(hhmm, settings?.timeFormat)}` : 'Sin hora · 1 h'}</span>
-                                  </div>
-                                );
-                              })}
-                            </>
-                          );
-                        })()}
-                        {tod && nowH>=H_START && nowH<=H_END && (
-                          <div style={{ position:'absolute', top:nowPx, left:0, right:0, height:2, background:'var(--accent)', zIndex:10, pointerEvents:'none', boxShadow:'0 0 12px var(--accent-glow)' }}>
-                            <div style={{ position:'absolute', left:-4, top:-4, width:10, height:10, borderRadius:'50%', background:'var(--accent)', boxShadow:'0 0 16px var(--accent-glow)' }}/>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-              <DragOverlay dropAnimation={null}>
-                {activeDragPlanId ? (() => {
-                  const ev = events.find(e => e.id === activeDragPlanId);
-                  if (!ev) return null;
-                  return (
-                    <div style={{
-                      padding: '6px 12px', borderRadius: 6, borderLeft: `3px solid ${ev.color}`,
-                      background: `color-mix(in srgb, ${ev.color} 15%, var(--bg-base))`,
-                      boxShadow: '0 6px 24px rgba(0,0,0,0.35)',
-                      fontSize: 12, fontWeight: 600, color: ev.color,
-                      maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                    }}>
-                      {ev.title}
-                    </div>
-                  );
-                })() : null}
-              </DragOverlay>
-              </DndContext>
-            </>
-          )}
-
-          {/* DAY VIEW */}
-          {planView === 'day' && (
-            <>
-              <div style={{ padding:'20px 28px', borderBottom:'1px solid var(--border-soft)', flexShrink:0, background:'transparent' }}>
-                <div style={{ fontSize:24, fontWeight:300, color:isToday(navDate)?'var(--accent)':'var(--text-primary)', fontFamily:'var(--font-primary)', textTransform:'capitalize', display: 'flex', alignItems: 'center', gap: 12 }}>
-                  {format(navDate,"EEEE d 'de' MMMM yyyy",{locale:es as any})}
-                  {isToday(navDate) && <span style={{ fontSize:10, fontWeight:700, color:'var(--accent)', background:'var(--accent-glow)', padding:'4px 12px', borderRadius:20 }}>HOY</span>}
-                </div>
-                <div style={{ marginTop:16, display:'flex', flexWrap:'wrap', gap:8 }}>
-                  {getAllDayEventsForDate(format(navDate,'yyyy-MM-dd')).map(ev => (
-                    <span key={ev.id} onClick={()=>{ setOccurrenceDate(format(navDate,'yyyy-MM-dd')); setSelectedItem({ type: 'event', event: ev }); }} style={{ fontSize:12, fontWeight:600, padding:'6px 16px', borderRadius:10, background:`${ev.color}15`, border:`1px solid ${ev.color}30`, color:ev.color, cursor:'pointer' }}>{ev.title}</span>
-                  ))}
-                </div>
-              </div>
-              <div ref={timelineRef} className="planner-scroll-body" style={{ flex:1, minHeight:0, overflowY:'auto', overscrollBehavior:'contain', touchAction:'pan-y', paddingBottom:24 }}>
-                <div style={{ display:'grid', gridTemplateColumns:'80px 1fr', minHeight:(H_END-H_START+1)*H_PX }}>
-                  <div style={{ borderRight:'1px solid var(--border-soft)', background: 'color-mix(in srgb, var(--bg-elevated) 40%, transparent)' }}>
-                    {HOURS.map(h=>(
-                      <div key={h} style={{ height:H_PX, display:'flex', alignItems:'flex-start', justifyContent:'flex-end', paddingRight:12, paddingTop:6, borderBottom:'1px solid var(--border-soft)' }}>
-                        <span style={{ fontSize:11, fontWeight:600, color:'var(--text-muted)', fontFamily:"var(--font-mono)" }}>{fmtClock(String(h).padStart(2,'0') + ':00', settings?.timeFormat)}</span>
-                      </div>
-                    ))}
-                  </div>
-                  <div style={{ position:'relative' }}>
-                    {HOURS.map(h=>(
-                      <div key={h}
-                        onClick={()=>{ setModalDefaults({ date:format(navDate,'yyyy-MM-dd'), startTime:fracToTime(h), endTime:fracToTime(h+1) }); setEditingEvent(null); setOccurrenceDate(null); setShowEventModal(true); }}
-                        style={{ height:H_PX, borderBottom:'1px dashed var(--border-soft)', cursor:'cell' }}/>
-                    ))}
-                    {(()=>{
-                      const isoD = format(navDate, 'yyyy-MM-dd');
-                      const timedEvs = getTimedEventsForDate(isoD);
-                      const schedCls = getClassesForDay((navDate.getDay()+6)%7);
-                      const { dayStudy, dayPlanned, dayTasksTimed } = getTimelineOverlays(isoD, timedEvs, 28);
-                      const layout = getLayout([...timedEvs, ...schedCls], [...dayStudy, ...dayPlanned, ...dayTasksTimed]);
-                      
-                      return <>
-                      {[...schedCls, ...timedEvs].map(item => {
-                        const top=eventTop(item), hpx=eventHeight(item);
-                        const pos = layout.get(item.id) || { left: 0, width: 100 };
-                        if ('dayOfWeek' in item) return renderClass(item, navDate, pos);
-                        return (
-                          <div key={item.id} onClick={e=>{e.stopPropagation(); setOccurrenceDate(format(navDate,'yyyy-MM-dd')); setSelectedItem({ type: 'event', event: item });}}
-                            style={{ 
-                              position:'absolute', top, left:`${pos.left}%`, width:`${pos.width}%`, height:hpx, 
-                              borderLeft: `3px solid ${item.color}`,
-                              background: `color-mix(in srgb, ${item.color} 18%, var(--bg-base))`,
-                              zIndex: 3, cursor: 'pointer', display:'flex', flexDirection:'column', padding: hpx <= 34 ? '3px 10px' : '12px 16px', overflow:'hidden',
-                              borderRight: '1px solid var(--border-soft)', borderTop: '1px solid var(--border-soft)', borderBottom: '1px solid var(--border-soft)',
-                              transition: 'filter 150ms'
-                            }}
-                            onMouseEnter={e => { e.currentTarget.style.filter = 'brightness(1.2)'; }}
-                            onMouseLeave={e => { e.currentTarget.style.filter = 'none'; }}
-                          >
-                             {hpx <= 62 ? (
-                               <div title={item.title} style={{ display:'flex', flexDirection:'column', justifyContent:'center', minWidth:0, height:'100%' }}>
-                                 <span style={{ fontSize: hpx <= 30 ? 11 : 12, fontWeight:600, color:item.color, lineHeight:1.25, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>{item.title}</span>
-                                 {hpx > 30 && pos.width > 40 && (
-                                   <span style={{ fontFamily:"var(--font-mono)", fontSize:8, fontWeight:700, color:'var(--text-muted)', lineHeight:1.3, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis', marginTop:1 }}>{fmtTimeRange(item.startTime, item.endTime, settings?.timeFormat)}</span>
-                                 )}
-                               </div>
-                             ) : (
-                             <>
-                             <div title={item.title} style={{ fontSize: hpx <= 34 ? 13 : 15, fontWeight: 600, color: item.color, lineHeight: 1.3, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis', flexShrink:0 }}>{item.title}</div>
-                             <div title={fmtTimeRange(item.startTime, item.endTime, settings?.timeFormat)} style={{ fontSize: hpx <= 34 ? 11 : 12, color:'var(--text-muted)', marginTop: hpx <= 34 ? 1 : 4, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis', flexShrink:0 }}>{fmtTimeRange(item.startTime, item.endTime, settings?.timeFormat)}</div>
-                             {hpx > 40 && item.taskId && (() => { const lt = tasks.find(t => t.id === item.taskId); return lt ? (
-                               <div style={{ display:'flex', alignItems:'center', gap:6, marginTop:6, padding:'4px 8px', borderRadius:6, background:`${lt.courseColor||'var(--text-muted)'}10`, borderLeft:`2px solid ${lt.courseColor||'var(--text-muted)'}` }}>
-                                 <CheckCircle2 size={10} style={{ color: lt.courseColor||'var(--text-muted)', flexShrink:0 }} />
-                                 <span style={{ fontSize:11, color: lt.courseColor||'var(--text-secondary)', fontWeight:500, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>{lt.title}</span>
-                               </div>
-                             ) : null; })()}
-                             {item.description && <div style={{ fontSize:13, color:'var(--text-secondary)', marginTop:8, overflow:'hidden', textOverflow:'ellipsis', display:'-webkit-box', WebkitLineClamp:2, WebkitBoxOrient:'vertical' }}>{item.description}</div>}
-                             </>
-                             )}
-                          </div>
-                        );
-                      })}
-                      {dayStudy.map(x => {
-                        const b = studyBlock(x.s);
-                        const lane = layout.get(x.id) || { left: 0, width: 100 };
-                        return (
-                          <div key={x.id} title={`${b.label} — ${b.mins} min registrados${b.isPlan ? ' · sesión planificada' : ''}`}
-                            style={{
-                              position:'absolute', top: x.sTop, left: `${2.5 + lane.left * 0.95}%`, width: `${lane.width * 0.95}%`, height: x.sH,
-                              borderRadius: 6, zIndex: 1, pointerEvents: 'none',
-                              background: `linear-gradient(135deg, ${b.color}1c, ${b.color}06)`,
-                              borderLeft: `3px ${b.isPlan ? 'dashed' : 'solid'} ${b.color}99`,
-                              boxShadow: b.isPlan ? `inset 0 0 0 1px ${b.color}33, inset 0 1px 0 rgba(255,255,255,0.04)` : 'inset 0 1px 0 rgba(255,255,255,0.04)',
-                              display:'flex', flexDirection:'column', justifyContent:'center', padding: '5px 11px', overflow:'hidden',
-                            }}>
-                            <span style={{ fontSize: 13, fontWeight: 800, color: b.color, textTransform: 'uppercase', letterSpacing: '0.03em', fontFamily: 'var(--font-heading)', lineHeight: 1.25, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                              {b.label}
-                            </span>
-                            {x.sH > 32 && (
-                              <span style={{ fontSize: 9.5, fontWeight: 600, color: b.color, opacity: 0.75, fontFamily: "var(--font-mono)", marginTop: 2, display: 'flex', alignItems: 'center', gap: 4 }}>
-                                {b.isPlan && (
-                                  <span style={{ fontSize: 8, fontWeight: 800, letterSpacing: '0.08em', padding: '1px 5px', borderRadius: 4, border: `1px solid ${b.color}55`, color: b.color, opacity: 1, lineHeight: 1 }}>SESIÓN</span>
-                                )}
-                                <Check size={9} strokeWidth={3} style={{ flexShrink: 0 }} /> {b.mins} min registrados
-                              </span>
-                            )}
-                          </div>
-                        );
-                      })}
-                      {dayPlanned.map(x => {
-                        const ps = x.ps;
-                        const lane = layout.get(x.id) || { left: 0, width: 100 };
-                        const courseInfo = courses.find(c => c.id === ps.courseId);
-                        const pCol = courseInfo?.color || '#9CA3AF';
-                        const psInt = Math.max(0, Math.min(10, ps.intensity || 0));
-                        const done = !!ps.completed;
-                        const [sh, sm] = (ps.startTime as string).split(':').map(Number);
-                        return (
-                          <div key={`planned-${ps.id}`} title={`${ps.title || 'Sesión'} — ${ps.durationMinutes}m · intensidad ${psInt}/10${done ? ' · completada' : ''}`}
-                            onClick={e => { e.stopPropagation(); setPlanOccurrenceDate(isoD); setSelectedItem({ type: 'plansession', session: ps }); }}
-                            style={{
-                              position:'absolute', top: x.sTop, left: `${2.5 + lane.left * 0.95}%`, width: `${lane.width * 0.95}%`, height: x.sH,
-                              borderRadius: 6, zIndex: 2, cursor: 'pointer',
-                              background: `linear-gradient(135deg, ${pCol}18, ${pCol}06)`,
-                              borderLeft: `3px solid ${pCol}66`,
-                              display: 'flex', flexDirection: 'column', alignItems: 'flex-start', padding: '6px 11px',
-                              transition: 'background 150ms ease, outline-color 150ms ease', opacity: done ? 0.72 : 1,
-                            }}
-                            onMouseEnter={e => { e.currentTarget.style.background = `linear-gradient(135deg, ${pCol}26, ${pCol}0c)`; e.currentTarget.style.outline = `1px solid ${pCol}59`; e.currentTarget.style.outlineOffset = '-1px'; }}
-                            onMouseLeave={e => { e.currentTarget.style.background = `linear-gradient(135deg, ${pCol}18, ${pCol}06)`; e.currentTarget.style.outline = 'none'; }}
-                          >
-                            <span style={{ fontSize: 12, fontWeight: 700, color: pCol, fontFamily: 'var(--font-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%' }}>
-                              {done && <span style={{ color: '#10B981', fontWeight: 800, marginRight: 4 }}>✓</span>}
-                              {ps.title || 'Sesión de estudio'}
-                            </span>
-                            {x.sH > 34 && (
-                              <span style={{ fontSize: 10, fontWeight: 500, color: pCol, opacity: 0.75, fontFamily: "var(--font-mono)", marginTop: 1 }}>
-                                {fmtTimeRange(ps.startTime!, (() => { const m = Math.round(sh * 60 + sm + ps.durationMinutes); return `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; })(), settings?.timeFormat)} · {ps.durationMinutes}m
-                              </span>
-                            )}
-                            {x.sH > 48 && (
-                              <div style={{ display: 'flex', gap: 1.5, marginTop: 'auto', width: '100%', paddingTop: 3 }}>
-                                {REVIEW_LEVEL_COLORS.map((col, i) => (
-                                  <div key={i} style={{ flex: 1, height: 5, borderRadius: 1, background: i < psInt ? col : 'var(--bg-deep)', opacity: i < psInt ? 0.9 : 0.5, boxShadow: i === psInt - 1 ? `0 0 6px ${col}88` : 'none' }} />
-                                ))}
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                      {dayTasksTimed.map(x => {
-                        const t = x.t;
-                        const lane = layout.get(x.id) || { left: 0, width: 100 };
-                        const col = t.courseColor || '#9CA3AF';
-                        const done = t.status === 'completado';
-                        const hhmm = (t.dueDate as string).slice(11, 16);
-                        return (
-                          <div key={x.id} title={`${t.title} — entrega ${x.hasT ? hhmm : 'sin hora'}`}
-                            onClick={e => { e.stopPropagation(); setSelectedItem({ type: 'task', task: t }); }}
-                            style={{
-                              position:'absolute', top: x.sTop, left: `${2.5 + lane.left * 0.95}%`, width: `${lane.width * 0.95}%`, height: x.sH,
-                              borderRadius: 6, zIndex: 2, cursor: 'pointer',
-                              background: `linear-gradient(135deg, ${col}14, ${col}05)`,
-                              borderLeft: `3px dashed ${col}99`,
-                              display:'flex', flexDirection:'column', justifyContent:'center', padding:'5px 11px', overflow:'hidden',
-                              transition:'background 150ms ease, border-color 150ms ease, box-shadow 150ms ease', opacity: done ? 0.65 : 1,
-                            }}
-                            onMouseEnter={e => { e.currentTarget.style.background = `linear-gradient(135deg, ${col}24, ${col}0e)`; e.currentTarget.style.borderLeft = `3px solid ${col}`; e.currentTarget.style.boxShadow = `inset 0 0 0 1px ${col}2e`; }}
-                            onMouseLeave={e => { e.currentTarget.style.background = `linear-gradient(135deg, ${col}14, ${col}05)`; e.currentTarget.style.borderLeft = `3px dashed ${col}99`; e.currentTarget.style.boxShadow = 'none'; }}
-                          >
-                            <span style={{ fontSize: 12, fontWeight: 700, color: col, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%', textDecoration: done ? 'line-through' : 'none' }}>
-                              {done && <span style={{ color:'#10B981', fontWeight:800, marginRight:4 }}>✓</span>}
-                              {t.title}
-                            </span>
-                            <span style={{ fontSize: 9.5, fontWeight: 600, color: col, opacity: 0.75, fontFamily:"var(--font-mono)", marginTop: 1 }}>{x.hasT ? `Entrega ${fmtClock(hhmm, settings?.timeFormat)}` : 'Sin hora · 1 h'}</span>
-                          </div>
-                        );
-                      })}
-                    {isToday(navDate) && nowH>=H_START && nowH<=H_END && (
-                      <div style={{ position:'absolute', top:nowPx, left:0, right:0, height:2, background:'var(--accent)', zIndex:10, pointerEvents:'none', boxShadow:'0 0 16px var(--accent-glow)' }}>
-                        <div style={{ position:'absolute', left:-4, top:-4, width:10, height:10, borderRadius:'50%', background:'var(--accent)', boxShadow:'0 0 20px var(--accent-glow)' }}/>
-                      </div>
-                    )}
-                        </>
-                    })()}
-
-                  </div>
-                </div>
-              </div>
-            </>
+          {(planView === 'week' || planView === 'day') && (
+            <WeekDayView
+              days={gridDays}
+              events={events}
+              sessions={plannedSessions}
+              logs={studySessions}
+              classesByDay={classesByDay}
+              tasksByDate={tasksByDate}
+              tasks={tasks}
+              courses={courses}
+              timeFormat={settings?.timeFormat}
+              onOpenEvent={openEvent}
+              onOpenSession={(session, iso) => { setPlanOccurrenceDate(iso); setSelectedItem({ type: 'plansession', session }); }}
+              onOpenTask={task => setSelectedItem({ type: 'task', task })}
+              onOpenClass={(block, date) => setSelectedItem({ type: 'schedule', block, date })}
+              onOpenDay={openDay}
+              onCreate={(date, startTime, endTime) => { setModalDefaults({ date, startTime, endTime }); setEditingEvent(null); setOccurrenceDate(null); setShowEventModal(true); }}
+              onMoveEvent={moveEvent}
+              onMoveSession={moveSession}
+            />
           )}
 
           {/* MONTH VIEW */}
@@ -1287,7 +631,7 @@ export default function Planificacion() {
                       const isWeekend = di >= 5;
                       const isFirstOfMonth = day.getDate() === 1;
                       const iso = format(day, 'yyyy-MM-dd');
-                      const dayEvs = [...getAllDayEventsForDate(iso), ...getTimedEventsForDate(iso)];
+                      const dayEvs = getEventsForDate(iso);
                       const linkedTaskIds = new Set(dayEvs.map(ev => (ev as PlanEvent).taskId).filter(Boolean));
                       const dayTasks = (tasksByDate.get(iso) || []).filter(t => !linkedTaskIds.has(t.id));
                       const daySessions = getPlannedSessionsForDate(iso);
@@ -1297,7 +641,7 @@ export default function Planificacion() {
                       const shownTasks = dayTasks.slice(0, Math.max(0, maxChips - shownSessions.length - shownEvents.length));
                       const totalCount = daySessions.length + dayEvs.length + dayTasks.length;
                       const hiddenItems = totalCount - shownSessions.length - shownEvents.length - shownTasks.length;
-                      const pastDay = isOld(iso) && !tod;
+                      const pastDay = !tod && Date.now() - new Date(iso + 'T12:00:00').getTime() > 4 * 864e5;
                       const cellBg = tod
                         ? 'color-mix(in srgb, var(--accent) 5%, var(--canvas))'
                         : !inc
@@ -1311,7 +655,7 @@ export default function Planificacion() {
                           className="planner-month-day"
                           data-date={iso}
                           data-in-month={inc ? 'true' : 'false'}
-                          onClick={() => { setSelectedItem({ type: 'day', date: day, events: dayEvs, tasks: dayTasks, sessions: daySessions }); }}
+                          onClick={() => openDay(day)}
                           style={{
                             minWidth: 0,
                             width: '100%',
@@ -1410,7 +754,7 @@ export default function Planificacion() {
                                   key={ei}
                                   className="month-event-entry"
                                   title={ev.title}
-                                  onClick={event => { event.stopPropagation(); setOccurrenceDate(iso); setSelectedItem({ type: 'event', event: ev }); }}
+                                  onClick={event => { event.stopPropagation(); openEvent(ev); }}
                                   style={{
                                     display: 'block',
                                     width: '100%',
@@ -1542,10 +886,9 @@ export default function Planificacion() {
                             const iso = format(day, 'yyyy-MM-dd');
                             const dayEvs2 = getEventsForDate(iso);
                             const dayLinkedIds2 = new Set(dayEvs2.map(ev => (ev as PlanEvent).taskId).filter(Boolean));
-                            const dayTasks2 = (tasksByDate.get(iso)||[]).filter(t=>!dayLinkedIds2.has(t.id));
                             return (
                               <div key={di}
-                                onClick={(e) => { e.stopPropagation(); if (inc) setSelectedItem({ type: 'day', date: day, events: dayEvs2, tasks: dayTasks2, sessions: getPlannedSessionsForDate(iso) }); }}
+                                onClick={(e) => { e.stopPropagation(); if (inc) openDay(day); }}
                                 style={{
                                   width:'100%', aspectRatio:'1', borderRadius:4,
                                   display:'flex', alignItems:'center', justifyContent:'center',
@@ -1578,11 +921,11 @@ export default function Planificacion() {
       <LateralPanel 
         item={selectedItem} 
         onClose={() => setSelectedItem(null)} 
-        onSelectEvent={(ev) => setSelectedItem({ type: 'event', event: ev })}
-        onEditEvent={(ev) => { setEditingEvent(ev); setShowEventModal(true); setSelectedItem(null); }}
+        onSelectEvent={(ev) => openEvent(ev as EventOccurrence)}
+        onEditEvent={(ev) => { setEditingEvent(events.find(e => e.id === ev.id) ?? ev); setShowEventModal(true); setSelectedItem(null); }}
         onDeleteEvent={(id) => { deleteEvent(id); }}
         onViewTask={(id) => { setSelectedItem(null); setFocusedTaskId(id); setNavigateTo('tareas'); }}
-        onAddEvent={(date) => { setModalDefaults({ date: format(date, 'yyyy-MM-dd') }); setEditingEvent(null); setShowEventModal(true); setSelectedItem(null); }}
+        onAddEvent={(date) => { setModalDefaults({ date: format(date, 'yyyy-MM-dd') }); setEditingEvent(null); setOccurrenceDate(null); setShowEventModal(true); setSelectedItem(null); }}
         onAddPlanSession={(date) => { openNewPlanSession(format(date, 'yyyy-MM-dd')); setSelectedItem(null); }}
         onEditPlanSession={(session) => { setSelectedItem(null); openEditPlanSession(session); }}
         onSelectSession={(session) => setSelectedItem({ type: 'plansession', session })}
@@ -1602,7 +945,6 @@ export default function Planificacion() {
           occurrenceDate={occurrenceDate}
           onClose={()=>{ setShowEventModal(false); setEditingEvent(null); }}
           onSave={saveEvent}
-          onSaveOne={saveOneEvent}
           onDelete={id=>{ deleteEvent(id); }}
           addNotification={addNotification}
         />
@@ -1799,8 +1141,6 @@ export default function Planificacion() {
         </div>, document.body
       )}
 
-      <input ref={imgInputRef} type="file" accept="image/*" style={{ display:'none' }}
-        onChange={e=>{ const f=e.target.files?.[0]; if(f){const url=URL.createObjectURL(f);setScheduleImageUrl(url);} }}/>
 
       {confirmDeleteSession && showPlanModal && createPortal(
         <div style={{
@@ -1817,13 +1157,20 @@ export default function Planificacion() {
             </h3>
             <p style={{ fontSize: 12.5, color: 'var(--text-tertiary)', marginBottom: 20, lineHeight: 1.5 }}>
               {planTitle.trim()
-                ? `Se eliminará "${planTitle.trim()}"${(() => { const os = (plannedSessions || []).find(s => s.id === planEditId); return os?.repeat && os.repeat !== 'none' ? ' y todas sus repeticiones' : ''; })()}. Esta acción no se puede deshacer.`
+                ? `Se eliminará "${planTitle.trim()}"${(() => { const os = (plannedSessions || []).find(s => s.id === planEditId); return os?.repeat && os.repeat !== 'none' ? ' y todas sus repeticiones (o solo este día)' : ''; })()}. Esta acción no se puede deshacer.`
                 : 'Se eliminará esta sesión. Esta acción no se puede deshacer.'}
             </p>
             <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
               <button data-app-action="secondary" data-ui-control="" onClick={() => setConfirmDeleteSession(false)} style={{ height: 36, padding: '0 16px', borderRadius: 8, border: '1px solid var(--border-soft)', background: 'transparent', color: 'var(--text-secondary)', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
                 Cancelar
               </button>
+              {planOccurrenceDate && plannedSessions?.some(s => s.id === planEditId && s.repeat && s.repeat !== 'none') && (
+                <button type="button" className="btn-secondary" onClick={() => {
+                  const series = plannedSessions.find(s => s.id === planEditId)!;
+                  updatePlannedSession(series.id, { exceptions: [...(series.exceptions || []), planOccurrenceDate] });
+                  setShowPlanModal(false); setConfirmDeleteSession(false);
+                }}>Solo este día</button>
+              )}
               <button data-ui-control="" onClick={() => { deletePlannedSession(planEditId!); setShowPlanModal(false); setConfirmDeleteSession(false); }} style={{ height: 36, padding: '0 16px', borderRadius: 8, border: 'none', background: '#EF4444', color: '#fff', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}>
                 <Trash2 size={13} /> Sí, eliminar
               </button>
@@ -1835,30 +1182,5 @@ export default function Planificacion() {
   );
 }
 
-function DraggablePlanEvent({ id, children }: { id: string; children: (props: { attributes: any; listeners: any; setNodeRef: any; isDragging: boolean }) => React.ReactNode }) {
-  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id });
-  return <>{children({ attributes, listeners, setNodeRef, isDragging })}</>;
-}
 
-function DroppablePlanSlot({ id, children }: { id: string; children: (props: { setNodeRef: any; isOver: boolean }) => React.ReactNode }) {
-  const { setNodeRef, isOver } = useDroppable({ id });
-  return <>{children({ setNodeRef, isOver })}</>;
-}
 
-function AllDayBar({ events, plannedSessions, onSelectEvent }: { onSelectEvent: (event: PlanEvent) => void; events: PlanEvent[]; plannedSessions?: { id: string; title: string; durationMinutes: number; type: string; courseId?: string; startTime?: string }[] }) {
-  const ps = (plannedSessions || []).filter(s => !s.startTime);
-  if (!events.length && !ps.length) return <div style={{ minHeight:8 }}/>;
-  return (
-    <div style={{ display:'flex', flexWrap:'wrap', gap:4, padding:'4px 8px', justifyContent:'center', flexDirection: 'column', alignItems: 'center' }}>
-      {events.map(ev=>(
-        <button data-ui-control="" type="button" key={ev.id} onClick={e => { e.stopPropagation(); onSelectEvent(ev); }} title={ev.title} style={{ cursor:'pointer', border:'none', textAlign:'left', fontSize:11, padding:'4px 6px', borderRadius:4, background:`${ev.color}15`, borderLeft:`2px solid ${ev.color}`, color:ev.color, maxWidth:80, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis', fontWeight:600 }}>{ev.title}</button>
-      ))}
-      {ps.slice(0, 4).map(s => (
-        <div key={s.id} style={{ fontSize: 8, padding: '1px 5px', borderRadius: 3, background: 'rgba(139,92,246,0.08)', borderLeft: '2px solid rgba(139,92,246,0.3)', color: 'rgba(139,92,246,0.7)', maxWidth: 80, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontWeight: 500 }}>
-          {s.title || s.type}
-        </div>
-      ))}
-      {ps.length > 4 && <div style={{ fontSize: 8, color: 'rgba(139,92,246,0.5)', fontWeight: 500 }}>+{ps.length - 4}</div>}
-    </div>
-  );
-}

@@ -558,6 +558,12 @@ function isDarkThemeActive(): boolean {
   return true;
 }
 
+const SHAPES_MARK = 'west-board-shapes';
+const isTypingTarget = () => {
+  const el = document.activeElement as HTMLElement | null;
+  return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
+};
+
 export default function ExcalidrawBoard() {
   const { addNote, settings } = useAppSlice(['addNote', 'settings']);
   const pluginCfg = pluginsStore.getPluginConfig('pizarra');
@@ -975,6 +981,16 @@ export default function ExcalidrawBoard() {
         if (activeBoard) setSelectedIds(activeBoard.elements.map(el => el.id));
         return;
       }
+      const nudge = ({ ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] } as Record<string, number[]>)[e.key];
+      if (nudge && selectedIds.length) {
+        e.preventDefault();
+        const step = e.shiftKey ? 10 : 1;
+        updateBoard(
+          b => ({ ...b, elements: b.elements.map(el => (selectedIds.includes(el.id) ? { ...el, x: el.x + nudge[0] * step, y: el.y + nudge[1] * step } : el)) }),
+          !e.repeat
+        );
+        return;
+      }
       if (!e.ctrlKey && !e.metaKey && !e.altKey) {
         const k = e.key.toLowerCase();
         if (k === 'h') setTool('hand');
@@ -1009,6 +1025,43 @@ export default function ExcalidrawBoard() {
       window.removeEventListener('keyup', onKeyUp);
     };
   }, [selectedIds, activeBoard, persistBoards, deleteSelected, duplicateSelected, handleUndo, handleRedo, toggleToolLocked]);
+
+  const copiedShapes = useRef<ExcaliElement[]>([]);
+  const clipboardRef = useRef<{ copy: (e: ClipboardEvent) => void; paste: (e: ClipboardEvent) => void } | null>(null);
+  clipboardRef.current = {
+    copy: e => {
+      if (isTypingTarget() || !selectedElements.length || !e.clipboardData) return;
+      e.preventDefault();
+      copiedShapes.current = selectedElements;
+      e.clipboardData.setData('text/plain', SHAPES_MARK);
+    },
+    paste: e => {
+      if (isTypingTarget() || !e.clipboardData) return;
+      if (e.clipboardData.getData('text/plain') === SHAPES_MARK && copiedShapes.current.length) {
+        e.preventDefault();
+        const copies = copiedShapes.current.map(el => ({ ...el, id: 'el-' + crypto.randomUUID().slice(0, 8), seed: makeSeed(), x: el.x + 22, y: el.y + 22 }));
+        copiedShapes.current = copies; // pasting again cascades instead of stacking
+        updateBoard(b => ({ ...b, elements: [...b.elements, ...copies] }));
+        setSelectedIds(copies.map(c => c.id));
+        return;
+      }
+      const image = Array.from(e.clipboardData.files).find(file => file.type.startsWith('image/'));
+      if (image) {
+        e.preventDefault();
+        addImageFile(image);
+      }
+    },
+  };
+  useEffect(() => {
+    const copy = (e: ClipboardEvent) => clipboardRef.current?.copy(e);
+    const paste = (e: ClipboardEvent) => clipboardRef.current?.paste(e);
+    window.addEventListener('copy', copy);
+    window.addEventListener('paste', paste);
+    return () => {
+      window.removeEventListener('copy', copy);
+      window.removeEventListener('paste', paste);
+    };
+  }, []);
 
   const snapCoord = useCallback(
     (v: number) => (snapToGrid ? Math.round(v / 20) * 20 : Math.round(v)),
@@ -1572,7 +1625,10 @@ export default function ExcalidrawBoard() {
   const handleImagePicked = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (!file) return;
+    if (file) addImageFile(file);
+  };
+
+  const addImageFile = (file: File) => {
     const reader = new FileReader();
     reader.onload = ev => {
       const src = ev.target?.result as string;

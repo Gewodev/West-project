@@ -2174,7 +2174,9 @@ const noteLiveAtts = useMemo(
     captureEditorDraft();
     const ownerId = editorRef.current?.dataset.noteId || editorOwnerRef.current || selectedNote?.id;
     if (editorRef.current && ownerId) {
-      const html = editorRef.current.innerHTML;
+      // Reuse the copy the draft just made instead of serialising the note twice per key.
+      const draft = editorOwnerRef.current === ownerId && editorRef.current.dataset.noteId === ownerId ? draftNotesRef.current.get(ownerId) : undefined;
+      const html = draft ? draft.content : editorRef.current.innerHTML;
       if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
       saveTimeoutRef.current = setTimeout(() => { handleSaveNote(html, ownerId); }, 600);
     }

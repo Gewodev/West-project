@@ -1,0 +1,23 @@
+/* Study screens on the shared flat base (docs/WEST-UI.md): sentence case, readable small
+   print, steady numbers and a touch response on every button. */
+:is([data-apheka-view="estudio"], [data-apheka-view="tareas"], [data-apheka-view="cursos"], [data-apheka-view="curso_detalle"], [data-apheka-view="notas"], [data-apheka-view="planificacion"], [data-apheka-view="lienzo"], [data-apheka-view="pizarra"], [data-apheka-view="mapas"], [data-apheka-view="excalidraw"]) {
+  font-variant-numeric: tabular-nums;
+}
+:is([data-apheka-view="estudio"], [data-apheka-view="tareas"], [data-apheka-view="cursos"], [data-apheka-view="curso_detalle"], [data-apheka-view="notas"], [data-apheka-view="planificacion"]) [style*="text-transform: uppercase"] {
+  text-transform: none !important;
+  letter-spacing: 0 !important;
+}
+:is([data-apheka-view="estudio"], [data-apheka-view="tareas"], [data-apheka-view="cursos"], [data-apheka-view="curso_detalle"], [data-apheka-view="notas"]) :is([style*="font-size: 8px"], [style*="font-size: 8.5px"], [style*="font-size: 9px"], [style*="font-size: 9.5px"]) {
+  font-size: 11px !important;
+}
+/* `scale` composes with transform, so dragging and hover lifts keep working. */
+:is([data-apheka-view="estudio"], [data-apheka-view="tareas"], [data-apheka-view="cursos"], [data-apheka-view="curso_detalle"], [data-apheka-view="notas"], [data-apheka-view="planificacion"]) button:not(:disabled):active {
+  scale: .97;
+}
+/* No monospaced labels: figures already line up with tabular numbers. */
+:is([data-apheka-view="estudio"], [data-apheka-view="tareas"], [data-apheka-view="cursos"], [data-apheka-view="curso_detalle"], [data-apheka-view="notas"]) [style*="var(--font-mono)"] {
+  font-family: var(--font-primary) !important;
+}
+/* Upcoming sessions: two-line titles and a compact action so the list breathes. */
+[data-apheka-view="estudio"] .study-upcoming-row strong { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: normal; }
+[data-apheka-view="estudio"] .study-upcoming-row > button { height: 27px; min-height: 27px; padding: 0 10px; border-radius: 999px; font-size: 11.5px; }

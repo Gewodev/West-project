@@ -29,6 +29,7 @@ import './input-polish.css';
 import './collection-polish.css';
 import './angu-minimal.css';
 import './west-ui.css';
+import './study-polish.css';
 import ErrorBoundary from "./components/ErrorBoundary";
 
 // Parche global anti-cuota: NINGÚN localStorage.setItem de la app puede volver

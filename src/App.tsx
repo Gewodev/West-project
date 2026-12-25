@@ -72,7 +72,7 @@ const PRELOAD = [Tareas, Cursos, Notas, Planificacion, Estudio, Ajustes, CursosH
 import OAuthCallback from './components/OAuthCallback';
 import GlobalPlayer from './components/GlobalPlayer';
 import SchedulePeek from './components/ui/SchedulePeek';
-import { openScheduleEditor } from './lib/scheduleShortcut';
+import { openScheduleEditor, SCHEDULE_EDITOR_EVENT } from './lib/scheduleShortcut';
 import { isShortcutCapturingOrCommitted } from './lib/commandShortcuts';
 import AppCommandsPanel, { APP_COMMAND_EVENT } from './components/ui/AppCommandsPanel';
 import DownloadManager from './components/ui/DownloadManager';
@@ -185,8 +185,13 @@ export function AppContent() {
         setSettingsModalOpen(false);
       }
     };
+    const onScheduleEditor = () => setSettingsModalOpen(false);
     window.addEventListener(APP_COMMAND_EVENT, onAppCommand);
-    return () => window.removeEventListener(APP_COMMAND_EVENT, onAppCommand);
+    window.addEventListener(SCHEDULE_EDITOR_EVENT, onScheduleEditor);
+    return () => {
+      window.removeEventListener(APP_COMMAND_EVENT, onAppCommand);
+      window.removeEventListener(SCHEDULE_EDITOR_EVENT, onScheduleEditor);
+    };
   }, []);
 
   useEffect(() => {
@@ -1751,7 +1756,7 @@ export function AppContent() {
         <TrackArtworkDialog/>
         <QuickReportModal/>
         <ErrorToastMirror addNotification={addNotification}/>
-        <HabitReminderHost/><SchedulePeek onConfigure={() => { setSettingsModalOpen(false); openScheduleEditor(setActiveView); }}/>
+        <HabitReminderHost/><SchedulePeek onConfigure={() => openScheduleEditor(setActiveView)}/>
         <AppCommandsPanel
           onNavigate={view => {
             if (view === 'ajustes') {

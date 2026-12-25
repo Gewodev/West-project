@@ -9,7 +9,8 @@ import { format } from 'date-fns';
 import { es } from 'date-fns/locale';
 import { PlanEvent } from './EventModal';
 import type { ScheduleClass } from './ScheduleBuilder';
-import ScheduleManagerSettings from '../../ui/ScheduleManagerSettings';
+import ScheduleBlockEditor from './ScheduleBlockEditor';
+import { useScheduleStore } from '../../../hooks/useScheduleStore';
 import { fmtTimeRange, useApp } from '../../../store/AppContext';
 import { openFileSmart } from '../../../lib/openFileSmart';
 import { GoogleClassroomIcon, GoogleDriveIcon, GoogleDocsIcon, GoogleSheetsIcon, GoogleSlidesIcon, GoogleFormsIcon, WordIcon, ExcelIcon, PowerPointIcon } from '../../ui/GoogleIcons';
@@ -17,8 +18,9 @@ import { GoogleClassroomIcon, GoogleDriveIcon, GoogleDocsIcon, GoogleSheetsIcon,
 const REVIEW_LEVEL_COLORS = ['#EF4444', '#F97316', '#F59E0B', '#FBBF24', '#EAB308', '#A3E635', '#84CC16', '#4ADE80', '#22C55E', '#10B981'];
 
 export type SelectedItem =
-  | { type: 'day'; date: Date; events: PlanEvent[]; tasks: any[]; sessions?: any[] }
-  | { type: 'event'; event: PlanEvent }
+  | { type: 'day'; date: Date; events: PlanEvent[]; tasks: any[]; sessions?: any[]; classes?: ScheduleClass[] }
+  // `event` is the day that was opened; `base` is the stored series it comes from.
+  | { type: 'event'; event: PlanEvent; base?: PlanEvent }
   | { type: 'task'; task: any }
   | { type: 'schedule'; block: ScheduleClass; date: Date }
   | { type: 'plansession'; session: any };
@@ -125,10 +127,11 @@ function ScheduleDetails({ item, onClose, timeFormat }: { item: Extract<Selected
   const { block, date } = item;
   const { courses, navigateToCourse } = useAppSlice(['courses', 'navigateToCourse']);
   const course = courses.find(c => c.id === block.courseId);
+  const saved = useScheduleStore().profiles.find(profile => profile.id === block.source?.profileId)?.blocks.find(item => item.id === block.source?.blockId);
   const [editing, setEditing] = useState(false);
 
-  if (editing && block.source) {
-    return <ScheduleManagerSettings editTarget={block.source} onEditCancel={() => setEditing(false)} onEditSaved={onClose} />;
+  if (editing && block.source && saved) {
+    return <ScheduleBlockEditor profileId={block.source.profileId} block={saved} onDone={onClose} />;
   }
 
   return (
@@ -145,14 +148,14 @@ function ScheduleDetails({ item, onClose, timeFormat }: { item: Extract<Selected
       )}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
         {course && <button type="button" className="btn-secondary" onClick={() => { onClose(); navigateToCourse(course.id); }}><BookOpen size={13} aria-hidden="true" /> Abrir {course.name}</button>}
-        {block.source && <button type="button" className="btn-secondary" onClick={() => setEditing(true)}><Pencil size={13} aria-hidden="true" /> Editar bloque</button>}
+        {saved && <button type="button" className="btn-secondary" onClick={() => setEditing(true)}><Pencil size={13} aria-hidden="true" /> Editar bloque</button>}
       </div>
     </div>
   );
 }
 
 function DayDetails({ item, onSelectEvent, onViewTask, timeFormat, onAddEvent, onAddPlanSession, onSelectSession }: { item: Extract<SelectedItem, {type: 'day'}>, onSelectEvent?: (ev: PlanEvent) => void, onViewTask?: (taskId: string) => void, timeFormat?: '24h' | '12h', onAddEvent?: (date: Date) => void, onAddPlanSession?: (date: Date) => void, onSelectSession?: (session: any) => void }) {
-  const { date, events, tasks, sessions } = item;
+  const { date, events, tasks, sessions, classes = [] } = item;
   const { courses } = useAppSlice(["courses"]);
   const formattedDate = format(date, "EEEE d 'de' MMMM", { locale: es });
 
@@ -271,7 +274,19 @@ function DayDetails({ item, onSelectEvent, onViewTask, timeFormat, onAddEvent, o
           </div>
         )}
 
-        {events.length === 0 && tasks.length === 0 && !(sessions && sessions.length > 0) && (
+        {classes.length > 0 && (
+          <div className="wp-day-classes">
+            <h3>Clases</h3>
+            {classes.map(block => (
+              <div key={block.id} style={{ '--tone': block.color } as React.CSSProperties}>
+                <span>{block.title}</span>
+                <small>{[fmtTimeRange(block.startTime, block.endTime, timeFormat), block.room].filter(Boolean).join(' · ')}</small>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {events.length === 0 && tasks.length === 0 && classes.length === 0 && !(sessions && sessions.length > 0) && (
           <div style={{ textAlign: 'center', padding: '60px 0', color: 'var(--text-muted)' }}>
             <Calendar size={48} style={{ margin: '0 auto 16px', opacity: 0.2, strokeWidth: 1 }} />
             <div style={{ fontSize: 18, fontWeight: 300, fontFamily: 'var(--font-primary)' }}>Día libre</div>
@@ -340,7 +355,7 @@ function EventDetails({ item, onEdit, onDelete, timeFormat, tasks, onViewTask, o
   const toggleGoal = (e: React.MouseEvent) => {
     e.stopPropagation();
     // Preserve the existing full snapshot; the shared record survives navigation and quota failures.
-    void setFeaturedEvent(isGoal ? null : event).catch(() => addNotification('No se pudo guardar el destacado. Exporta un respaldo antes de cerrar.', 'error'));
+    void setFeaturedEvent(isGoal ? null : item.base || event).catch(() => addNotification('No se pudo guardar el destacado. Exporta un respaldo antes de cerrar.', 'error'));
   };
 
   return (
@@ -528,7 +543,7 @@ function EventDetails({ item, onEdit, onDelete, timeFormat, tasks, onViewTask, o
           </div>
         ) : (
           <button onClick={() => setShowDeleteConfirm(true)} style={{ width: '100%', padding: '16px', borderRadius: 14, fontSize: 15, fontWeight: 600, border: '1px solid rgba(225,29,72,0.2)', background: 'rgba(225,29,72,0.06)', color: 'var(--accent)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
-            <Trash2 size={16} /> Eliminar Evento
+            <Trash2 size={16} /> {event.repeat && event.repeat !== 'none' ? 'Quitar este día' : 'Eliminar Evento'}
           </button>
         )}
       </div>

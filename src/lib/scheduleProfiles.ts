@@ -73,6 +73,7 @@ export interface ScheduleProfile {
   endHour: number;
   blocks: ScheduleBlock[];
   temporalities?: ScheduleTemporalities;
+  imageId?: string; // Photo this schedule was loaded from (see scheduleImages.ts)
 }
 
 export interface ScheduleStoreState {
@@ -84,6 +85,12 @@ export interface ScheduleStoreState {
 
 export function getPlannerScheduleProfileIds(store: ScheduleStoreState): readonly string[] {
   return store.plannerProfileIds ?? [store.activeProfileId];
+}
+
+/** Connects or disconnects one schedule from the calendar and leaves the others as they were. */
+export function withPlannerLink(store: ScheduleStoreState, profileId: string, connected: boolean): ScheduleStoreState {
+  const rest = getPlannerScheduleProfileIds(store).filter(id => id !== profileId);
+  return { ...store, plannerProfileIds: connected ? [...rest, profileId] : rest };
 }
 
 export const DEFAULT_TEMPORALITIES: ScheduleTemporalities = {
@@ -210,6 +217,27 @@ export function parseTimeToMinutes(hhmm: string): number {
   const [h, m] = (hhmm || '').split(':').map(Number);
   if (!Number.isFinite(h) || !Number.isFinite(m)) return -1;
   return h * 60 + m;
+}
+
+/** Last minute a block can end at: a class that ends at midnight still belongs to its own day. */
+const DAY_END = '23:59';
+
+/**
+ * Splits a range into the days it covers. "22:00 a 00:00" ends with the day and
+ * "22:00 a 01:00" continues on the next one, instead of being dropped as invalid.
+ */
+export function scheduleRanges(day: number, rawStart: unknown, rawEnd: unknown): { day: number; startTime: string; endTime: string }[] {
+  const startTime = normalizeHHMM(rawStart);
+  const midnight = typeof rawEnd === 'string' && /^24[:.h]?00/.test(rawEnd.trim());
+  const endTime = midnight ? '00:00' : normalizeHHMM(rawEnd);
+  if (!startTime || !endTime || startTime === endTime) return [];
+  const start = parseTimeToMinutes(startTime);
+  const end = parseTimeToMinutes(endTime);
+  if (end > start) return [{ day, startTime, endTime }];
+  // Only evening classes run past midnight; "10:00 a 8:00" is a reading mistake.
+  if (start < 17 * 60 || end > 6 * 60) return [];
+  const first = { day, startTime, endTime: DAY_END };
+  return end === 0 ? [first] : [first, { day: (day + 1) % 7, startTime: '00:00', endTime }];
 }
 
 const DAY_NAME_MAP: Record<string, number> = {
@@ -433,12 +461,11 @@ function sanitizeBlock(raw: unknown, idx: number): ScheduleBlock | null {
   const b = raw as Record<string, unknown>;
   const title = typeof b.title === 'string' ? b.title.trim() : '';
   if (!title) return null;
-  const startTime = normalizeHHMM(b.startTime ?? b.start);
-  const endTime = normalizeHHMM(b.endTime ?? b.end);
-  if (!startTime || !endTime) return null;
-  if (parseTimeToMinutes(endTime) <= parseTimeToMinutes(startTime)) return null;
   const day = parseDayValue(b.day);
   if (day === null) return null;
+  const [range] = scheduleRanges(day, b.startTime ?? b.start, b.endTime ?? b.end);
+  if (!range) return null;
+  const { startTime, endTime } = range;
   const color =
     typeof b.color === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(b.color.trim())
       ? b.color.trim()
@@ -490,6 +517,7 @@ export function sanitizeScheduleStore(raw: unknown): ScheduleStoreState | null {
       endHour: typeof p.endHour === 'number' && p.endHour >= 13 && p.endHour <= 24 ? p.endHour : 22,
       blocks,
       temporalities: sanitizeTemporalities(p.temporalities),
+      ...(typeof p.imageId === 'string' && p.imageId.trim() ? { imageId: p.imageId.trim() } : {}),
     });
   }
   if (profiles.length === 0) return null;
@@ -514,6 +542,7 @@ export type ParsedScheduleImportResult =
       blocks: ScheduleBlock[];
       temporalities?: ScheduleTemporalities;
       detectedCourses: DetectedScheduleCourse[];
+      skipped: string[]; // Rows without a readable day or time, so the user can add them by hand
     }
   | { ok: false; error: string };
 
@@ -628,15 +657,14 @@ export function parseScheduleJsonImport(
   }
 
   const seen = new Set<string>();
+  const skipped: string[] = [];
   rawList.forEach((item, idx) => {
     if (!item || typeof item !== 'object') return;
     const it = item as Record<string, unknown>;
     const title = String(it.title || it.name || it.subject || it.materia || '').trim();
     if (!title) return;
-    const startTime = normalizeHHMM(it.startTime ?? it.start ?? it.inicio);
-    const endTime = normalizeHHMM(it.endTime ?? it.end ?? it.fin);
-    if (!startTime || !endTime) return;
-    if (parseTimeToMinutes(endTime) <= parseTimeToMinutes(startTime)) return;
+    const rawStart = it.startTime ?? it.start ?? it.inicio;
+    const rawEnd = it.endTime ?? it.end ?? it.fin;
     const rawDays = it.days !== undefined
       ? it.days
       : it.dias !== undefined
@@ -646,8 +674,11 @@ export function parseScheduleJsonImport(
           : it.dia !== undefined
             ? it.dia
             : [];
-    const parsedDays = expandRawDays(rawDays, oneBased);
-    if (parsedDays.length === 0) return;
+    const ranges = expandRawDays(rawDays, oneBased).flatMap(day => scheduleRanges(day, rawStart, rawEnd));
+    if (ranges.length === 0) {
+      skipped.push(title);
+      return;
+    }
     const color =
       typeof it.color === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(it.color.trim())
         ? it.color.trim()
@@ -663,14 +694,14 @@ export function parseScheduleJsonImport(
     const course = reg.course;
     const courseKey = reg.norm || normalizeName(title);
 
-    for (const d of parsedDays) {
-      const blockKey = `${d}:${startTime}:${endTime}:${normalizeName(title)}`;
+    for (const { day, startTime, endTime } of ranges) {
+      const blockKey = `${day}:${startTime}:${endTime}:${normalizeName(title)}`;
       if (seen.has(blockKey)) continue;
       seen.add(blockKey);
       blocks.push({
-        id: `imp-${Date.now().toString(36)}-${idx}-${d}-${Math.random().toString(36).slice(2, 5)}`,
+        id: `imp-${Date.now().toString(36)}-${idx}-${day}-${Math.random().toString(36).slice(2, 5)}`,
         title,
-        day: d,
+        day,
         startTime,
         endTime,
         color: course?.color || color,
@@ -690,6 +721,18 @@ export function parseScheduleJsonImport(
     };
   }
 
+  // One colour per subject: AIs often repeat a colour, or leave it out on some rows.
+  const detected = [...detectedByKey.values()];
+  const taken = new Set(detected.filter(course => course.matchedCourseId).map(course => course.color.toLowerCase()));
+  for (const course of detected) {
+    if (course.matchedCourseId) continue;
+    if (taken.has(course.color.toLowerCase())) {
+      course.color = SCHEDULE_BLOCK_COLORS.find(color => !taken.has(color.toLowerCase())) ?? course.color;
+    }
+    taken.add(course.color.toLowerCase());
+  }
+  for (const block of blocks) block.color = detectedByKey.get(block.detectedCourseKey || '')?.color ?? block.color;
+
   const name =
     typeof rootObj?.name === 'string' && rootObj.name.trim() ? rootObj.name.trim() : undefined;
   const temporalities = rootObj?.temporalities
@@ -701,9 +744,13 @@ export function parseScheduleJsonImport(
     name,
     blocks,
     temporalities,
-    detectedCourses: Array.from(detectedByKey.values()),
+    detectedCourses: detected,
+    skipped,
   };
 }
+
+/** Import target that adds a schedule next to the saved ones. */
+export const NEW_SCHEDULE_ID = '__new__';
 
 export function applyScheduleImportWithCourses(
   parsed: Extract<ParsedScheduleImportResult, { ok: true }>,
@@ -711,6 +758,7 @@ export function applyScheduleImportWithCourses(
     createMissingCourses: boolean;
     fallbackProfileName?: string;
     targetProfileId?: string;
+    imageId?: string;
     mode?: ScheduleImportMode;
     courses?: readonly { id: string; name: string; color?: string }[];
     courseAssignments?: Record<string, string>;
@@ -724,16 +772,22 @@ export function applyScheduleImportWithCourses(
       studyTopics: [];
     }) => string;
   }
-): { blocks: ScheduleBlock[]; createdCourseCount: number; savedStore: ScheduleStoreState } {
-  const store = loadScheduleStore();
-  const target = store.profiles.find(p => p.id === (opts.targetProfileId ?? store.activeProfileId));
+): { blocks: ScheduleBlock[]; createdCourseCount: number; savedStore: ScheduleStoreState; profileId: string } {
+  let store = loadScheduleStore();
+  let targetId = opts.targetProfileId ?? store.activeProfileId;
+  if (targetId === NEW_SCHEDULE_ID) {
+    const created = withNewSchedule(store, parsed.name || opts.fallbackProfileName);
+    store = created.store;
+    targetId = created.profile.id;
+  }
+  const target = store.profiles.find(p => p.id === targetId);
   if (!target) throw new Error('El horario de destino ya no existe. Selecciona otro horario.');
 
   const append = opts.mode === 'append';
   const blockSlot = (b: ScheduleBlock) => `${b.day}:${b.startTime}:${b.endTime}:${normalizeScheduleCourseName(b.title)}`;
   const existingSlots = new Set(target.blocks.map(blockSlot));
   const incoming = append ? parsed.blocks.filter(block => !existingSlots.has(blockSlot(block))) : parsed.blocks;
-  if (incoming.length === 0) return { blocks: [], createdCourseCount: 0, savedStore: store };
+  if (incoming.length === 0) return { blocks: [], createdCourseCount: 0, savedStore: store, profileId: target.id };
 
   const incomingKeys = new Set(incoming.map(b => b.detectedCourseKey || normalizeScheduleCourseName(b.title)));
   const createdByKey = new Map<string, { id: string; color: string }>();
@@ -783,12 +837,14 @@ export function applyScheduleImportWithCourses(
     return match ? { ...block, courseId: match.id, color: match.color } : block;
   });
 
+  // A loaded schedule always reaches the calendar; disconnecting it is the user's choice.
   const savedStore = saveScheduleStore({
-    ...store,
+    ...withPlannerLink(store, target.id, true),
     profiles: store.profiles.map(p =>
       p.id === target.id
         ? {
             ...p,
+            ...(opts.imageId ? { imageId: opts.imageId } : {}),
             name: append ? p.name : parsed.name || opts.fallbackProfileName || p.name,
             blocks: append ? [...p.blocks, ...finalBlocks] : finalBlocks,
             temporalities: append ? p.temporalities : parsed.temporalities || p.temporalities,
@@ -797,7 +853,7 @@ export function applyScheduleImportWithCourses(
     ),
   });
 
-  return { blocks: finalBlocks, createdCourseCount, savedStore };
+  return { blocks: finalBlocks, createdCourseCount, savedStore, profileId: target.id };
 }
 
 export function resolveFreeTimeTemporality(
@@ -978,7 +1034,68 @@ export function setActiveScheduleProfile(profileId: string): ScheduleStoreState 
   const validId = current.profiles.some(p => p.id === profileId)
     ? profileId
     : current.profiles[0]?.id || 'default';
-  return saveScheduleStore({ ...current, activeProfileId: validId });
+  // Stores saved before connections existed follow the active schedule. Looking at
+  // another one must not take the previous one off the calendar.
+  const plannerProfileIds = current.plannerProfileIds ?? [...new Set([current.activeProfileId, validId])];
+  return saveScheduleStore({ ...current, plannerProfileIds, activeProfileId: validId });
+}
+
+const uid = (prefix: string) => `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+export const newBlockId = () => uid('blk');
+
+function uniqueName(store: ScheduleStoreState, wanted: string): string {
+  const taken = new Set(store.profiles.map(p => p.name.trim().toLowerCase()));
+  if (!taken.has(wanted.toLowerCase())) return wanted;
+  let n = 2;
+  while (taken.has(`${wanted} ${n}`.toLowerCase())) n++;
+  return `${wanted} ${n}`;
+}
+
+/** Adds a schedule, selects it and connects it to the calendar. Nothing is saved yet. */
+export function withNewSchedule(
+  store: ScheduleStoreState,
+  name?: string,
+  from?: Partial<ScheduleProfile>
+): { store: ScheduleStoreState; profile: ScheduleProfile } {
+  if (store.profiles.length >= MAX_SCHEDULE_PROFILES) {
+    throw new Error(`Puedes guardar hasta ${MAX_SCHEDULE_PROFILES} horarios. Elimina uno para añadir otro.`);
+  }
+  const profile: ScheduleProfile = {
+    startHour: 6,
+    endHour: 22,
+    temporalities: { ...DEFAULT_TEMPORALITIES },
+    ...from,
+    blocks: (from?.blocks || []).map(block => ({ ...block, id: newBlockId() })),
+    id: uid('sched'),
+    name: uniqueName(store, name?.trim() || 'Horario'),
+  };
+  // Keep an untouched first schedule from staying around as an empty tab.
+  const [only] = store.profiles;
+  const replaceEmpty = store.profiles.length === 1 && only.id === 'default' && !only.blocks.length && !only.imageId;
+  const base = replaceEmpty ? { ...store, profiles: [], plannerProfileIds: [] } : store;
+  return {
+    profile,
+    store: { ...withPlannerLink(base, profile.id, true), activeProfileId: profile.id, profiles: [...base.profiles, profile] },
+  };
+}
+
+export function withoutSchedule(store: ScheduleStoreState, profileId: string): ScheduleStoreState {
+  const index = store.profiles.findIndex(p => p.id === profileId);
+  if (index < 0) return store;
+  const profiles = store.profiles.filter(p => p.id !== profileId);
+  if (!profiles.length) return createDefaultStore();
+  const activeProfileId = store.activeProfileId === profileId
+    ? profiles[Math.min(index, profiles.length - 1)].id
+    : store.activeProfileId;
+  return { ...withPlannerLink(store, profileId, false), activeProfileId, profiles };
+}
+
+export function withScheduleBlocks(
+  store: ScheduleStoreState,
+  profileId: string,
+  update: (blocks: ScheduleBlock[]) => ScheduleBlock[]
+): ScheduleStoreState {
+  return { ...store, profiles: store.profiles.map(p => (p.id === profileId ? { ...p, blocks: update(p.blocks) } : p)) };
 }
 
 export function hydrateScheduleStoreFromBackup(): Promise<ScheduleStoreState | null> {
