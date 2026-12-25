@@ -1446,7 +1446,7 @@ export default function Estudio() {
                   )}
 
                   <div style={{ position: 'relative', zIndex: 1, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span style={{ fontSize: 10.5, fontWeight: 600, color: 'var(--ink-3)', letterSpacing: '0.08em', textTransform: 'uppercase', fontFamily: 'var(--font-mono)' }}>Progreso de Hoy</span>
+                    <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--ink-3)', letterSpacing: 0, fontFamily: 'var(--font-primary)' }}>Progreso de hoy</span>
                     <span style={{
                       fontSize: 10.5, fontWeight: 620, fontFamily: 'var(--font-mono)',
                       color: dailyGoalMet ? waveAccent : 'var(--ink-2)',
@@ -1524,8 +1524,8 @@ export default function Estudio() {
             {/* Resumen Operativo */}
             <div className="bento-card" data-estudio-resumen="" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 11, background: 'var(--canvas)', border: '1px solid var(--line)', borderRadius: 12, minWidth: 0, boxSizing: 'border-box' }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                <span style={{ fontSize: 10.5, fontWeight: 620, color: 'var(--ink-3)', textTransform: 'uppercase', letterSpacing: '0.08em', fontFamily: 'var(--font-mono)' }}>
-                  Resumen Operativo
+                <span style={{ fontSize: 12.5, fontWeight: 620, color: 'var(--ink-3)', fontFamily: 'var(--font-primary)' }}>
+                  Resumen
                 </span>
                 <span style={{ fontSize: 10, color: 'var(--ink-3)', fontFamily: 'var(--font-mono)' }}>Semana</span>
               </div>

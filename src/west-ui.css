@@ -577,3 +577,8 @@ body button[data-app-action='danger'] {
 
 /* A course without a cover needs no tall banner. */
 .course-context-banner:not(:has(img)) { height: 128px !important; min-height: 128px; }
+
+/* Section titles read as sentences, not as spaced capitals. */
+.task-overview h2, body .apheka-event-dialog .apheka-event-section-head > span,
+.appearance-section-label { text-transform: none !important; letter-spacing: -.01em !important; }
+body .task-overview h2 { font-size: 13px !important; color: var(--ink) !important; }

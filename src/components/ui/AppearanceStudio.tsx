@@ -28,7 +28,7 @@ interface ThemeCardSpec {
 const ANGU_THEME_CARDS: ThemeCardSpec[] = [
   {
     id: 'claro',
-    name: 'Light',
+    name: 'Claro',
     subtitle: 'Papel',
     frame: '#f4f4f1',
     canvas: '#ffffff',
@@ -38,7 +38,7 @@ const ANGU_THEME_CARDS: ThemeCardSpec[] = [
   },
   {
     id: 'oscuro',
-    name: 'Dark',
+    name: 'Oscuro',
     subtitle: 'Tinta',
     frame: '#141414',
     canvas: '#1c1c1c',
