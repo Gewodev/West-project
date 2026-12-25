@@ -10,7 +10,7 @@ import {SmoothArtworkImage} from './SongArtwork';
 import './music-artists.css';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {createPortal,flushSync} from 'react-dom';
-import {Search,Plus,Play,X,ChevronLeft,ChevronRight,Pencil,Check,Undo2,Compass,Cloud,Trash2,UserPlus} from 'lucide-react';
+import {Search,Plus,Play,X,ChevronLeft,ChevronRight,Pencil,Check,Undo2,Compass,Cloud,Trash2,UserPlus,Shuffle,Disc3} from 'lucide-react';
 import {useAppSlice,useAppSnapshot} from '../../store/AppContext';
 import {useDialogFocus} from '../../hooks/useDialogFocus';
 import {moreArtistMusicCatalog,musicCollection,searchMusicCatalog,type MusicEntity,type MusicSong} from '../../lib/youtubeMusic';
@@ -21,7 +21,8 @@ import toast from 'react-hot-toast';
 type Evidence='chosen'|'library'|'catalog';
 const EVIDENCE_LABEL:Record<Evidence,string>={chosen:'Añadida manualmente',library:'En tu biblioteca',catalog:'Verificada'};
 export default function MusicArtists(){
- const a=useAppSlice(['hydrated','tracks','artists','addArtist','updateArtist','deleteArtist','playTrack','setMusicQueue','setQueueSource','queueSource','settings','setRepeatMode','shuffleMode','trackHistory','playCounts','addTrack','updateTrack','resetMusicCycle']);
+ const a=useAppSlice(['hydrated','tracks','artists','addArtist','updateArtist','deleteArtist','playTrack','setMusicQueue','setQueueSource','queueSource','settings','setRepeatMode','shuffleMode','trackHistory','playCounts','addTrack','updateTrack','resetMusicCycle','setShuffleMode']);
+ const [albums,setAlbums]=useState<MusicEntity[]>([]),[albumBusy,setAlbumBusy]=useState('');
  const [query,setQuery]=useState(''),[selected,setSelected]=useState<string|null>(null),[edit,setEdit]=useState(false),[ids,setIds]=useState<string[]>([]),[songQuery,setSongQuery]=useState(''),[artistSongQuery,setArtistSongQuery]=useState(''),[profile,setProfile]=useState<{name:string;image?:string}|null>(null),[addSource,setAddSource]=useState<'biblioteca'|'online'>('biblioteca'),[onlineQuery,setOnlineQuery]=useState(''),[onlineIds,setOnlineIds]=useState<string[]>([]),dialog=useRef<HTMLFormElement>(null),profileDialog=useRef<HTMLFormElement>(null);
  const [addOpen,setAddOpen]=useState(false),[addName,setAddName]=useState(''),[addMatches,setAddMatches]=useState<MusicEntity[]>([]),[addSearching,setAddSearching]=useState(false);
  const addDialog=useRef<HTMLFormElement>(null);
@@ -45,11 +46,12 @@ export default function MusicArtists(){
  })):[],[a.tracks,artist]);
  useEffect(()=>{
   const controller=new AbortController();catalogOperation.current=controller;
-  setCatalogError('');setCatalogContinuation(undefined);setArtistPage(0);
+  setCatalogError('');setCatalogContinuation(undefined);setArtistPage(0);setAlbums([]);
   if(!searchEntity||artist?.catalogSelection==='selected'||a.settings.musicOffline){setCatalogBusy(false);return()=>controller.abort();}
   setCatalogBusy(true);
   void musicCollection(searchEntity,controller.signal).then(async result=>{
    controller.signal.throwIfAborted();
+   setAlbums(result.albums.slice(0,18));
    await storeArtistCollection(snapshot,searchEntity.id,result.songs,controller.signal);
    if(!controller.signal.aborted)setCatalogContinuation(result.continuation);
   }).catch(cause=>{if(!controller.signal.aborted)setCatalogError(cause instanceof Error?cause.message:String(cause));})
@@ -75,7 +77,25 @@ export default function MusicArtists(){
  const pageCount=Math.max(1,Math.ceil(visibleSongs.length/pageSize)),shownPage=Math.min(artistPage,pageCount-1);
  const displayedSongs=visibleSongs.slice(shownPage*pageSize,(shownPage+1)*pageSize);
  const playSearchResult=async(song:MusicSong)=>{if(!artist?.catalogId)return;const controller=catalogOperation.current;if(!controller||controller.signal.aborted)return;try{const ids=await storeArtistCollection(snapshot,artist.catalogId,[song],controller.signal);if(!controller.signal.aborted&&ids[0])a.playTrack(ids[0],true);}catch(cause){if(!controller.signal.aborted)setCatalogError(cause instanceof Error?cause.message:String(cause));}};
- const start=(id?:string)=>{if(!artist)return;const tracks=visibleSongs.filter(t=>!a.settings.musicOffline||canPlayOffline(t)),pool=tracks.map(t=>t.id),current=id||pool[0];if(!current)return;const name='Artista · '+artist.id;recordRecentMusicPlay(current);const nextQueue=a.shuffleMode?libraryRadioOrder(tracks,current,a.trackHistory,a.playCounts,a.settings.musicOffline,Math.random,true,[current]):sequentialUnseenOrder(pool,current,[current]);flushSync(()=>{a.resetMusicCycle([current]);a.setQueueSource({pool,name});a.setMusicQueue(nextQueue);});a.playTrack(current,true);};
+ const start=(id?:string,shuffled=a.shuffleMode)=>{if(!artist)return;const tracks=visibleSongs.filter(t=>!a.settings.musicOffline||canPlayOffline(t)),pool=tracks.map(t=>t.id),current=id||(shuffled?libraryRadioOrder(tracks,null,a.trackHistory,a.playCounts,a.settings.musicOffline)[0]:pool[0]);if(!current)return;const name='Artista · '+artist.id;recordRecentMusicPlay(current);const nextQueue=shuffled?libraryRadioOrder(tracks,current,a.trackHistory,a.playCounts,a.settings.musicOffline,Math.random,true,[current]):sequentialUnseenOrder(pool,current,[current]);flushSync(()=>{if(a.shuffleMode!==shuffled)a.setShuffleMode(shuffled);a.resetMusicCycle([current]);a.setQueueSource({pool,name});a.setMusicQueue(nextQueue);});a.playTrack(current,true);};
+ const playAlbum=async(album:MusicEntity)=>{
+  const controller=catalogOperation.current;
+  if(!searchEntity||albumBusy||!controller)return;
+  setAlbumBusy(album.id);
+  try{
+   const {songs:rows}=await musicCollection(album,controller.signal);
+   const trackIds=await storeArtistCollection(snapshot,searchEntity.id,rows,controller.signal);
+   if(controller.signal.aborted)return;
+   if(!trackIds.length){toast('Este álbum no tiene canciones disponibles.');return;}
+   const first=trackIds[0];
+   flushSync(()=>{a.resetMusicCycle([first]);a.setQueueSource({pool:trackIds,name:album.name});a.setMusicQueue(sequentialUnseenOrder(trackIds,first,[first]));});
+   a.playTrack(first,true);
+  }catch{if(!controller.signal.aborted)toast.error('No se pudo abrir ese álbum. Inténtalo de nuevo.');}
+  finally{setAlbumBusy('');}
+ };
+ // What the listener plays most of this artist, like the "popular" list of big players.
+ const topSongs=useMemo(()=>songs.filter(t=>(a.playCounts[t.id]||0)>1).sort((x,y)=>a.playCounts[y.id]-a.playCounts[x.id]).slice(0,5),[songs,a.playCounts]);
+ const backdrop=artist?.profileImage&&/^(https:|data:)/.test(artist.profileImage)?artist.profileImage:'';
  const searchField=(<div className="music-library-controls"><label className="music-local-search"><Search size={16}/><input aria-label={artist?"Buscar canciones de "+artist.name:"Buscar artistas guardados"} placeholder={artist?"Buscar en las canciones de "+artist.name:"Buscar artista"} value={artist?artistSongQuery:query} onChange={e=>{if(artist){setArtistSongQuery(e.target.value);setArtistPage(0);}else setQuery(e.target.value);}}/></label>{!artist&&<button type="button" className="btn-primary artist-add-open-btn" disabled={!a.hydrated} onClick={()=>{setAddName('');setAddMatches([]);setAddOpen(true);}}><UserPlus size={15}/>Añadir artista</button>}</div>);
  const removeSong=(trackId:string)=>{if(!artist)return;a.updateArtist(artist.id,{excludedTrackIds:[...(artist.excludedTrackIds||[]),trackId]});};
  const restoreSong=(trackId:string)=>{if(!artist)return;a.updateArtist(artist.id,{excludedTrackIds:(artist.excludedTrackIds||[]).filter(id=>id!==trackId)});};
@@ -114,7 +134,11 @@ export default function MusicArtists(){
  };
  const excludedSongs=useMemo(()=>artist?(artist.excludedTrackIds||[]).map(id=>a.tracks.find(t=>t.id===id)).filter((t):t is NonNullable<typeof t>=>!!t):[],[artist,a.tracks]);
  const trackRow=(t:typeof songs[number])=>{const state:Evidence=artist?.trackIds?.includes(t.id)?'chosen':artist?.catalogId&&t.source!=='local'?'catalog':'library';return <div className="artist-track-row" key={t.id}><button onClick={()=>start(t.id)}><MusicIdentityImage src={t.coverImage||t.coverUrl} name={t.title} kind="song"/><span className="artist-track-identity"><strong>{t.title}</strong><small>{t.artist}</small></span><time>{t.duration>0?Math.floor(t.duration/60)+':'+String(Math.floor(t.duration%60)).padStart(2,'0'):'—'}</time></button><span className={'artist-evidence artist-evidence-'+state} title={EVIDENCE_LABEL[state]} aria-label={EVIDENCE_LABEL[state]}><Check size={13}/></span><button className="artist-track-remove" aria-label={'Quitar '+t.title+' del artista'} title="Quitar del artista" onClick={()=>removeSong(t.id)}><X size={15}/></button></div>;};
- return <section className="music-artists">{!artist&&searchField}{artist?<><div className="artist-profile-navigation"><button aria-label="Volver a mis artistas" className="btn-ghost" onClick={()=>{setSelected(null);setArtistSongQuery('');}}><ChevronLeft size={15}/>Artistas</button></div><header className="discover-artist-hero artist-profile"><MusicIdentityImage src={artist.profileImage} name={artist.name}/><div className="artist-profile-identity"><h2>{artist.name}</h2><span>{songs.length} canciones</span></div><div className="artist-profile-actions"><button className="btn-secondary" onClick={()=>{setProfile({name:artist.name,image:artist.profileImage});}}><Pencil size={15}/>Editar</button><button className="btn-secondary" onClick={()=>{setIds(artist.trackIds||[]);setSongQuery('');setEdit(true);}}><Plus size={15}/>Añadir canciones</button><button className="btn-primary" onClick={()=>start()} disabled={!songs.length}><Play size={16}/>Reproducir</button><OfflineButton collection={`artist:${artist.name.toLocaleLowerCase()}`} name={artist.name} songs={offlineSongsOf(songs)}/><button type="button" className="btn-secondary" aria-label="Quitar artista" title="Quitar artista" onClick={()=>setConfirmRemove(artist)}><Trash2 size={15}/></button></div></header>{searchField}{catalogBusy&&<p className="artist-catalog-status" role="status">Actualizando canciones y colaboraciones…</p>}{catalogError&&<p className="artist-catalog-status" role="status">{catalogError} <button type="button" className="btn-ghost" onClick={()=>setCatalogRetry(n=>n+1)}>Reintentar</button></p>}<section className="artist-featured-section">
+ return <section className="music-artists">{!artist&&searchField}{artist?<><div className="artist-profile-navigation"><button aria-label="Volver a mis artistas" className="btn-ghost" onClick={()=>{setSelected(null);setArtistSongQuery('');}}><ChevronLeft size={15}/>Artistas</button></div><header className="discover-artist-hero artist-profile">{backdrop&&<span className="artist-backdrop" aria-hidden="true" style={{backgroundImage:`url(${JSON.stringify(backdrop)})`}}/>}<MusicIdentityImage src={artist.profileImage} name={artist.name}/><div className="artist-profile-identity"><h2>{artist.name}</h2><span>{songs.length} canciones</span></div><div className="artist-profile-actions"><button className="btn-secondary" onClick={()=>{setProfile({name:artist.name,image:artist.profileImage});}}><Pencil size={15}/>Editar</button><button className="btn-secondary" onClick={()=>{setIds(artist.trackIds||[]);setSongQuery('');setEdit(true);}}><Plus size={15}/>Añadir canciones</button><button className="btn-primary" onClick={()=>start(undefined,false)} disabled={!songs.length}><Play size={16}/>Reproducir</button><button className="btn-secondary" onClick={()=>start(undefined,true)} disabled={!songs.length}><Shuffle size={15}/>Aleatorio</button><OfflineButton collection={`artist:${artist.name.toLocaleLowerCase()}`} name={artist.name} songs={offlineSongsOf(songs)}/><button type="button" className="btn-secondary" aria-label="Quitar artista" title="Quitar artista" onClick={()=>setConfirmRemove(artist)}><Trash2 size={15}/></button></div></header>{searchField}{catalogBusy&&<p className="artist-catalog-status" role="status">Actualizando canciones y colaboraciones…</p>}{catalogError&&<p className="artist-catalog-status" role="status">{catalogError} <button type="button" className="btn-ghost" onClick={()=>setCatalogRetry(n=>n+1)}>Reintentar</button></p>}{!searching&&shownPage===0&&topSongs.length>1&&<section className="artist-featured-section"><header className="artist-featured-header"><h3>Lo que más escuchas</h3></header><div className="artist-track-list">{topSongs.map(trackRow)}</div></section>}
+  {!searching&&albums.length>0&&!a.settings.musicOffline&&<section className="artist-featured-section"><header className="artist-featured-header"><h3>Álbumes y sencillos</h3><span>Toca uno para escucharlo</span></header>
+   <div className="artist-albums">{albums.map(album=><button type="button" key={album.id} className="unstyled-btn artist-album" aria-busy={albumBusy===album.id} disabled={!!albumBusy} onClick={()=>void playAlbum(album)}>{album.cover?<img src={album.cover} alt="" loading="lazy" decoding="async"/>:<span><Disc3 size={30}/></span>}<strong title={album.name}>{album.name}</strong></button>)}</div>
+  </section>}
+  <section className="artist-featured-section">
   <header className="artist-featured-header"><h3>{searching?'Coincidencias':'Canciones'}</h3><span>{visibleSongs.length} disponibles</span></header>
   <div className="artist-track-list">{displayedSongs.map(trackRow)}</div>
   {(pageCount>1||catalogContinuation)&&<nav className="catalog-pages" aria-label="Páginas del artista">
