@@ -219,9 +219,9 @@
 .wt-range { display: inline-flex; align-items: center; gap: 4px; margin: -4px -7px; padding: 4px 7px; border-radius: 8px !important; color: var(--ink-2); font-size: 12px; cursor: pointer; }
 .wt-range:hover { background: var(--w-fill-1); color: var(--ink); }
 .wt-range:focus-visible { outline: 2px solid var(--accent); }
-.wt-heat-box { display: flex; flex: 1; flex-direction: column; justify-content: space-between; gap: 8px; min-width: 0; min-height: 0; }
-.wt-heat-box[data-info='side'] { flex-direction: row; align-items: stretch; gap: 26px; }
-.wt-heat-box[data-info='top'] { flex-direction: column-reverse; }
+.wt-heat-box { display: flex; flex: 1; flex-direction: column; justify-content: space-between; gap: 10px; min-width: 0; min-height: 0; }
+.wt-heat-box[data-info='none'] { justify-content: center; }
+.wt-heat-box[data-info='side'] { flex-direction: row; align-items: stretch; gap: 24px; }
 .wt-heat-map { display: grid; gap: 8px; }
 .wt-heat-band { display: grid; grid-template: 17px auto / 18px auto; justify-content: start; }
 .wt-heat-months { grid-column: 2; display: grid; grid-template-columns: repeat(var(--cols), var(--cw)); column-gap: var(--gap); }
@@ -237,15 +237,15 @@
 .wt-heat-cells i[data-level='4'] { background: var(--accent); }
 .wt-heat-cells i[data-today] { box-shadow: 0 0 0 1.5px var(--ink-2); }
 @media (hover: hover) { .wt-heat-cells i[data-level]:hover { box-shadow: 0 0 0 1.5px var(--ink); } }
-.wt-facts { display: flex; gap: 20px; margin: 0; }
-.wt-facts > div { display: flex; align-items: baseline; gap: 5px; min-width: 0; }
+.wt-facts { display: flex; align-items: baseline; flex-wrap: nowrap; gap: 14px; overflow: hidden; margin: 0; font-size: 12px; }
+.wt-facts > div { display: flex; align-items: baseline; gap: 4px; min-width: 0; }
 .wt-facts dd { margin: 0; color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .wt-facts dt { color: var(--ink-3); font-size: 12px; white-space: nowrap; }
 [data-info='side'] .wt-facts { flex-direction: column; justify-content: flex-end; order: -1; gap: 14px; }
-[data-info='side'] .wt-facts > div, [data-info='top'] .wt-facts > div { flex-direction: column; gap: 1px; }
+[data-info='side'] .wt-facts > div { flex-direction: column; gap: 1px; }
 [data-info='side'] .wt-facts dd { font-size: 20px; letter-spacing: -.03em; line-height: 1.15; }
-@container widget (max-width: 420px) { [data-info='foot'] .wt-facts > div:last-child { display: none; } }
-@container widget (max-width: 280px) { .wt-facts > div:nth-child(2) { display: none; } }
+@container widget (max-width: 390px) { [data-info='foot'] .wt-facts > div:last-child { display: none; } }
+@container widget (max-width: 270px) { .wt-facts > div:nth-child(2) { display: none; } }
 
 /* ── Seven days ─────────────────────────────────────────────────────── */
 .wt-rhythm .wh-body { flex-direction: row; align-items: flex-end; justify-content: space-between; gap: 18px; }

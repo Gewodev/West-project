@@ -86,13 +86,13 @@ export interface HeatLayout {
 
 export const HEAT_AXIS = 18;
 export const HEAT_MONTHS = 17;
-const FOOT = 28;
+const FOOT = 24;
 const SIDE = 124;
 
-/** Picks weeks, strips and cell size so that the map and its totals fill width × height. */
+/** Picks weeks, strips and cell size so that the map and its totals fill width × height without empty voids. */
 export function heatLayout(width: number, height: number, range: number): HeatLayout {
   const plotWidth = width - HEAT_AXIS;
-  const foot = height >= 170 ? FOOT : 0;
+  const foot = height >= 165 && width >= 250 ? FOOT : 0;
   const fold = (bands: number, weeks: number, room: number) => {
     const columns = Math.ceil(weeks / bands);
     return { bands, columns, x: plotWidth / columns, y: (room - bands * HEAT_MONTHS - (bands - 1) * 8) / (7 * bands) };
@@ -107,22 +107,22 @@ export function heatLayout(width: number, height: number, range: number): HeatLa
   let info: HeatLayout['info'] = foot ? 'foot' : 'none';
   const widest = y * 1.7;
   if (bands === 1 && x > widest) {
-    // Too wide: totals on the side.
+    // Very wide short card: totals on the side.
     const spare = plotWidth - widest * weeks;
     if (spare >= SIDE) {
       info = 'side';
       if (foot) y = fold(1, weeks, height).y;
       x = Math.min(y * 1.7, (plotWidth - SIDE) / columns);
     }
-  } else if (y > x * 1.25) {
-    // Too tall: cells stay almost square and the totals take the space above.
-    const full = fold(bands, weeks, height);
-    const square = Math.min(full.y, x * 1.15);
-    if ((full.y - square) * 7 * bands >= 52) { info = 'top'; y = square; } else y = Math.min(y, x * 1.6);
   }
   const step = Math.min(x, y);
   const gap = step >= 30 ? 4 : step >= 14 ? 3 : 2;
-  return { weeks, bands, columns, cellWidth: Math.max(3, x - gap), cellHeight: Math.max(3, Math.floor(y - gap)), gap, info };
+  const maxWidth = Math.max(4, Math.floor((plotWidth + gap) / columns - gap));
+  const availH = height - (info === 'foot' ? foot + 10 : 0) - bands * HEAT_MONTHS - (bands - 1) * 8;
+  const maxHeight = Math.max(4, Math.floor((availH + gap * bands) / (7 * bands) - gap));
+  const cellWidth = Math.max(4, Math.min(maxWidth, Math.floor(x - gap)));
+  const cellHeight = Math.max(4, Math.min(maxHeight, Math.max(10, Math.round(cellWidth * 1.65))));
+  return { weeks, bands, columns, cellWidth, cellHeight, gap, info };
 }
 
 export interface HeatCell { day: string; level: 0 | 1 | 2 | 3 | 4; future: boolean; today: boolean; title: string; date: number }

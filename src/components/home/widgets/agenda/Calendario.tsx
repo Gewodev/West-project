@@ -1,7 +1,7 @@
 import { memo, useMemo, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { addDays, addMonths, format, parseISO, startOfMonth } from 'date-fns';
 import { es } from 'date-fns/locale';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { ArrowUpRight, ChevronLeft, ChevronRight } from 'lucide-react';
 import { fmtClock, useAppSlice } from '../../../../store/AppContext';
 import { useAgenda } from '../../data/agenda';
 import { useToday } from '../../data/clock';
@@ -75,6 +75,7 @@ export const Calendario = memo(function Calendario({ w, h }: WidgetProps) {
             </button>
             <IconButton size={26} variant="ghost" label="Mes anterior" onClick={() => go(-1)}><ChevronLeft size={16} /></IconButton>
             <IconButton size={26} variant="ghost" label="Mes siguiente" onClick={() => go(1)}><ChevronRight size={16} /></IconButton>
+            <IconButton size={26} variant="ghost" label="Abrir planificador" onClick={() => setNavigateTo('planificacion')}><ArrowUpRight size={15} /></IconButton>
           </header>
           <div key={month} className="wa-cal-grid" style={{ '--from': shown?.from ?? 0, '--weeks': cells.length / 7 } as CSSProperties} role="group" aria-label="Días del mes" onKeyDown={onKeyDown}>
             {['L', 'M', 'X', 'J', 'V', 'S', 'D'].map(letter => <span key={letter} aria-hidden="true">{letter}</span>)}

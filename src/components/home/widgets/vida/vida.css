@@ -240,12 +240,17 @@
 @container widget (max-width: 250px) { .wv-metrics .wh-body { flex-direction: column; } .wv-metric + .wv-metric { border-top: 1px solid var(--w-sep); border-left: 0; } }
 
 /* ── Notes ──────────────────────────────────────────────────────────── */
-.wv-notes .wh-list { margin: 0 -10px; column-gap: 8px; }
-.wv-note { display: grid; align-content: center; gap: 2px; width: 100%; height: 100%; padding: 0 10px; }
+.wv-notes .wh-list { margin: 0 -8px; column-gap: 12px; row-gap: 2px; }
+.wv-note { display: grid; align-content: center; gap: 3px; width: 100%; height: 100%; padding: 4px 10px; }
 .wv-note > span { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
-.wv-note b { flex: 1; min-width: 0; overflow: hidden; font-weight: 550; text-overflow: ellipsis; white-space: nowrap; }
+.wv-note b { flex: 1; min-width: 0; overflow: hidden; color: var(--ink); font-size: 13.5px; font-weight: 560; text-overflow: ellipsis; white-space: nowrap; }
 .wv-note time { flex: none; color: var(--ink-3); font-size: 12px; font-variant-numeric: tabular-nums; }
-.wv-note small { overflow: hidden; color: var(--ink-2); font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap; }
+.wv-note small { overflow: hidden; color: var(--ink-2); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.wv-note-meta { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--ink-2); font-size: 12px; }
+.wv-note-course { display: inline-flex; flex: none; align-items: center; gap: 5px; max-width: 44%; color: var(--ink-2); }
+.wv-note-course > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wv-note-course .wh-dot { width: 6px; height: 6px; }
+.wv-note-excerpt { flex: 1; min-width: 0; overflow: hidden; color: var(--ink-3); text-overflow: ellipsis; white-space: nowrap; }
 .wv-stat .wh-body { justify-content: space-between; }
 .wv-stat p { display: flex; gap: 8px; margin: 0; overflow: hidden; color: var(--ink-2); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .wv-stat p span { color: var(--ink-3); }

@@ -5,7 +5,7 @@
   isolation: isolate;
   box-sizing: border-box;
   min-height: 100%;
-  padding: 26px 28px 56px;
+  padding: 14px 28px 56px;
 }
 .single-environment:has(.integrated-player[data-expanded='true']) .wh-canvas { padding-bottom: 120px; }
 .wh-page[data-editing] .wh-canvas { padding-bottom: 160px; }
@@ -14,6 +14,7 @@
 
 /* ── Header ─────────────────────────────────────────────────────────── */
 .wh-top { display: flex; align-items: flex-end; gap: 24px; min-height: 56px; margin-bottom: 22px; }
+.wh-top-minimal { justify-content: flex-end; align-items: center; min-height: 28px; margin-bottom: 10px; }
 .wh-top-text { flex: 1; min-width: 0; animation: wh-text 260ms var(--w-ease); }
 .wh-top h1 {
   margin: 0;
@@ -28,7 +29,7 @@
 .wh-top p { margin: 5px 0 0; min-height: 1.4em; color: var(--ink-2); font: 450 13.5px/1.4 var(--font-primary); letter-spacing: -.006em; }
 .wh-top-actions { display: flex; flex: none; gap: 8px; }
 .wh-top-actions .w-btn[data-variant='ghost'] { color: var(--ink-2); }
-.wh-top[data-editing] { position: sticky; top: -12px; z-index: 8; margin: -26px -28px 10px; padding: 26px 28px 12px; }
+.wh-top[data-editing] { position: sticky; top: -12px; z-index: 8; margin: -14px -28px 10px; padding: 14px 28px 12px; }
 /* Content that scrolls under the toolbar fades out instead of meeting a line. */
 .wh-top[data-editing]::before {
   content: '';
@@ -44,10 +45,10 @@
 [data-has-bg] .wh-canvas::before { content: ''; position: absolute; inset: 0 0 auto; z-index: -1; height: 190px; background: linear-gradient(color-mix(in srgb, var(--bg-base) 74%, transparent) 40%, transparent); pointer-events: none; }
 @keyframes wh-text { from { opacity: 0; transform: translateY(6px); } }
 @media (max-width: 760px) {
-  .wh-canvas { padding: 18px 18px 44px; }
+  .wh-canvas { padding: 12px 18px 44px; }
   .wh-top { gap: 12px; }
   .wh-top h1 { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
-  .wh-top[data-editing] { flex-wrap: wrap; margin: -18px -18px 10px; padding: 18px 18px 12px; top: -6px; }
+  .wh-top[data-editing] { flex-wrap: wrap; margin: -12px -18px 10px; padding: 12px 18px 12px; top: -6px; }
 }
 
 /* ── Grid ───────────────────────────────────────────────────────────────

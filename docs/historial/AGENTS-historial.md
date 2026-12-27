@@ -3,9 +3,9 @@
 
 # Summary
 
-## Sesión 2026-12-27 — West 6.57.0: letras, traducción, copia rápida, horario y YouTube Music
+## Sesión 2026-12-27 — West 6.57.0: letras, traducción, copia rápida, Inicio y YouTube Music
 - Letras y sala de escucha: espacios preservados en versos palabra a palabra (`CACHE_REVISION=24`), mayúscula inicial correcta en traducciones (`lyrics_translations_v3`), respaldo `translate_a/single` + estado de carga/esqueleto/reintento, subrayado mejorado al clic derecho, copia instantánea sin esperar red y optimizaciones de fluidez (`CoverBackdrop`, `HomeGrid`, `LyricsPanel`).
-- Horario e Inicio: `Equilibrado` `5-4-3`, aviso de estadísticas descartable (`×`/`Escape`/offline), márgenes responsive de `Horario de hoy`/`Calendario` y conexión automática al cargar imágenes de horario (`ScheduleBuilder`, `applyScheduleImportWithCourses`).
+- Inicio y Horario: cabecera mínima sin saludo ni subtítulo, `Actividad` a altura completa sin espacio muerto (`foot` en una línea), `Horario de hoy` en `split` desde `420px` y `stack` con próximo bloque, botón al planificador en `Calendario`, `Eventos` con hora/fecha tabular y `Notas` sin entidades HTML ni títulos duplicados.
 - Grabadora: transcripción instantánea sin descargas (`west_ai_transcribe_uploaded`, 0 MB por defecto), marcas rápidas en vivo y botón `Transcribir ahora`.
 - YouTube Music: apartado `Me gusta` separado de `Listas` y `Favoritas` locales; botón `Descargar todo` con fusión paginada (`partial`) y `Descargar esto` en listas.
 

@@ -34,7 +34,7 @@ export const Constancia = memo(function Constancia(_: WidgetProps) {
   const facts = [
     [durationText(totals.minutes), 'de estudio'],
     [String(totals.active), totals.active === 1 ? 'día activo' : 'días activos'],
-    [String(totals.met), totals.met === 1 ? 'meta cumplida' : 'metas cumplidas'],
+    [String(totals.met), totals.met === 1 ? 'meta' : 'metas'],
   ];
   return (
     <WidgetCard title="Actividad" aside={<button type="button" className="unstyled-btn wt-range wh-above" aria-label={`Periodo: ${months} meses. Cambiar`} title="Cambiar periodo" onClick={() => update(current => ({ ...current, heatmapMonths: NEXT[months] }))}>{months} meses<ChevronsUpDown size={11} aria-hidden="true" /></button>} onOpen={() => setNavigateTo('estudio')} openLabel="Actividad de estudio. Abrir Estudio" className="wt-heat">

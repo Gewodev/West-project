@@ -30,7 +30,7 @@ const freeText = (minutes: number) => `${durationText(minutes)} ${minutes === 60
 
 function modeFor(width: number, height: number): Mode {
   if (height < 140) return width < 520 ? 'solo' : 'row';
-  if (width < 460) return 'stack';
+  if (width < 420) return 'stack';
   return height < 200 ? 'row' : 'split';
 }
 
@@ -179,7 +179,10 @@ export const Horario = memo(function Horario(_: WidgetProps) {
   else if (tight) shown = entries.filter(entry => entry.kind === 'slot').slice(0, 1);
   else if (mode === 'row') shown = fitEntries(entries, room.width - 24 - Math.max(250, (room.width - 24) * .34) - (plain ? several ? 170 : 40 : 0), 150, 80).shown;
   else {
-    const fit = fitEntries(entries, room.height - (mode === 'split' ? 0 : current ? 128 : 104));
+    const source = mode === 'stack' ? entries.filter(entry => entry.kind === 'slot') : entries;
+    const fit = mode === 'stack'
+      ? fitEntries(source, room.height - (current ? 116 : 92), 38, 22)
+      : fitEntries(source, room.height);
     shown = fit.shown;
     // With room to spare, the finished blocks go above a line that marks the current time.
     const past = slots.filter(slot => slot.endMin <= minute);
