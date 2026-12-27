@@ -39,6 +39,41 @@
 .rec button.rec-start > span { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%; background: var(--error); color: #fff; }
 .rec button:is(.rec-start, .rec-now):active:not(:disabled) { scale: .98; }
 .rec button.rec-start:disabled { opacity: .45; cursor: default; }
+.rec .rec-engine-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 28px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 99px;
+  background: var(--w-fill-1);
+  color: var(--ink-2);
+  font: 520 11.5px/1 var(--font-primary);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--w-fast) ease, color var(--w-fast) ease;
+}
+.rec .rec-engine-pill:hover { background: var(--w-fill-2); color: var(--ink); }
+.rec .rec-engine-pill > i { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--ink-3); }
+.rec .rec-engine-pill > i[data-ready] { background: var(--success, #10b981); }
+.rec-models-divider { padding: 8px 8px 2px; font-size: 11px; font-weight: 560; color: var(--ink-3); }
+.rec-quick-marks { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+.rec .rec-quick-chip {
+  min-height: 28px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 99px;
+  background: var(--w-fill-1);
+  color: var(--ink-2);
+  font: 520 12px/1 var(--font-primary);
+  cursor: pointer;
+  transition: background-color var(--w-fast) ease, color var(--w-fast) ease, scale 220ms var(--w-spring);
+}
+.rec .rec-quick-chip:hover { background: var(--w-fill-2); color: var(--ink); }
+.rec .rec-quick-chip:active { scale: .96; }
 .rec button.rec-now { font-size: 13px; }
 .rec button.rec-now > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rec button.rec-now > time { font-variant-numeric: tabular-nums; }
@@ -76,6 +111,7 @@
 .rec-pop[data-align='end'] { right: 0; left: auto; --w-origin: top right; }
 .rec-engine { display: grid; gap: 12px; width: min(330px, calc(100vw - 32px)); padding: 16px; }
 .rec-side .rec-engine { right: auto; left: -240px; --w-origin: top center; }
+.west-recorder-capture .rec-engine { left: 0; right: auto; --w-origin: top left; }
 .rec-engine h3 { font-size: 14px; font-weight: 620; letter-spacing: -.012em; }
 .rec-pop-note { font-size: 12px; line-height: 1.45; color: var(--ink-3); }
 .rec-engine > .rec-pop-note { margin-top: -8px; }

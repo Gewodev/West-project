@@ -3,11 +3,12 @@
 // is kept, so an interrupted class continues where it was.
 import { Channel, invoke } from '@tauri-apps/api/core';
 import type { TranscriptSegment } from './audioRecorderEngine';
+import { getStoredAiKeyOverride } from './westAi';
 import {
   hasTranscript, loadVoiceClipAudio, loadVoiceClips, loadVoiceTranscript, saveVoiceTranscript, subscribeVoiceClips,
 } from './voiceClipStore';
 
-export type VoiceModelId = 'equilibrado' | 'maximo';
+export type VoiceModelId = 'instant' | 'equilibrado' | 'maximo';
 
 export interface VoiceEngineStatus {
   models: { id: VoiceModelId; bytes: number; ready: boolean; pendingBytes: number }[];
@@ -37,15 +38,18 @@ const MODEL_KEY = 'west_grabadora_model_v2';
 const UPLOAD_BYTES = 4 * 1024 * 1024;
 const SAVE_EVERY_MS = 12_000;
 const ENGINE_NAME: Record<VoiceModelId, string> = {
+  instant: 'west-instant',
   equilibrado: 'cohere-transcribe-2-nano',
   maximo: 'cohere-transcribe-2',
 };
 
 function storedModel(): VoiceModelId {
   try {
-    return localStorage.getItem(MODEL_KEY) === 'maximo' ? 'maximo' : 'equilibrado';
+    const saved = localStorage.getItem(MODEL_KEY);
+    if (saved === 'maximo' || saved === 'equilibrado' || saved === 'instant') return saved;
+    return 'instant';
   } catch {
-    return 'equilibrado';
+    return 'instant';
   }
 }
 
@@ -63,7 +67,25 @@ const messageOf = (error: unknown, fallback: string) =>
 
 class Cancelled extends Error {}
 
-const isReady = (model: VoiceModelId) => Boolean(state.engine?.models.find(item => item.id === model)?.ready);
+const isReady = (model: VoiceModelId) =>
+  model === 'instant' || Boolean(state.engine?.models.find(item => item.id === model)?.ready);
+
+const speechRecognitionCtor = (): (new () => {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  onresult: ((event: { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null;
+  onerror: ((event: { error: string }) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+  abort: () => void;
+}) | null => {
+  if (typeof window === 'undefined') return null;
+  const w = window as unknown as Record<string, unknown>;
+  const ctor = w.SpeechRecognition ?? w.webkitSpeechRecognition;
+  return typeof ctor === 'function' ? (ctor as ReturnType<typeof speechRecognitionCtor>) : null;
+};
 
 async function refresh() {
   if (!isDesktop()) return;
@@ -72,6 +94,8 @@ async function refresh() {
 
 let preparation: { requestId: string; model: VoiceModelId; done: Promise<void> } | null = null;
 function prepare(model: VoiceModelId): Promise<void> {
+  if (model === 'instant') return Promise.resolve();
+  if (preparation?.model === model) return preparation.done;
   if (preparation?.model === model) return preparation.done;
   const requestId = crypto.randomUUID();
   const onProgress = new Channel<{ doneBytes: number; totalBytes: number }>();
@@ -118,16 +142,28 @@ function follow(
 }
 
 async function transcribeBlob(
-  audio: Blob, model: VoiceModelId, startSec: number, signal: AbortSignal,
+  audio: Blob, model: VoiceModelId, startSec: number, durationSec: number, signal: AbortSignal,
   onPiece: (segments: TranscriptSegment[], untilSec: number) => void,
 ) {
   const requestId = crypto.randomUUID();
-  const cancel = () => { void invoke('class_asr_cancel', { requestId }).catch(() => {}); };
+  const isInstant = model === 'instant';
+  const cancel = () => {
+    void invoke(isInstant ? 'west_ai_transcribe_cancel' : 'class_asr_cancel', { requestId }).catch(() => {});
+  };
   try {
     await upload(audio, requestId, signal);
     if (signal.aborted) throw new Cancelled();
     signal.addEventListener('abort', cancel, { once: true });
-    await follow(onEvent => invoke('class_asr_transcribe', { requestId, modelId: model, startSec, onEvent }), onPiece);
+    if (isInstant) {
+      await follow(
+        onEvent => invoke('west_ai_transcribe_uploaded', {
+          requestId, startSec, durationSec, apiKeyOverride: getStoredAiKeyOverride() ?? null, onEvent,
+        }),
+        onPiece,
+      );
+    } else {
+      await follow(onEvent => invoke('class_asr_transcribe', { requestId, modelId: model, startSec, onEvent }), onPiece);
+    }
   } catch (error) {
     // Also deletes the copy of the audio when the job did not start.
     cancel();
@@ -167,7 +203,7 @@ async function work(clipId: string) {
     const show = () => update({ active: { clipId, durationSec: clip.durationSec, untilSec, segments: [...segments] } });
     show();
     try {
-      await transcribeBlob(audio, model, untilSec, controller.signal, (piece, until) => {
+      await transcribeBlob(audio, model, untilSec, clip.durationSec, controller.signal, (piece, until) => {
         segments.push(...piece);
         untilSec = until;
         show();
@@ -269,9 +305,70 @@ export const classTranscription = {
 
   dismissFailure: () => update({ failure: null }),
   isReady: () => isReady(state.model),
+  isLiveReady: () => state.model === 'instant'
+    ? Boolean(speechRecognitionCtor())
+    : Boolean(state.engine?.models.find(item => item.id === state.model)?.ready),
 
-  /** Transcribes while recording. Only when the engine is already prepared. */
+  /** Transcribes while recording. Uses browser SpeechRecognition silently on instant mode, or local model when prepared. */
   startLive(onChange: (segments: TranscriptSegment[], failure: string | null) => void): LiveTranscription {
+    if (state.model === 'instant') {
+      const Ctor = speechRecognitionCtor();
+      if (!Ctor) {
+        return { push: () => {}, finish: async () => ({ segments: [], untilSec: 0, complete: false }), cancel: () => {} };
+      }
+      const startedAt = performance.now();
+      const segments: TranscriptSegment[] = [];
+      let active = true;
+      let hadError = false;
+      let recognition: InstanceType<typeof Ctor> | null = null;
+      try {
+        recognition = new Ctor();
+        recognition.lang = 'es-ES';
+        recognition.continuous = true;
+        recognition.interimResults = true;
+        recognition.onresult = event => {
+          if (!active) return;
+          const nowSec = Math.max(0.2, (performance.now() - startedAt) / 1000);
+          for (let i = event.resultIndex; i < event.results.length; i++) {
+            const res = event.results[i];
+            if (!res.isFinal) continue;
+            const text = res[0]?.transcript?.trim();
+            if (!text) continue;
+            const prevEnd = segments.length ? segments[segments.length - 1].endSec : 0;
+            const startSec = Math.max(prevEnd, Math.max(0, nowSec - 3.5));
+            segments.push({ startSec: Number(startSec.toFixed(2)), endSec: Number(Math.max(startSec + 0.3, nowSec).toFixed(2)), text });
+          }
+          if (segments.length) onChange([...segments], null);
+        };
+        recognition.onerror = () => {
+          hadError = true;
+          active = false;
+        };
+        recognition.onend = () => {
+          if (active && recognition) {
+            try { recognition.start(); } catch { hadError = true; active = false; }
+          }
+        };
+        recognition.start();
+      } catch {
+        hadError = true;
+        active = false;
+      }
+      return {
+        push: () => {},
+        async finish() {
+          active = false;
+          try { recognition?.stop(); } catch { /* noop */ }
+          const untilSec = Math.max(0, (performance.now() - startedAt) / 1000);
+          return { segments, untilSec, complete: !hadError && segments.length > 0 };
+        },
+        cancel: () => {
+          active = false;
+          try { recognition?.abort(); } catch { /* noop */ }
+        },
+      };
+    }
+
     const requestId = crypto.randomUUID();
     const segments: TranscriptSegment[] = [];
     let untilSec = 0;
@@ -322,14 +419,15 @@ export const classTranscription = {
   },
 };
 
-/** A short order or note to text. Without the class engine it uses the dictation of West. */
+/** A short order or note to text. Prefers downloaded local model or zero-download instant mode. */
 export async function transcribeShortAudio(audio: Blob, signal: AbortSignal): Promise<string> {
   if (!isDesktop()) throw new Error('La transcripción local requiere West de escritorio.');
   await refresh().catch(() => {});
-  const model = [state.model, 'equilibrado' as const, 'maximo' as const].find(isReady);
-  if (model) {
+  const localModel = (['equilibrado', 'maximo'] as const).find(id => Boolean(state.engine?.models.find(item => item.id === id)?.ready));
+  const model: VoiceModelId = localModel ?? (state.model === 'instant' ? 'instant' : 'equilibrado');
+  if (localModel || model === 'instant') {
     const text: string[] = [];
-    await transcribeBlob(audio, model, 0, signal, piece => text.push(...piece.map(segment => segment.text)));
+    await transcribeBlob(audio, model, 0, 0, signal, piece => text.push(...piece.map(segment => segment.text)));
     return text.join(' ');
   }
   const bytes = new Uint8Array(await audio.arrayBuffer());

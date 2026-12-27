@@ -7,8 +7,8 @@ export const favoriteSource = {
     write: (source: FavoriteSource) => { sessionStorage.setItem(KEY, source); },
 };
 
-/** Opens the Favoritas area of Música on the chosen source. */
+/** Opens the Favoritas area for West favorites, or YouTube Music when requested. */
 export function openFavorites(source: FavoriteSource) {
     favoriteSource.write(source);
-    window.dispatchEvent(new CustomEvent('apheka:music-area', { detail: 'favoritas' }));
+    window.dispatchEvent(new CustomEvent('apheka:music-area', { detail: source === 'youtube' ? 'youtube' : 'favoritas' }));
 }

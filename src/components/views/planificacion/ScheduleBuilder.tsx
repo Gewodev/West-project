@@ -150,10 +150,11 @@ export default function ScheduleBuilder() {
       const created = useOpen ? null : withNewSchedule(current, photo.title, { imageId: photo.id });
       if (!known) await updateScheduleImages(list => [...list, photo]);
       saveScheduleStore(created?.store ?? {
-        ...(forSchedule ? current : withPlannerLink(current, open.id, true)),
+        ...withPlannerLink(current, open.id, true),
         profiles: current.profiles.map(item => item.id === open.id ? { ...item, imageId: photo.id } : item),
       });
       show(created?.profile.id ?? open.id, 'image');
+      toast.success('Imagen guardada. Pulsa «Generar horario» para detectar tus clases.');
     } catch (error) {
       toast.error(errorText(error, 'No se pudo guardar la imagen. Inténtalo otra vez.'));
     }

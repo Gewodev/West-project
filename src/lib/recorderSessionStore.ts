@@ -250,7 +250,7 @@ async function open(options: RecordingOptions, title?: string): Promise<void> {
     session = current;
     recent = new Float32Array(RECENT_LEVELS);
     recentCount = 0;
-    if (options.live && classTranscription.isReady()) {
+    if (options.live && classTranscription.isLiveReady()) {
       current.live = classTranscription.startLive((segments, failure) => {
         if (session === current) updateState({ live: { segments, failure } });
       });
@@ -492,13 +492,14 @@ export const recorderSessionStore = {
     if (state.recording && title.trim()) updateState({ title: title.trim() });
   },
 
-  addBookmark() {
+  addBookmark(customLabel?: string) {
     if (!session || state.saving) return;
     const sec = Math.floor(seconds(session));
     const number = state.bookmarks.length + 1;
-    updateState({ bookmarks: [...state.bookmarks, { id: `bm-${Date.now()}-${number}`, sec, label: `Marca ${number}` }] });
+    const cleanLabel = typeof customLabel === 'string' && customLabel.trim() ? customLabel.trim() : `Marca ${number}`;
+    updateState({ bookmarks: [...state.bookmarks, { id: `bm-${Date.now()}-${number}`, sec, label: cleanLabel }] });
     void saveRecordingPart(draftOf(session), 0).catch(() => {});
-    if (!state.studioMounted) toast.success(`Marca en ${formatClock(sec)}`);
+    if (!state.studioMounted) toast.success(`${cleanLabel} en ${formatClock(sec)}`);
   },
 
   stopAndSave() {

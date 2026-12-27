@@ -29,8 +29,8 @@ const SLOT = 44, GAP = 26;
 const freeText = (minutes: number) => `${durationText(minutes)} ${minutes === 60 || minutes === 1 ? 'libre' : 'libres'}`;
 
 function modeFor(width: number, height: number): Mode {
-  if (height < 140) return width < 560 ? 'solo' : 'row';
-  if (width < 560) return 'stack';
+  if (height < 140) return width < 520 ? 'solo' : 'row';
+  if (width < 460) return 'stack';
   return height < 200 ? 'row' : 'split';
 }
 
@@ -104,7 +104,8 @@ export const Horario = memo(function Horario(_: WidgetProps) {
   const timeFormat = useTimeFormat();
   const today = useToday();
   const tomorrow = useTomorrow();
-  const savedImages = useSavedImages(!slots.length);
+  const hasAnyBlocks = schedule.profiles.some(item => item.blocks.length > 0);
+  const savedImages = useSavedImages(!slots.length && !hasAnyBlocks);
 
   const mode = modeFor(width, height);
   const over = !current && !next;
@@ -172,13 +173,13 @@ export const Horario = memo(function Horario(_: WidgetProps) {
 
   // Room for the list, from the card size and the fixed sizes in agenda.css.
   const plain = height > 0 && height < 140;
-  const room = { width: width - 36, height: height - 66 };
+  const room = { width: Math.max(0, width - 36), height: Math.max(0, height - 74) };
   let shown: Entry[] = [];
   if (over) shown = [];
   else if (tight) shown = entries.filter(entry => entry.kind === 'slot').slice(0, 1);
   else if (mode === 'row') shown = fitEntries(entries, room.width - 24 - Math.max(250, (room.width - 24) * .34) - (plain ? several ? 170 : 40 : 0), 150, 80).shown;
   else {
-    const fit = fitEntries(entries, room.height - (mode === 'split' ? 0 : current ? 118 : 100));
+    const fit = fitEntries(entries, room.height - (mode === 'split' ? 0 : current ? 128 : 104));
     shown = fit.shown;
     // With room to spare, the finished blocks go above a line that marks the current time.
     const past = slots.filter(slot => slot.endMin <= minute);

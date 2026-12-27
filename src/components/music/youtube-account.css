@@ -69,18 +69,18 @@
   max-width: 560px;
   margin: 22px 0;
   padding: 28px 26px;
-  border-radius: 16px;
-  border: 1px solid var(--border-subtle);
-  background: radial-gradient(ellipse at top right, color-mix(in srgb, #f03 11%, transparent), transparent 62%), var(--bg-surface);
+  border-radius: var(--w-r-lg, 18px);
+  border: 0;
+  background: var(--w-card, var(--bg-surface));
 }
 .west-yt-connect-badge {
   width: 48px;
   height: 48px;
-  border-radius: 13px;
+  border-radius: var(--w-r-md, 14px);
   display: grid;
   place-items: center;
-  background: var(--bg-elevated, var(--surface-2));
-  border: 1px solid var(--border-subtle);
+  background: var(--w-fill-2, var(--bg-elevated));
+  border: 0;
 }
 .west-yt-connect-card h2 {
   margin: 2px 0 0;
@@ -407,33 +407,54 @@
 .west-yt-playlist-card {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 11px;
-  border-radius: 14px;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-surface);
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--w-r-md, 14px);
+  border: 0;
+  background: var(--w-card, var(--bg-surface));
   text-align: left;
-  color: var(--text-primary);
-  cursor: pointer;
+  color: var(--ink, var(--text-primary));
   min-width: 0;
   contain: layout style paint;
-  transition: border-color 150ms ease, background 150ms ease, transform 150ms ease;
+  transition: background-color var(--w-fast, 140ms) ease, transform var(--w-fast, 140ms) var(--w-ease, ease);
 }
 .west-yt-playlist-card:hover {
-  border-color: var(--line-strong, var(--border-default));
-  background: color-mix(in srgb, var(--bg-elevated, var(--surface-2)) 60%, var(--bg-surface));
+  background: var(--w-fill-2, var(--bg-elevated));
   transform: translateY(-2px);
 }
+.west-yt-playlist-open {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.west-yt-playlist-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: var(--w-r-sm, 10px); }
+.west-yt-playlist-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-top: 8px;
+  margin-top: auto;
+  border-top: 1px solid var(--w-sep, var(--border-subtle));
+}
+.west-yt-playlist-dl { white-space: nowrap; }
 .west-yt-playlist-cover {
   position: relative;
   aspect-ratio: 1;
   width: 100%;
-  border-radius: 10px;
+  border-radius: var(--w-r-sm, 10px);
   overflow: hidden;
   display: grid;
   place-items: center;
-  background: var(--bg-elevated, var(--surface-2));
-  color: var(--text-tertiary);
+  background: var(--w-fill-1, var(--bg-elevated));
+  color: var(--ink-3, var(--text-tertiary));
 }
 .west-yt-playlist-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .west-yt-playlist-card strong {
@@ -443,32 +464,32 @@
   white-space: nowrap;
 }
 .west-yt-playlist-card small {
-  font-size: 11px;
-  color: var(--text-tertiary);
-  margin-top: -3px;
+  font-size: 11.5px;
+  color: var(--ink-3, var(--text-tertiary));
+  margin-top: -4px;
 }
 
 .west-yt-playlist-hero {
   display: flex;
   align-items: center;
   gap: 18px;
-  padding: 16px;
-  border-radius: 14px;
-  border: 1px solid var(--border-subtle);
-  background: radial-gradient(ellipse at top left, color-mix(in srgb, var(--accent) 9%, transparent), transparent 65%), var(--bg-surface);
+  padding: 18px;
+  border-radius: var(--w-r-lg, 18px);
+  border: 0;
+  background: var(--w-card, var(--bg-surface));
   flex-wrap: wrap;
 }
 .west-yt-hero-art {
   width: 96px;
   height: 96px;
-  border-radius: 12px;
+  border-radius: var(--w-r-md, 14px);
   overflow: hidden;
   display: grid;
   place-items: center;
   flex: none;
-  background: var(--bg-elevated, var(--surface-2));
-  border: 1px solid var(--border-subtle);
-  color: var(--text-tertiary);
+  background: var(--w-fill-1, var(--bg-elevated));
+  border: 0;
+  color: var(--ink-3, var(--text-tertiary));
 }
 .west-yt-hero-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .west-yt-hero-copy { flex: 1; min-width: 180px; display: grid; gap: 6px; }
@@ -476,14 +497,14 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 560;
+  color: var(--ink-2, var(--text-secondary));
 }
-.west-yt-hero-copy h3 { margin: 0; font-size: 19px; letter-spacing: -0.02em; color: var(--text-primary); }
-.west-yt-hero-copy p { margin: 0; font-size: 12px; color: var(--text-secondary); }
-.west-yt-hero-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
-.west-yt-hero-actions button { display: inline-flex; align-items: center; gap: 6px; height: 32px; font-size: 12px; }
+.west-yt-hero-copy h3 { margin: 0; font-size: 19px; letter-spacing: -0.02em; color: var(--ink, var(--text-primary)); }
+.west-yt-hero-copy p { margin: 0; font-size: 12.5px; color: var(--ink-2, var(--text-secondary)); }
+.west-yt-hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 4px; }
+.west-yt-hero-actions button { display: inline-flex; align-items: center; gap: 6px; height: 32px; font-size: 12px; white-space: nowrap; }
 
 /* Artistas: sleek circular card grid */
 .west-yt-artist-grid {
@@ -496,17 +517,16 @@
   justify-items: center;
   gap: 10px;
   padding: 16px 12px 12px;
-  border-radius: 14px;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-surface);
-  color: var(--text-primary);
+  border-radius: var(--w-r-md, 14px);
+  border: 0;
+  background: var(--w-card, var(--bg-surface));
+  color: var(--ink, var(--text-primary));
   text-align: center;
   min-width: 0;
-  transition: border-color 150ms ease, background 150ms ease, transform 150ms ease;
+  transition: background-color var(--w-fast, 140ms) ease, transform var(--w-fast, 140ms) var(--w-ease, ease);
 }
 .west-yt-artist-card:hover {
-  border-color: var(--line-strong, var(--border-default));
-  background: color-mix(in srgb, var(--bg-elevated, var(--surface-2)) 60%, var(--bg-surface));
+  background: var(--w-fill-2, var(--bg-elevated));
   transform: translateY(-2px);
 }
 .west-yt-artist-main {

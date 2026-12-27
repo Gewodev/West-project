@@ -185,8 +185,8 @@ export function ClipView({ clip, player, transcription, view, onView, onAddNote,
         <div className="rec-actions">
           {segments.length > 0 && !working && <Button onClick={sendToNotes}><NotebookPen size={15} />A Notas</Button>}
           {segments.length > 0 && !working && (
-            <Button onClick={() => onCreateWithAi(segments.map(segment => segment.text).join('\n'))} title="Crear tareas, eventos o apuntes a partir de esta grabación">
-              <Sparkles size={15} />Crear con IA
+            <Button variant="tinted" onClick={() => onCreateWithAi(segments.map(segment => segment.text).join('\n'))} title="Crear tareas, eventos o apuntes a partir de esta grabación">
+              <Sparkles size={15} />Resumir y crear con IA
             </Button>
           )}
           <Popover label="Más acciones" className="rec-menu"
@@ -293,8 +293,14 @@ export function ClipView({ clip, player, transcription, view, onView, onAddNote,
         <div className="rec-empty">
           <h2>Convierte esta grabación en texto</h2>
           <p>{!isDesktop() ? 'La transcripción funciona en West de escritorio.'
-            : `Se hace en tu equipo, sin internet ni cuentas.${engine && !engine.ready ? ` La primera vez se descarga el motor (${megabytes(engine.pendingBytes)}).` : ''}`}</p>
-          {isDesktop() && <Button size="lg" variant="primary" onClick={() => classTranscription.transcribe(clip.id)}><WandSparkles size={16} />Transcribir</Button>}
+            : transcription.model === 'instant'
+              ? 'Transcripción rápida en español, lista al momento y sin descargar nada.'
+              : `Se hace en tu equipo, sin internet ni cuentas.${engine && !engine.ready ? ` La primera vez se descarga el motor (${megabytes(engine.pendingBytes)}).` : ''}`}</p>
+          {isDesktop() && (
+            <Button size="lg" variant="primary" onClick={() => classTranscription.transcribe(clip.id)}>
+              <WandSparkles size={16} />{transcription.model === 'instant' ? 'Transcribir ahora' : 'Transcribir'}
+            </Button>
+          )}
         </div>
       )}
     </article>

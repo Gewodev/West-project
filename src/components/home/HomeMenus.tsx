@@ -56,10 +56,12 @@ export function Floating({ x, y, align = 'start', label, className = '', onClose
 
 /** Small drawing of a layout, to scale. */
 function LayoutMap({ widgets }: { widgets: readonly (readonly [number, number, number, number])[] }) {
+  const maxY = Math.min(13, Math.max(9, ...widgets.map(([, y, , h]) => y + h)));
+  const rowUnit = 34 / maxY;
   return (
     <svg className="wh-map" viewBox="0 0 48 34" aria-hidden="true">
-      {widgets.filter(([, y]) => y < 9).map(([x, y, w, h], index) => (
-        <rect key={index} x={x * 4 + .6} y={y * 3.8 + .6} width={w * 4 - 1.2} height={Math.min(h, 9 - y) * 3.8 - 1.2} rx={1.8} />
+      {widgets.filter(([, y]) => y < maxY).map(([x, y, w, h], index) => (
+        <rect key={index} x={x * 4 + .6} y={y * rowUnit + .5} width={w * 4 - 1.2} height={Math.max(1.2, Math.min(h, maxY - y) * rowUnit - 1)} rx={1.6} />
       ))}
     </svg>
   );

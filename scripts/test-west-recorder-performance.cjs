@@ -53,7 +53,7 @@ async function run() {
         store.delete('west_voice_clip_index_v2');
         store.put(Array.from({ length: 10 }, (_, i) => ({
           id: 'qa-legacy-' + i, title: 'Grabación anterior ' + i,
-          createdAt: new Date().toISOString(), durationSec: 15,
+          createdAt: new Date(Date.now() - i * 1000).toISOString(), durationSec: 15,
           dataUrl: 'data:audio/webm;base64,AAAA', waveformPeaks: [0.1, 0.5],
           waveformMaxPeaks: [0.15, 0.7], speechRegions: [], transcriptText: 'Apunte anterior',
         })), 'west_voice_clips_v1');
@@ -117,6 +117,7 @@ async function run() {
     await studio.getByRole('button', { name: 'Empezar a grabar', exact: true }).first().click();
     const pause = studio.getByTitle('Pausar grabación', { exact: true });
     await pause.waitFor();
+    await studio.getByRole('group', { name: 'Marcas rápidas' }).getByRole('button', { name: '+ Examen', exact: true }).waitFor();
     for (const width of [1200, 720, 520]) {
       await page.setViewportSize({ width, height: 760 });
       const overflow = await studio.evaluate(element => element.scrollWidth - element.clientWidth);
@@ -183,6 +184,7 @@ async function run() {
     });
     await studio.getByRole('button', { name: 'Empezar a grabar', exact: true }).first().click();
     await pause.waitFor({ timeout: 10000 });
+    await page.waitForFunction(() => window.recorderMeterContexts.length === 1);
     assert.deepEqual(await page.evaluate(() => window.recorderMeterContexts.map(context => context.resumeCalls)), [1]);
     await studio.locator('.rec-clock').getByText(/^(?!00:00)\d{2}:\d{2}$/).waitFor();
     await studio.getByRole('button', { name: 'Detener', exact: true }).first().click();

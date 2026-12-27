@@ -33,7 +33,7 @@ export const translationSwitch = {
 /* ── Cache ── */
 
 const store = createStore('apheka-music-services', 'cache');
-const CACHE_KEY = 'lyrics_translations_v2';
+const CACHE_KEY = 'lyrics_translations_v3';
 const CACHE_SONGS = 300;
 
 let memCache: Record<string, LyricsTranslationResult> = {};
@@ -76,6 +76,23 @@ export function guessTargetLang(lines: string[]): 'es' | 'en' {
 type Translated = { text: string; source: string };
 
 const REQUEST_CHARS = 3000;
+const SINGLE_REQUEST_CHARS = 1200;
+const SINGLE_SEP = '\n§WEST§\n';
+
+function withTimeoutSignal(signal: AbortSignal, ms: number): { signal: AbortSignal; cleanup: () => void } {
+  const controller = new AbortController();
+  const onAbort = () => controller.abort();
+  if (signal.aborted) controller.abort();
+  else signal.addEventListener('abort', onAbort, { once: true });
+  const timer = window.setTimeout(() => controller.abort(), ms);
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      window.clearTimeout(timer);
+      signal.removeEventListener('abort', onAbort);
+    },
+  };
+}
 
 /** One result per text, in order. Line breaks inside a text are kept, so a stanza keeps its context. */
 async function google(texts: string[], target: 'es' | 'en', signal: AbortSignal): Promise<Translated[]> {
@@ -88,21 +105,39 @@ async function google(texts: string[], target: 'es' | 'en', signal: AbortSignal)
       size += texts[end].length;
       body.append('q', texts[end++]);
     }
-    const response = await catalogFetch(
-      `https://translate.googleapis.com/translate_a/t?client=gtx&sl=auto&tl=${target}`,
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/x-www-form-urlencoded;charset=UTF-8' },
-        body: body.toString(),
-        signal: AbortSignal.any([signal, AbortSignal.timeout(12000)]),
-      }
-    );
+    const { signal: reqSignal, cleanup } = withTimeoutSignal(signal, 12000);
+    let response: Response;
+    try {
+      response = await catalogFetch(
+        `https://translate.googleapis.com/translate_a/t?client=gtx&sl=auto&tl=${target}`,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+          body: body.toString(),
+          signal: reqSignal,
+        }
+      );
+    } finally {
+      cleanup();
+    }
     if (!response.ok) throw new Error('Google Translate unavailable');
     let payload: unknown = await response.json();
-    // A single text may come back unwrapped.
-    if (Array.isArray(payload) && typeof payload[0] === 'string') payload = [payload];
-    if (!Array.isArray(payload) || payload.length !== end - start) throw new Error('Google Translate answer');
+    const count = end - start;
+    // A single text may come back unwrapped as [translated, source] or [translated].
+    if (
+      count === 1 &&
+      Array.isArray(payload) &&
+      typeof payload[0] === 'string' &&
+      (payload.length === 1 || (payload.length === 2 && typeof payload[1] === 'string'))
+    ) {
+      payload = [payload];
+    }
+    if (!Array.isArray(payload) || payload.length !== count) throw new Error('Google Translate answer');
     for (const item of payload) {
+      if (typeof item === 'string') {
+        out.push({ text: item, source: '' });
+        continue;
+      }
       const [text, source] = Array.isArray(item) ? item : [item, ''];
       if (typeof text !== 'string') throw new Error('Google Translate answer');
       out.push({ text, source: typeof source === 'string' ? source : '' });
@@ -112,23 +147,78 @@ async function google(texts: string[], target: 'es' | 'en', signal: AbortSignal)
   return out;
 }
 
-/** Backup service. Short requests only, so it goes block by block. */
+/** Second fast Google endpoint already allowlisted in Tauri. */
+async function googleSingle(texts: string[], target: 'es' | 'en', signal: AbortSignal): Promise<Translated[]> {
+  const out: Translated[] = [];
+  for (let start = 0; start < texts.length;) {
+    const batch: string[] = [];
+    let size = 0;
+    let end = start;
+    while (end < texts.length && (end === start || size + texts[end].length + SINGLE_SEP.length <= SINGLE_REQUEST_CHARS)) {
+      size += texts[end].length + SINGLE_SEP.length;
+      batch.push(texts[end++]);
+    }
+    const joined = batch.join(SINGLE_SEP);
+    const { signal: reqSignal, cleanup } = withTimeoutSignal(signal, 10000);
+    let response: Response;
+    try {
+      response = await catalogFetch(
+        `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${target}&dt=t&q=${encodeURIComponent(joined)}`,
+        { signal: reqSignal }
+      );
+    } finally {
+      cleanup();
+    }
+    if (!response.ok) throw new Error('Google single unavailable');
+    const payload = (await response.json()) as unknown;
+    const segments = Array.isArray(payload) && Array.isArray(payload[0]) ? payload[0] : null;
+    if (!segments) throw new Error('Google single answer');
+    const full = segments.map(part => (Array.isArray(part) && typeof part[0] === 'string' ? part[0] : '')).join('');
+    const source = Array.isArray(payload) && typeof payload[2] === 'string' ? payload[2] : '';
+    const parts = full.split(/\s*§\s*WEST\s*§\s*/i);
+    if (parts.length !== batch.length) {
+      if (batch.length === 1) {
+        out.push({ text: full.trim(), source });
+        start = end;
+        continue;
+      }
+      throw new Error('Google single split mismatch');
+    }
+    for (const part of parts) out.push({ text: part.trim(), source });
+    start = end;
+  }
+  return out;
+}
+
+/** Backup service. Runs up to 3 blocks concurrently with short timeouts. */
 async function myMemory(texts: string[], target: 'es' | 'en', signal: AbortSignal): Promise<Translated[]> {
   const source = target === 'es' ? 'en' : 'es';
-  const out: Translated[] = [];
-  for (const text of texts) {
-    const response = await catalogFetch(
-      `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text.slice(0, 480))}&langpair=${source}%7C${target}`,
-      { signal: AbortSignal.any([signal, AbortSignal.timeout(12000)]) }
-    );
-    const payload = response.ok ? await response.json() : null;
-    const translated = payload?.responseData?.translatedText;
-    // The free quota answers with a warning in place of the text.
-    if (typeof translated !== 'string' || !translated.trim() || payload.responseStatus !== 200) {
-      throw new Error('MyMemory unavailable');
+  const out: Translated[] = new Array(texts.length);
+  let cursor = 0;
+  const worker = async () => {
+    while (cursor < texts.length) {
+      const index = cursor++;
+      const text = texts[index];
+      const { signal: reqSignal, cleanup } = withTimeoutSignal(signal, 8000);
+      let response: Response;
+      try {
+        response = await catalogFetch(
+          `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text.slice(0, 480))}&langpair=${source}%7C${target}`,
+          { signal: reqSignal }
+        );
+      } finally {
+        cleanup();
+      }
+      const payload = response.ok ? await response.json() : null;
+      const translated = payload?.responseData?.translatedText;
+      // The free quota answers with a warning in place of the text.
+      if (typeof translated !== 'string' || !translated.trim() || payload.responseStatus !== 200) {
+        throw new Error('MyMemory unavailable');
+      }
+      out[index] = { text: translated, source };
     }
-    out.push({ text: translated, source });
-  }
+  };
+  await Promise.all(Array.from({ length: Math.min(3, texts.length) }, () => worker()));
   return out;
 }
 
@@ -138,10 +228,15 @@ async function translate(texts: string[], target: 'es' | 'en', signal: AbortSign
   } catch {
     if (signal.aborted) throw new DOMException('Cancelado', 'AbortError');
     try {
-      return { items: await myMemory(texts, target, signal), reliable: false };
+      return { items: await googleSingle(texts, target, signal), reliable: true };
     } catch {
       if (signal.aborted) throw new DOMException('Cancelado', 'AbortError');
-      throw new Error('No se pudo traducir la letra en este momento.');
+      try {
+        return { items: await myMemory(texts, target, signal), reliable: false };
+      } catch {
+        if (signal.aborted) throw new DOMException('Cancelado', 'AbortError');
+        throw new Error('No se pudo traducir la letra en este momento.');
+      }
     }
   }
 }
@@ -164,7 +259,7 @@ function dress(original: string, translated: string): string {
   const text = translated.trim();
   if (!text || bare(text) === bare(original)) return '';
   return /^[^\p{L}]*\p{Lu}/u.test(original)
-    ? text.replace(/\p{Ll}/u, letter => letter.toLocaleUpperCase())
+    ? text.replace(/^([^\p{L}]*)(\p{Ll})/u, (_, pre, letter) => pre + letter.toLocaleUpperCase())
     : text;
 }
 

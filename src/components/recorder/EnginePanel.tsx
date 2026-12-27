@@ -3,8 +3,8 @@ import { classTranscription, isDesktop, type TranscriptionState, type VoiceModel
 import { Button, IconButton, Switch } from '../ui/kit';
 import type { RecorderPrefs } from './prefs';
 
-const MODELS: { id: VoiceModelId; name: string; detail: string }[] = [
-  { id: 'equilibrado', name: 'Equilibrado', detail: 'Rápido y muy preciso. Recomendado.' },
+const LOCAL_MODELS: { id: VoiceModelId; name: string; detail: string }[] = [
+  { id: 'equilibrado', name: 'Equilibrado', detail: 'Rápido y muy preciso en tu equipo.' },
   { id: 'maximo', name: 'Máxima precisión', detail: 'Para clases con mucho eco o ruido. Tarda unas tres veces más.' },
 ];
 
@@ -22,9 +22,17 @@ export function EnginePanel({ state, prefs, setPrefs, onOpenSettings }: {
   return (
     <>
       <h3>Transcripción</h3>
-      <p className="rec-pop-note">Se hace en este equipo, sin internet ni cuentas.</p>
+      <p className="rec-pop-note">Lista al momento sin descargar modelos, o sin internet en tu equipo.</p>
       <div className="rec-models" role="radiogroup" aria-label="Precisión de la transcripción">
-        {MODELS.map(({ id, name, detail }) => {
+        <div className="rec-model" data-selected={state.model === 'instant' || undefined}>
+          <button type="button" role="radio" aria-checked={state.model === 'instant'} className="unstyled-btn rec-plain" onClick={() => classTranscription.setModel('instant')}>
+            <strong>Instantáneo (sin descargas){state.model === 'instant' && <Check size={13} />}</strong>
+            <span>Usa la IA de West para transcribir al terminar cada clase.</span>
+            <small>Listo · 0 MB · Recomendado</small>
+          </button>
+        </div>
+        <div className="rec-models-divider">Opcional: sin internet en este equipo</div>
+        {LOCAL_MODELS.map(({ id, name, detail }) => {
           const info = state.engine?.models.find(model => model.id === id);
           const preparing = state.preparing?.model === id ? state.preparing : null;
           return (

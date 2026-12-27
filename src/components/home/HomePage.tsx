@@ -3,6 +3,7 @@ import { get } from 'idb-keyval';
 import { format, startOfWeek, subWeeks } from 'date-fns';
 import { LayoutTemplate, Plus } from 'lucide-react';
 import { placeWidget } from '../../lib/homeLayout';
+import { SCHEDULE_IMAGE_CHANGE_EVENT } from '../../lib/scheduleProfiles';
 import { HOME_GRID_EDIT_EVENT, consumeHomeGridEditRequest, toggleHomeWidget, widgetMeta, withCustomLayout, type BentoWidgetId, type HomeBentoConfig } from '../../lib/homeWidgets';
 import { useAppSlice } from '../../store/AppContext';
 import { Button } from '../ui/kit';
@@ -20,8 +21,16 @@ function useScheduleImages(): boolean {
   const [found, setFound] = useState(false);
   useEffect(() => {
     let alive = true;
-    void get<unknown[]>('owa_sched_images_v3').then(images => { if (alive && images?.length) setFound(true); }).catch(() => {});
-    return () => { alive = false; };
+    const check = async () => {
+      let images: unknown = await get<unknown[]>('owa_sched_images_v3').catch(() => null);
+      if (!Array.isArray(images) || !images.length) {
+        try { images = JSON.parse(localStorage.getItem('owa_sched_images_v3') || localStorage.getItem('owa_sched_images_v2') || '[]'); } catch { images = []; }
+      }
+      if (alive) setFound(Array.isArray(images) && images.length > 0);
+    };
+    void check();
+    window.addEventListener(SCHEDULE_IMAGE_CHANGE_EVENT, check);
+    return () => { alive = false; window.removeEventListener(SCHEDULE_IMAGE_CHANGE_EVENT, check); };
   }, []);
   return found;
 }

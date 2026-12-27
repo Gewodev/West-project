@@ -61,7 +61,13 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
   const busy = session.recording || session.starting || session.saving || session.reconnecting;
   const live = busy && showLive;
   const player = useClipPlayer(live ? null : selected);
-  const engineReady = Boolean(transcription.engine?.models.find(model => model.id === transcription.model)?.ready);
+  const engineReady = transcription.model === 'instant'
+    || Boolean(transcription.engine?.models.find(model => model.id === transcription.model)?.ready);
+  const enginePillText = transcription.model === 'instant'
+    ? 'Transcripción instantánea · 0 MB'
+    : engineReady
+      ? 'En tu equipo · Listo'
+      : 'Motor local por preparar';
 
   useEffect(() => {
     recorderSessionStore.setStudioMounted(true);
@@ -187,6 +193,16 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
               </button>
               <Segmented label="Qué vas a grabar" block size="sm" value={prefs.mode} onChange={mode => setPrefs({ mode })} options={MODES} />
               <p>{MODES.find(mode => mode.value === prefs.mode)!.hint}</p>
+              {isDesktop() && (
+                <Popover label="Cambiar motor de transcripción" className="rec-engine" trigger={props => (
+                  <button type="button" className="unstyled-btn rec-engine-pill" {...props}>
+                    <i aria-hidden="true" data-ready={engineReady || undefined} />
+                    <span>{enginePillText}</span>
+                  </button>
+                )}>
+                  {close => <EnginePanel state={transcription} prefs={prefs} setPrefs={setPrefs} onOpenSettings={onOpenSettings && (() => { close(); onOpenSettings(); })} />}
+                </Popover>
+              )}
               {devices.length > 1 && (
                 <WestSelect compact ariaLabel="Micrófono" value={devices.some(device => device.deviceId === prefs.deviceId) ? prefs.deviceId : 'default'}
                   onChange={deviceId => setPrefs({ deviceId })}
@@ -248,7 +264,7 @@ export function GrabadoraStudio({ onOpenSettings }: { onOpenSettings?: () => voi
             <div className="rec-empty">
               <AudioLines size={30} />
               <h2>Graba tu primera clase</h2>
-              <p>West guarda el audio cada pocos segundos{isDesktop() ? ' y lo convierte en texto en tu equipo' : ''}. Puedes seguir usando el resto de la app mientras graba.</p>
+              <p>West guarda el audio cada pocos segundos{isDesktop() ? ' y lo transcribe al instante sin descargar nada' : ''}. Puedes seguir usando el resto de la app mientras graba.</p>
               <Button size="lg" variant="primary" disabled={session.savePending} onClick={start}><Mic size={16} />Grabar ahora</Button>
             </div>
           )}

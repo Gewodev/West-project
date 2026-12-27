@@ -18,6 +18,7 @@ import {
   Sparkles,
   Flag,
   Highlighter,
+  Loader2,
 } from 'lucide-react';
 import { useAppSlice } from '../../store/AppContext';
 import { openQuickReport } from '../../lib/quickReport';
@@ -67,24 +68,44 @@ function alignRenderTokens(text: string, words?: LyricWord[]): RenderToken[] | n
   const maxLen = Math.max(normA.length, normB.length);
   const similar = maxLen > 0 && (normA === normB || (words.length >= 2 && minLen / maxLen >= 0.75 && (normA.includes(normB) || normB.includes(normA))));
   if (!similar) return null;
-  if (normA !== normB) {
-    return words.map((w, idx) => ({
-      text: idx < words.length - 1 && !/\s$/.test(w.text) ? w.text : w.text,
-      isBg: w.isBackground,
-    }));
-  }
+  const fallbackWords = (): RenderToken[] => {
+    const anySpaced = words.some(w => /\s$/.test(w.text));
+    const textHasSpaces = /\s/.test(text);
+    return words.map((w, idx) => {
+      const next = words[idx + 1];
+      const needsSpace =
+        !anySpaced &&
+        textHasSpaces &&
+        Boolean(next) &&
+        !/\s$/.test(w.text) &&
+        !/^[\s.,;:!?)'"’\]]/.test(next.text);
+      return {
+        text: needsSpace ? `${w.text} ` : w.text,
+        isBg: w.isBackground,
+      };
+    });
+  };
+  if (normA !== normB) return fallbackWords();
+  const normText = text.replace(/[’‘]/g, "'");
+  const lowerText = normText.toLocaleLowerCase();
   const out: RenderToken[] = [];
   let cursor = 0;
   for (let i = 0; i < words.length; i++) {
     const w = words[i];
     const core = w.text.trim() || w.text;
-    const at = core ? text.indexOf(core, cursor) : -1;
-    if (at < 0) {
-      return words.map(item => ({ text: item.text, isBg: item.isBackground }));
-    }
+    const normCore = core.replace(/[’‘]/g, "'");
+    const lowerCore = normCore.toLocaleLowerCase();
+    let at = core ? text.indexOf(core, cursor) : -1;
+    if (at < 0 && normCore) at = normText.indexOf(normCore, cursor);
+    if (at < 0 && lowerCore) at = lowerText.indexOf(lowerCore, cursor);
+    if (at < 0) return fallbackWords();
     const after = at + core.length;
     const nextCore = words[i + 1] ? (words[i + 1].text.trim() || words[i + 1].text) : '';
-    const nextAt = nextCore ? text.indexOf(nextCore, after) : -1;
+    const normNext = nextCore.replace(/[’‘]/g, "'");
+    const lowerNext = normNext.toLocaleLowerCase();
+    let nextAt = nextCore ? text.indexOf(nextCore, after) : -1;
+    if (nextAt < 0 && normNext) nextAt = normText.indexOf(normNext, after);
+    if (nextAt < 0 && lowerNext) nextAt = lowerText.indexOf(lowerNext, after);
     if (i < words.length - 1 && nextAt >= 0 && !text.slice(after, nextAt).trim()) {
       out.push({ text: text.slice(cursor, nextAt), isBg: w.isBackground });
       cursor = nextAt;
@@ -96,7 +117,7 @@ function alignRenderTokens(text: string, words?: LyricWord[]): RenderToken[] | n
       cursor = after;
     }
   }
-  return out.length === words.length ? out : words.map(w => ({ text: w.text, isBg: w.isBackground }));
+  return out.length === words.length ? out : fallbackWords();
 }
 
 const isMarked = (text: string, marked: Set<string>) =>
@@ -118,6 +139,7 @@ const LyricLine = memo(function LyricLine({
   singer,
   translated,
   showTranslation,
+  translating,
   marks,
   time,
   state,
@@ -132,6 +154,7 @@ const LyricLine = memo(function LyricLine({
   singer?: string;
   translated?: string;
   showTranslation: boolean;
+  translating?: boolean;
   /** Highlighted words of this song, one per line of the string. */
   marks: string;
   time: number;
@@ -186,30 +209,44 @@ const LyricLine = memo(function LyricLine({
           ? wordClusters.map((cluster, gi) => {
               const whole = cluster.map(tok => tok.text).join('').trim();
               const mark = { 'data-w': whole, 'data-mark': isMarked(whole, marked) || undefined };
+              const lastTok = cluster[cluster.length - 1];
+              const hasSpaceAfter = Boolean(lastTok && /\s+$/.test(lastTok.text));
               const joined = cluster.length > 1 || highlightMode === 'character';
-              const items = cluster.map((tok, ti) => (
-                <span
-                  key={ti}
-                  className={`${highlightMode === 'word' ? 'lyric-char lyric-word' : 'lyric-char'}${tok.isBg ? ' is-bg' : ''}`}
-                  data-word-state={highlightMode === 'word' ? 'idle' : undefined}
-                  {...(joined ? {} : mark)}
-                >
-                  {tok.text}
-                </span>
-              ));
+              const items = cluster.map((tok, ti) => {
+                const displayText =
+                  ti === cluster.length - 1 && hasSpaceAfter
+                    ? tok.text.replace(/\s+$/, '')
+                    : tok.text;
+                return (
+                  <span
+                    key={ti}
+                    className={`${highlightMode === 'word' ? 'lyric-char lyric-word' : 'lyric-char'}${tok.isBg ? ' is-bg' : ''}`}
+                    data-word-state={highlightMode === 'word' ? 'idle' : undefined}
+                    {...(joined ? {} : mark)}
+                  >
+                    {displayText}
+                  </span>
+                );
+              });
               return joined ? (
-                <span key={gi} className="lyric-word-join" {...mark}>
-                  {items}
-                </span>
+                <React.Fragment key={gi}>
+                  <span className="lyric-word-join" {...mark}>
+                    {items}
+                  </span>
+                  {hasSpaceAfter ? ' ' : null}
+                </React.Fragment>
               ) : (
-                <React.Fragment key={gi}>{items}</React.Fragment>
+                <React.Fragment key={gi}>
+                  {items}
+                  {hasSpaceAfter ? ' ' : null}
+                </React.Fragment>
               );
             })
           : words_(text, marked)}
       </span>
       {showTranslation && (
         <span className="lyrics-col-translation" aria-label="Traducción">
-          {translated || '\u00a0'}
+          {translated ? translated : translating ? <span className="lyrics-trans-skeleton" aria-hidden="true" /> : '\u00a0'}
         </span>
       )}
     </button>
@@ -533,6 +570,7 @@ function LyricsPanel({
   const translateOn = useSyncExternalStore(translationSwitch.subscribe, translationSwitch.isOn);
   const marks = useSyncExternalStore(lyricMarks.subscribe, () => lyricMarks.of(track?.id));
   const markedKeys = useMemo(() => marks.map(mark => mark.key).join('\n'), [marks]);
+  const plainMarkedSet = useMemo(() => new Set(marks.map(mark => mark.key)), [marks]);
   const [translateTarget, setTranslateTarget] = useState<LyricsTranslateTarget>(() => {
     try {
       const saved = localStorage.getItem(TRANSLATE_LANG_KEY);
@@ -546,6 +584,19 @@ function LyricsPanel({
   const [translatedLangLabel, setTranslatedLangLabel] = useState<'ES' | 'EN' | ''>('');
   const [translating, setTranslating] = useState(false);
   const [translateError, setTranslateError] = useState('');
+  const [translateRetry, setTranslateRetry] = useState(0);
+  const reducedMotionRef = useRef(
+    typeof window !== 'undefined' ? window.matchMedia('(prefers-reduced-motion:reduce)').matches : false
+  );
+  const lastEnergyRef = useRef('');
+
+  useEffect(() => {
+    const mq = window.matchMedia('(prefers-reduced-motion:reduce)');
+    const sync = () => { reducedMotionRef.current = mq.matches; };
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
 
   const [syncTrayOpen, setSyncTrayOpen] = useState(false);
   const [fixModalOpen, setFixModalOpen] = useState(false);
@@ -729,7 +780,7 @@ function LyricsPanel({
         if (!controller.signal.aborted) setTranslating(false);
       });
     return () => controller.abort();
-  }, [translateOn, translateTarget, track?.id, sourceTextLines, online]);
+  }, [translateOn, translateTarget, track?.id, sourceTextLines, online, translateRetry]);
 
   const userScrollingRef = useRef(false);
   const resumeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -876,7 +927,7 @@ function LyricsPanel({
       cancelAnimationFrame(scrollAnimRef.current);
       scrollAnimRef.current = 0;
     }
-    const reduced = window.matchMedia('(prefers-reduced-motion:reduce)').matches;
+    const reduced = reducedMotionRef.current;
     if (!smooth || reduced || Math.abs(targetTop - el.scrollTop) < 2) {
       el.scrollTop = targetTop;
       return;
@@ -1013,7 +1064,10 @@ function LyricsPanel({
     const pane = paneRef.current;
     if (!pane) return;
     const energy = Math.min(1, Math.max(0, vocalIntensity * 0.5 + db * 0.3 + bass * 0.2));
-    pane.style.setProperty('--lyric-energy', energy.toFixed(3));
+    const q = energy.toFixed(2);
+    if (q === lastEnergyRef.current) return;
+    lastEnergyRef.current = q;
+    pane.style.setProperty('--lyric-energy', q);
   }, []);
 
   const reportLyricsIssue = useCallback((missing = false) => {
@@ -1147,16 +1201,17 @@ function LyricsPanel({
               <SlidersHorizontal size={14} />
             </button>
           ) : null}
-          {!fullscreen && track && lyrics && !lyrics.instrumental && (
+          {!fullscreen && track && (!lyrics || !lyrics.instrumental) && (
             <button
               type="button"
               className={`btn-ghost ${translateOn ? 'is-active' : ''}`}
-              title={translateOn ? 'Quitar traducción' : 'Traducir la letra'}
+              title={translating ? 'Traduciendo letra…' : translateOn ? 'Quitar traducción' : 'Traducir la letra'}
               aria-label="Traducir la letra"
               aria-pressed={translateOn}
+              aria-busy={translating}
               onClick={() => translationSwitch.set(!translateOn)}
             >
-              <Languages size={14} />
+              {translating ? <Loader2 size={14} className="spin" /> : <Languages size={14} />}
             </button>
           )}
           {!fullscreen && marks.length > 0 && track && (
@@ -1222,11 +1277,28 @@ function LyricsPanel({
       )}
 
       {showSplitTranslation && (
-        <div className="lyrics-split-header" aria-hidden="true">
+        <div className="lyrics-split-header">
           <span>Original</span>
           <span className="lyrics-split-header-right">
-            Traducción {translatedLangLabel ? `· ${translatedLangLabel}` : ''}
-            {translating ? ' (traduciendo…)' : translateError ? ` · ${translateError}` : ''}
+            <span>Traducción{translatedLangLabel ? ` · ${translatedLangLabel}` : ''}</span>
+            {translating && (
+              <span className="lyrics-split-status" role="status">
+                <Loader2 size={11} className="spin" aria-hidden="true" />
+                Traduciendo…
+              </span>
+            )}
+            {!translating && translateError && (
+              <span className="lyrics-split-status is-error" role="alert">
+                {translateError}
+                <button
+                  type="button"
+                  className="lyrics-split-retry"
+                  onClick={() => setTranslateRetry(v => v + 1)}
+                >
+                  Reintentar
+                </button>
+              </span>
+            )}
           </span>
         </div>
       )}
@@ -1277,9 +1349,7 @@ function LyricsPanel({
             const translated =
               showSplitTranslation && translatedLines && translatedLines[i] !== undefined
                 ? translatedLines[i]
-                : showSplitTranslation && translating
-                  ? '…'
-                  : undefined;
+                : undefined;
             return (
               <React.Fragment key={i}>
                 {inBreak && interlude.beforeIndex === i && (
@@ -1300,6 +1370,7 @@ function LyricsPanel({
                   singer={line.singer}
                   translated={translated}
                   showTranslation={showSplitTranslation}
+                  translating={showSplitTranslation && translating && !translatedLines}
                   marks={markedKeys}
                   time={line.time}
                   state={state}
@@ -1332,11 +1403,15 @@ function LyricsPanel({
                 {sectionMatch ? (
                   <p className="lyrics-plain-section">{sectionMatch[1].trim()}</p>
                 ) : (
-                  <p data-line-text={line}>{line ? words_(line, new Set(marks.map(mark => mark.key))) : '\u00a0'}</p>
+                  <p data-line-text={line}>{line ? words_(line, plainMarkedSet) : '\u00a0'}</p>
                 )}
                 {showSplitTranslation && (
                   <p className={`lyrics-col-translation ${sectionMatch ? 'lyrics-plain-section' : ''}`}>
-                    {translatedLines?.[index] ?? (translating ? '…' : '\u00a0')}
+                    {translatedLines?.[index]
+                      ? translatedLines[index]
+                      : translating && !translatedLines && line.trim() && !sectionMatch
+                        ? <span className="lyrics-trans-skeleton" aria-hidden="true" />
+                        : '\u00a0'}
                   </p>
                 )}
               </div>
@@ -1423,7 +1498,7 @@ function LyricsPanel({
       {/* Fullscreen hover-revealed bottom dock (Sync + Fix + Translate) */}
       {fullscreen && track && dockTarget && createPortal(
         <div
-          className={`lyrics-hover-dock-zone ${syncTrayOpen || fixModalOpen ? 'is-pinned' : ''}`}
+          className={`lyrics-hover-dock-zone ${syncTrayOpen || fixModalOpen || translating || !!translateError ? 'is-pinned' : ''}`}
           aria-label="Controles de letra"
         >
           {syncTrayOpen && lyrics?.lines.length ? syncTray : null}
@@ -1479,17 +1554,18 @@ function LyricsPanel({
               </button>
             )}
 
-            {lyrics && !lyrics.instrumental && (
+            {(!lyrics || !lyrics.instrumental) && (
               <div className="lyrics-dock-translate-group">
                 <button
                   type="button"
                   className={`lyrics-dock-btn ${translateOn ? 'is-active' : ''}`}
                   aria-pressed={translateOn}
+                  aria-busy={translating}
                   onClick={() => translationSwitch.set(!translateOn)}
-                  title="Mostrar traducción sincronizada a la derecha"
+                  title={translating ? 'Traduciendo letra…' : 'Mostrar traducción sincronizada a la derecha'}
                 >
-                  <Languages size={14} />
-                  <span>Traducir</span>
+                  {translating ? <Loader2 size={14} className="spin" /> : <Languages size={14} />}
+                  <span>{translating ? 'Traduciendo…' : 'Traducir'}</span>
                 </button>
                 {translateOn && (
                   <button

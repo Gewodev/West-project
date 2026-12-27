@@ -22,7 +22,18 @@ function blurred(image: HTMLImageElement): Pick<Layer, 'picture' | 'veil'> {
   const bleed = SIDE * 0.08;
   painter.drawImage(image, (image.naturalWidth - side) / 2, (image.naturalHeight - side) / 2, side, side, -bleed, -bleed, SIDE + bleed * 2, SIDE + bleed * 2);
   let veil = 0.55;
-  try { veil = readableVeil(painter.getImageData(0, 0, SIDE, SIDE).data.filter((_, index) => index % 64 < 4)); } catch { /* A cover without shared pixels keeps the usual veil. */ }
+  try {
+    const data = painter.getImageData(0, 0, SIDE, SIDE).data;
+    const sampled = new Uint8ClampedArray(Math.ceil(data.length / 64) * 4);
+    let out = 0;
+    for (let i = 0; i < data.length; i += 64) {
+      sampled[out++] = data[i];
+      sampled[out++] = data[i + 1];
+      sampled[out++] = data[i + 2];
+      sampled[out++] = data[i + 3];
+    }
+    veil = readableVeil(sampled.subarray(0, out));
+  } catch { /* A cover without shared pixels keeps the usual veil. */ }
   return { picture, veil };
 }
 
@@ -70,7 +81,7 @@ export default function CoverBackdrop({ cover, live, moving, still }: {
     if (!live || !canvas || !painter || tier === 'fluid') return;
     const paint = () => {
       const video = live.current;
-      if (document.hidden || !video || video.readyState < 2) return;
+      if (document.hidden || !video || video.readyState < 2 || (video.paused && canvas.dataset.lit)) return;
       // Each frame is laid lightly over the last, so cuts melt instead of flashing.
       painter.globalAlpha = canvas.dataset.lit ? 0.16 : 1;
       painter.filter = 'blur(9px) saturate(1.15)';

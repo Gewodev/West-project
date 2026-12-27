@@ -388,7 +388,7 @@ export default function MusicListeningRoom({ onBack }: { onBack: () => void }) {
       data-translated={effectiveLyricsVisible && splitTranslation}
       data-ambient={effect !== 'clear' && visible && roomPlaying}
       onContextMenu={e => {
-        if ((e.target as HTMLElement | null)?.closest('button, input, a, .quiet-room-ctx-menu, .lyrics-hover-dock-zone')) {
+        if ((e.target as HTMLElement | null)?.closest('button, input, a, .quiet-room-ctx-menu, .lyrics-hover-dock-zone, .lyrics-pane')) {
           return;
         }
         openContextMenu(e);

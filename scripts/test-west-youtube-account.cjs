@@ -63,15 +63,26 @@ async function run() {
     assert.equal(await page.getByText('Géneros y estados de ánimo').count(), 0);
     // Inside the native YouTube Music tab: browse playlists, open a list, play even non-embeddable track in West's unified player.
     await page.getByRole('button', { name: 'Tus listas', exact: true }).click();
+    await page.locator('.west-yt-playlist-card').getByRole('button', { name: 'Descargar esto', exact: true }).waitFor();
     await page.getByRole('button', { name: /Lista de prueba/ }).click();
+    await page.locator('.west-yt-hero-actions').getByRole('button', { name: 'Descargar esto', exact: true }).waitFor();
     await page.getByRole('button', { name: /^Canción de prueba/ }).click();
     await page.waitForFunction(() => !!localStorage.getItem('owa_current_track_id'));
     await page.getByRole('button', { name: /Guardar Canción de prueba/ }).click();
     await page.getByRole('button', { name: 'Volver a listas' }).click();
     await page.getByRole('button', { name: 'Me gusta', exact: true }).click();
+    await page.locator('.west-yt-header-right').getByRole('button', { name: 'Descargar todo', exact: true }).waitFor();
     await page.locator('.west-yt-row-main', { hasText: 'Canción de prueba' }).waitFor();
+    // Verify Listas and Favoritas do NOT show YouTube Music's Me gusta section or tile.
+    await page.getByRole('button', { name: 'Listas', exact: true }).click();
+    await page.locator('.music-playlists').waitFor();
+    assert.equal(await page.locator('.msc-youtube-cover').count(), 0);
+    assert.equal(await page.getByText('YouTube Music', { exact: true }).count(), 1); // only top nav tab
+    await page.getByRole('button', { name: 'Favoritas', exact: true }).click();
+    await page.locator('.msc-favorites').waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Me gusta de YouTube Music' }).count(), 0);
     assert.deepEqual(errors, []);
-    console.log('PASS YouTube: pestaña nativa sin desplegable superior, conexión, filtro, apertura de lista y reproducción integrada.');
+    console.log('PASS YouTube: pestaña nativa sin desplegable superior, conexión, filtro, Descargar todo y separación de Listas/Favoritas.');
   } finally {
     await browser.close();
   }

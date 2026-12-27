@@ -1079,9 +1079,6 @@ export default function YouTubeCollectionPanel({ view: initialView, onSettings, 
               {syncingAll ? 'Sincronizando…' : 'Sincronizar todo'}
             </button>
           )}
-          {!list && tab === 'favorites' && (
-            <OfflineButton collection="ytm:liked" name="Me gusta" songs={offlineSongs} />
-          )}
           {!list && tab === 'favorites' && rows.length > 0 && (
             <button type="button" className="btn-secondary west-yt-sync-btn" onClick={importCurrentFavorites}>
               <ListPlus size={13} /> {locked ? 'Añadir a mis favoritas' : 'Importar a Mis canciones'}
@@ -1103,6 +1100,22 @@ export default function YouTubeCollectionPanel({ view: initialView, onSettings, 
             >
               Solo música
             </button>
+          )}
+          {!list && tab === 'favorites' && (
+            <OfflineButton
+              collection="ytm:liked"
+              name="Me gusta"
+              songs={offlineSongs}
+              label="Descargar todo"
+              partial={Boolean(next)}
+              onPrepareSongs={canSyncPersonal && (next || !offlineSongs.length) ? async () => {
+                const res = await browseYouTube({ view: 'favorites', musicOnly: musicOnly ?? true, fetchAll: true });
+                writeYtCache(`favorites:::${musicOnly ?? 1}`, { items: res.items, next: res.next, ts: Date.now() });
+                setItems(res.items);
+                setNext(res.next);
+                return res.items.filter(it => it.id.length === 11).map(offlineSong);
+              } : undefined}
+            />
           )}
           <button
             type="button"
@@ -1168,7 +1181,18 @@ export default function YouTubeCollectionPanel({ view: initialView, onSettings, 
                 <button type="button" className="btn-secondary" onClick={importCurrentPlaylist}>
                   <ListPlus size={14} /> Importar a West
                 </button>
-                <OfflineButton collection={`ytm:list:${list.id}`} name={cleanTitle(list.title)} songs={offlineSongs} />
+                <OfflineButton
+                  collection={`ytm:list:${list.id}`}
+                  name={cleanTitle(list.title)}
+                  songs={offlineSongs}
+                  label="Descargar esto"
+                  partial={Boolean(next)}
+                  onPrepareSongs={canSyncPersonal && next ? async () => {
+                    const res = await browseYouTube({ view: 'list', playlist: list.id, musicOnly: false, fetchAll: true });
+                    writeYtCache(`list:${list.id}::${musicOnly ?? 1}`, { items: res.items, next: res.next, ts: Date.now() });
+                    return res.items.filter(it => it.id.length === 11).map(offlineSong);
+                  } : undefined}
+                />
               </div>
             )}
           </div>
@@ -1456,27 +1480,48 @@ export default function YouTubeCollectionPanel({ view: initialView, onSettings, 
           {rows.map(item => {
             const listTitle = cleanTitle(item.title);
             const countText = item.itemCount && item.itemCount > 0 ? `${item.itemCount} canciones` : 'Lista de YouTube';
+            const cachedList = readYtCache(`list:${item.id}::${musicOnly ?? 1}`) || readYtCache(`list:${item.id}::true`) || readYtCache(`list:${item.id}::1`);
+            const cachedSongs = (cachedList?.items || []).filter(track => track.id.length === 11).map(offlineSong);
             return (
-              <button
-                key={item.id}
-                type="button"
-                className="west-yt-playlist-card"
-                onClick={() => {
-                  setList(item); setPage(undefined); setError('');
-                  const cached = readYtCache(`list:${item.id}::${musicOnly ?? 1}`) || readYtCache(`list:${item.id}::true`) || readYtCache(`list:${item.id}::1`);
-                  setItems(cached?.items || []);
-                  setNext(cached?.next);
-                }}
-              >
-                <span className="west-yt-playlist-cover">
-                  <SmoothArtworkImage sources={item.thumbnail ? [item.thumbnail] : []} fallback={<ListMusic size={28} />} />
-                  <span className="west-yt-card-scrim" aria-hidden="true">
-                    <span className="west-yt-card-play"><ListMusic size={17} /></span>
+              <article key={item.id} className="west-yt-playlist-card">
+                <button
+                  type="button"
+                  className="west-yt-playlist-open"
+                  onClick={() => {
+                    setList(item); setPage(undefined); setError('');
+                    setItems(cachedList?.items || []);
+                    setNext(cachedList?.next);
+                  }}
+                >
+                  <span className="west-yt-playlist-cover">
+                    <SmoothArtworkImage sources={item.thumbnail ? [item.thumbnail] : []} fallback={<ListMusic size={28} />} />
+                    <span className="west-yt-card-scrim" aria-hidden="true">
+                      <span className="west-yt-card-play"><ListMusic size={17} /></span>
+                    </span>
                   </span>
-                </span>
-                <strong title={listTitle}>{listTitle}</strong>
-                <small>{countText}</small>
-              </button>
+                  <strong title={listTitle}>{listTitle}</strong>
+                  <small>{countText}</small>
+                </button>
+                <div className="west-yt-playlist-foot">
+                  <OfflineButton
+                    className="west-yt-playlist-dl"
+                    collection={`ytm:list:${item.id}`}
+                    name={listTitle}
+                    songs={cachedSongs}
+                    label="Descargar esto"
+                    partial
+                    onPrepareSongs={async () => {
+                      const cachedNow = readYtCache(`list:${item.id}::${musicOnly ?? 1}`) || readYtCache(`list:${item.id}::true`) || readYtCache(`list:${item.id}::1`);
+                      if (cachedNow?.items?.length && !cachedNow.next) {
+                        return cachedNow.items.filter(track => track.id.length === 11).map(offlineSong);
+                      }
+                      const res = await browseYouTube({ view: 'list', playlist: item.id, musicOnly: false, fetchAll: true });
+                      writeYtCache(`list:${item.id}::${musicOnly ?? 1}`, { items: res.items, next: res.next, ts: Date.now() });
+                      return res.items.filter(track => track.id.length === 11).map(offlineSong);
+                    }}
+                  />
+                </div>
+              </article>
             );
           })}
         </div>

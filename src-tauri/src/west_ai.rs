@@ -306,7 +306,7 @@ async fn call_gemini_json(
     let client = reqwest::Client::builder()
         .https_only(true)
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(60))
+        .timeout(Duration::from_secs(90))
         .connect_timeout(Duration::from_secs(12))
         .build()
         .map_err(|_| "No se pudo inicializar el cliente de red.")?;
@@ -641,6 +641,341 @@ pub async fn west_ai_plan_voice_actions(
     Ok(sanitize_voice_plan(parsed))
 }
 
+const INSTANT_AUDIO_MAX_DIRECT_BYTES: u64 = 14 * 1024 * 1024;
+const INSTANT_AUDIO_CHUNK_SEC: u64 = 600;
+
+static INSTANT_TRANSCRIBE_JOBS: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<std::sync::atomic::AtomicBool>>>,
+> = std::sync::OnceLock::new();
+
+fn instant_jobs() -> &'static std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<std::sync::atomic::AtomicBool>>> {
+    INSTANT_TRANSCRIBE_JOBS.get_or_init(Default::default)
+}
+
+fn checked_request_id(id: &str) -> Result<String, String> {
+    uuid::Uuid::parse_str(id.trim())
+        .map(|u| u.to_string())
+        .map_err(|_| "Identificador no válido.".into())
+}
+
+fn audio_mime_from_bytes(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]) {
+        return Some("audio/webm");
+    }
+    if bytes.starts_with(b"OggS") {
+        return Some("audio/ogg");
+    }
+    if bytes.starts_with(b"RIFF") && bytes.len() >= 12 && &bytes[8..12] == b"WAVE" {
+        return Some("audio/wav");
+    }
+    if bytes.starts_with(b"ID3") || (bytes.len() >= 2 && bytes[0] == 0xFF && (bytes[1] & 0xE0) == 0xE0) {
+        return Some("audio/mpeg");
+    }
+    if bytes.len() >= 8 && &bytes[4..8] == b"ftyp" {
+        return Some("audio/mp4");
+    }
+    if bytes.starts_with(b"fLaC") {
+        return Some("audio/flac");
+    }
+    None
+}
+
+fn parse_transcript_segments(payload: &Value, offset_sec: f64, max_sec: f64) -> Vec<Value> {
+    let raw_items = payload
+        .get("segments")
+        .and_then(|v| v.as_array())
+        .or_else(|| payload.as_array());
+    let Some(items) = raw_items else {
+        if let Some(text) = payload.get("text").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()) {
+            let end = if max_sec > offset_sec { max_sec } else { offset_sec + 5.0 };
+            return vec![json!({
+                "startSec": (offset_sec * 100.0).round() / 100.0,
+                "endSec": (end * 100.0).round() / 100.0,
+                "text": text,
+            })];
+        }
+        return Vec::new();
+    };
+    let mut out: Vec<Value> = Vec::new();
+    let mut prev_end = offset_sec.max(0.0);
+    for item in items {
+        let Some(text) = item.get("text").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let raw_start = item.get("startSec").or_else(|| item.get("start")).and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let raw_end = item.get("endSec").or_else(|| item.get("end")).and_then(|v| v.as_f64()).unwrap_or(raw_start + 3.0);
+        let mut start = (offset_sec + raw_start.max(0.0)).max(prev_end);
+        let mut end = (offset_sec + raw_end.max(raw_start + 0.25)).max(start + 0.25);
+        if max_sec > offset_sec + 0.5 {
+            start = start.min(max_sec - 0.1);
+            end = end.min(max_sec).max(start + 0.1);
+        }
+        prev_end = end;
+        out.push(json!({
+            "startSec": (start * 100.0).round() / 100.0,
+            "endSec": (end * 100.0).round() / 100.0,
+            "text": text,
+        }));
+    }
+    out
+}
+
+struct InstantTempGuard {
+    upload: std::path::PathBuf,
+    chunks_dir: std::path::PathBuf,
+    id: String,
+}
+
+impl Drop for InstantTempGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.upload);
+        let _ = std::fs::remove_dir_all(&self.chunks_dir);
+        if let Ok(mut map) = instant_jobs().lock() {
+            map.remove(&self.id);
+        }
+    }
+}
+
+fn prepare_audio_chunks(
+    app: &tauri::AppHandle,
+    upload: &Path,
+    chunks_dir: &Path,
+    start_sec: f64,
+) -> Result<Vec<(std::path::PathBuf, &'static str, f64)>, String> {
+    if let Ok(ffmpeg) = crate::resolve_binary(app, "ffmpeg") {
+        let _ = std::fs::create_dir_all(chunks_dir);
+        let pattern = chunks_dir.join("part-%03d.mp3");
+        let mut cmd = std::process::Command::new(ffmpeg);
+        crate::quiet(&mut cmd);
+        cmd.args(["-nostdin", "-y", "-v", "error"]);
+        if start_sec > 0.5 {
+            cmd.args(["-ss", &format!("{start_sec:.2}")]);
+        }
+        cmd.arg("-i")
+            .arg(upload)
+            .args([
+                "-vn",
+                "-ac",
+                "1",
+                "-ar",
+                "16000",
+                "-b:a",
+                "24k",
+                "-f",
+                "segment",
+                "-segment_time",
+                &INSTANT_AUDIO_CHUNK_SEC.to_string(),
+                "-reset_timestamps",
+                "1",
+            ])
+            .arg(&pattern)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+
+        if let Ok(status) = cmd.status() {
+            if status.success() {
+                let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(chunks_dir)
+                    .ok()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|entry| entry.ok().map(|e| e.path()))
+                    .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("mp3"))
+                    .collect();
+                files.sort();
+                if !files.is_empty() {
+                    let base = start_sec.max(0.0);
+                    return Ok(files
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, path)| (path, "audio/mpeg", base + (i as f64) * (INSTANT_AUDIO_CHUNK_SEC as f64)))
+                        .collect());
+                }
+            }
+        }
+    }
+
+    let len = std::fs::metadata(upload)
+        .map_err(|_| "No se encontró el audio temporal para transcribir.".to_string())?
+        .len();
+    if len == 0 {
+        return Err("La grabación está vacía.".into());
+    }
+    if len > INSTANT_AUDIO_MAX_DIRECT_BYTES {
+        return Err("Esta grabación es muy larga para enviarla sin ffmpeg. Prepara el motor en tu equipo o recórtala.".into());
+    }
+    let mut head = [0u8; 16];
+    let mut file = std::fs::File::open(upload)
+        .map_err(|_| "No se pudo abrir el audio temporal.".to_string())?;
+    let read_n = std::io::Read::read(&mut file, &mut head).unwrap_or(0);
+    let mime = audio_mime_from_bytes(&head[..read_n]).unwrap_or("audio/webm");
+    Ok(vec![(upload.to_path_buf(), mime, start_sec.max(0.0))])
+}
+
+#[tauri::command]
+pub fn west_ai_transcribe_cancel(window: tauri::WebviewWindow, request_id: String) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("Ventana no permitida.".into());
+    }
+    let id = checked_request_id(&request_id)?;
+    if let Ok(map) = instant_jobs().lock() {
+        if let Some(flag) = map.get(&id) {
+            flag.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn west_ai_transcribe_uploaded(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    request_id: String,
+    start_sec: f64,
+    duration_sec: f64,
+    api_key_override: Option<String>,
+    on_event: tauri::ipc::Channel<Value>,
+) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("Ventana no permitida.".into());
+    }
+    let id = checked_request_id(&request_id)?;
+    let temp = std::env::temp_dir();
+    let upload = temp.join(format!("west-clase-{id}.audio"));
+    let chunks_dir = temp.join(format!("west-clase-{id}-chunks"));
+    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    {
+        let mut map = instant_jobs()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        map.insert(id.clone(), cancel.clone());
+    }
+    let _guard = InstantTempGuard {
+        upload: upload.clone(),
+        chunks_dir: chunks_dir.clone(),
+        id: id.clone(),
+    };
+
+    let api_key = match resolve_api_key(api_key_override.as_deref()) {
+        Ok(k) => k,
+        Err(err) => {
+            let _ = on_event.send(json!({ "type": "error", "message": err }));
+            return Ok(());
+        }
+    };
+
+    let app_clone = app.clone();
+    let upload_clone = upload.clone();
+    let chunks_clone = chunks_dir.clone();
+    let safe_start = if start_sec.is_finite() && start_sec > 0.0 { start_sec } else { 0.0 };
+    let chunks = match tokio::task::spawn_blocking(move || {
+        prepare_audio_chunks(&app_clone, &upload_clone, &chunks_clone, safe_start)
+    })
+    .await
+    {
+        Ok(Ok(list)) => list,
+        Ok(Err(err)) => {
+            let _ = on_event.send(json!({ "type": "error", "message": err }));
+            return Ok(());
+        }
+        Err(_) => {
+            let _ = on_event.send(json!({ "type": "error", "message": "No se pudo preparar el audio para transcribir." }));
+            return Ok(());
+        }
+    };
+
+    let total_dur = if duration_sec.is_finite() && duration_sec > 0.0 {
+        duration_sec
+    } else {
+        safe_start + (chunks.len() as f64) * (INSTANT_AUDIO_CHUNK_SEC as f64)
+    };
+    let chunk_count = chunks.len();
+    let mut last_until = safe_start;
+
+    for (idx, (path, mime, offset_sec)) in chunks.into_iter().enumerate() {
+        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            let _ = on_event.send(json!({ "type": "cancelled" }));
+            return Ok(());
+        }
+        let Ok(bytes) = tokio::fs::read(&path).await else {
+            let _ = on_event.send(json!({ "type": "error", "message": "No se pudo leer un fragmento del audio." }));
+            return Ok(());
+        };
+        if bytes.is_empty() {
+            continue;
+        }
+        let b64 = BASE64_STANDARD.encode(&bytes);
+        let chunk_end = if idx + 1 == chunk_count {
+            total_dur.max(offset_sec + 1.0)
+        } else {
+            (offset_sec + INSTANT_AUDIO_CHUNK_SEC as f64).min(total_dur.max(offset_sec + 1.0))
+        };
+        let prompt = "Transcribe fielmente este audio en español con puntuación y mayúsculas naturales. \
+                      No inventes palabras en silencios ni agregues comentarios. \
+                      Divide la transcripción en segmentos cronológicos breves (una o dos frases por segmento) \
+                      con marcas relativas al inicio de este fragmento en segundos. \
+                      Responde únicamente con JSON válido: {\"segments\":[{\"startSec\":0.0,\"endSec\":5.5,\"text\":\"...\"}]}. \
+                      Si no hay voz audible, devuelve {\"segments\":[]}.";
+        let body = json!({
+            "contents": [{
+                "role": "user",
+                "parts": [
+                    { "inlineData": { "mimeType": mime, "data": b64 } },
+                    { "text": prompt }
+                ]
+            }],
+            "generationConfig": {
+                "maxOutputTokens": 8192,
+                "responseMimeType": "application/json",
+                "responseSchema": {
+                    "type": "OBJECT",
+                    "required": ["segments"],
+                    "properties": {
+                        "segments": {
+                            "type": "ARRAY",
+                            "items": {
+                                "type": "OBJECT",
+                                "required": ["startSec", "endSec", "text"],
+                                "properties": {
+                                    "startSec": { "type": "NUMBER" },
+                                    "endSec": { "type": "NUMBER" },
+                                    "text": { "type": "STRING" }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        });
+
+        let parsed = match call_gemini_json(&api_key, body, Some("low")).await {
+            Ok(v) => v,
+            Err(err) => {
+                let _ = on_event.send(json!({ "type": "error", "message": err }));
+                return Ok(());
+            }
+        };
+        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            let _ = on_event.send(json!({ "type": "cancelled" }));
+            return Ok(());
+        }
+        let segments = parse_transcript_segments(&parsed, offset_sec, chunk_end);
+        last_until = segments
+            .last()
+            .and_then(|s| s.get("endSec").and_then(|v| v.as_f64()))
+            .unwrap_or(chunk_end)
+            .max(chunk_end);
+        if segments.is_empty() {
+            let _ = on_event.send(json!({ "type": "progress", "untilSec": last_until }));
+        } else {
+            let _ = on_event.send(json!({ "type": "piece", "untilSec": last_until, "segments": segments }));
+        }
+    }
+
+    let _ = on_event.send(json!({ "type": "done", "durationSec": last_until.max(total_dur) }));
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -725,5 +1060,34 @@ mod tests {
         assert!(should_abort_gemini_cascade(403));
         assert!(should_retry_without_schema(400));
         assert!(!should_retry_without_schema(429));
+    }
+
+    #[test]
+    fn detects_audio_mime_from_magic_bytes() {
+        assert_eq!(audio_mime_from_bytes(&[0x1A, 0x45, 0xDF, 0xA3, 0x01]), Some("audio/webm"));
+        assert_eq!(audio_mime_from_bytes(b"OggS\x00\x02"), Some("audio/ogg"));
+        assert_eq!(audio_mime_from_bytes(b"RIFF\x00\x00\x00\x00WAVE"), Some("audio/wav"));
+        assert_eq!(audio_mime_from_bytes(b"ID3\x04\x00"), Some("audio/mpeg"));
+        assert_eq!(audio_mime_from_bytes(&[0, 0, 0, 24, b'f', b't', b'y', b'p', b'M', b'4', b'A', b' ']), Some("audio/mp4"));
+        assert_eq!(audio_mime_from_bytes(b"plain text"), None);
+    }
+
+    #[test]
+    fn parses_transcript_segments_with_offsets_and_clamping() {
+        let payload = json!({
+            "segments": [
+                { "startSec": 0.0, "endSec": 4.2, "text": "  Hola clase.  " },
+                { "startSec": 1.0, "endSec": 8.0, "text": "" },
+                { "startSec": 3.0, "endSec": 25.0, "text": "Revisemos el capítulo." }
+            ]
+        });
+        let segs = parse_transcript_segments(&payload, 600.0, 615.0);
+        assert_eq!(segs.len(), 2);
+        assert_eq!(segs[0]["startSec"], 600.0);
+        assert_eq!(segs[0]["endSec"], 604.2);
+        assert_eq!(segs[0]["text"], "Hola clase.");
+        assert_eq!(segs[1]["startSec"], 604.2);
+        assert_eq!(segs[1]["endSec"], 615.0);
+        assert_eq!(segs[1]["text"], "Revisemos el capítulo.");
     }
 }

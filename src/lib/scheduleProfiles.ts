@@ -776,6 +776,9 @@ export function applyScheduleImportWithCourses(
   let store = loadScheduleStore();
   let targetId = opts.targetProfileId ?? store.activeProfileId;
   if (targetId === NEW_SCHEDULE_ID) {
+    if (!parsed.blocks.length) {
+      return { blocks: [], createdCourseCount: 0, savedStore: store, profileId: store.activeProfileId };
+    }
     const created = withNewSchedule(store, parsed.name || opts.fallbackProfileName);
     store = created.store;
     targetId = created.profile.id;

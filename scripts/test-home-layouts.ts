@@ -39,10 +39,10 @@ assert.equal(shown.reduce((sum, item) => sum + item.w * item.h, 0), 12 * Math.ma
 
 // Dragging down half the height of the one below swaps them, and coming back undoes it.
 const pair = presetWidgets('balanced');
-const down = placeWidget(pair, 'racha', { x: 9, y: 1 });
-assert.deepEqual([down.find(item => item.id === 'racha')!.y, down.find(item => item.id === 'clima_hora')!.y], [2, 0]);
-assert.deepEqual(placeWidget(pair, 'racha', { x: 9, y: .4 }), pair);
-const step = nudgeWidget(pair, 'racha', 0, 1);
-assert.deepEqual(nudgeWidget(step, 'racha', 0, -1), pair, 'Bajar y subir con el teclado vuelve al inicio');
+const down = placeWidget(pair, 'captura_rapida', { x: 5, y: 5.6 });
+assert.deepEqual([down.find(item => item.id === 'captura_rapida')!.y, down.find(item => item.id === 'destacado_eventos')!.y], [7, 4]);
+assert.deepEqual(placeWidget(pair, 'captura_rapida', { x: 5, y: 4.4 }), pair);
+const step = nudgeWidget(pair, 'captura_rapida', 0, 1);
+assert.deepEqual(nudgeWidget(step, 'captura_rapida', 0, -1), pair, 'Bajar y subir con el teclado vuelve al inicio');
 
 console.log('Diseños de Inicio: sin huecos a 12, 6, 2 y 1 columnas.');

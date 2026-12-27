@@ -5,6 +5,8 @@ import { Button } from '../ui/kit';
 import { Transcript, type TranscriptMode } from './Transcript';
 import { LiveWaveform } from './Waveform';
 
+const QUICK_MARKS = ['Importante', 'Examen', 'Tarea', 'Duda'] as const;
+
 export function statusOf(session: RecorderSessionSnapshot): string {
   if (session.saving) return 'Guardando grabación…';
   if (session.starting) return session.mode === 'online' ? 'Elige qué pantalla compartir…' : 'Abriendo micrófono…';
@@ -47,7 +49,7 @@ export function LiveView({ session, view, engineReady, wantsLive }: {
         </p>
       )}
       <div className="rec-live-actions">
-        <Button size="lg" onClick={recorderSessionStore.addBookmark} disabled={!recording || saving} title="Marcar este momento (M)">
+        <Button size="lg" onClick={() => recorderSessionStore.addBookmark()} disabled={!recording || saving} title="Marcar este momento (M)">
           <Bookmark size={16} />Marcar{session.bookmarks.length > 0 && <b>{session.bookmarks.length}</b>}
         </Button>
         <Button size="lg" onClick={recorderSessionStore.togglePause} disabled={!recording || saving} title={paused ? 'Reanudar grabación' : 'Pausar grabación'}>
@@ -57,6 +59,20 @@ export function LiveView({ session, view, engineReady, wantsLive }: {
           {saving ? <Loader2 size={16} className="spin" /> : <Square size={13} fill="currentColor" />}Detener
         </Button>
       </div>
+      {recording && !saving && (
+        <div className="rec-quick-marks" role="group" aria-label="Marcas rápidas">
+          {QUICK_MARKS.map(label => (
+            <button
+              key={label}
+              type="button"
+              className="unstyled-btn rec-quick-chip"
+              onClick={() => recorderSessionStore.addBookmark(label)}
+            >
+              + {label}
+            </button>
+          ))}
+        </div>
+      )}
       {live && live.segments.length > 0 ? <Transcript segments={live.segments} mode={view} growing />
         : <p className="rec-live-hint">
             {live && !live.failure ? 'El texto aparece unos segundos después de cada frase.'

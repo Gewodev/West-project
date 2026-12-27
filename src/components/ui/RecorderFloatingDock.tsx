@@ -25,7 +25,7 @@ export default memo(function RecorderFloatingDock({ onOpenRecorder }: { onOpenRe
         <IconButton label={paused ? 'Reanudar grabación' : 'Pausar grabación'} disabled={!state.recording || saving} onClick={recorderSessionStore.togglePause}>
           {paused ? <Play size={14} fill="currentColor" /> : <Pause size={14} fill="currentColor" />}
         </IconButton>
-        <IconButton label="Marcar este momento" disabled={!state.recording || saving} onClick={recorderSessionStore.addBookmark}><Bookmark size={14} /></IconButton>
+        <IconButton label="Marcar este momento" disabled={!state.recording || saving} onClick={() => recorderSessionStore.addBookmark()}><Bookmark size={14} /></IconButton>
         <span />
         <Button size="sm" variant="primary" tone="var(--error)" disabled={saving} onClick={recorderSessionStore.stopAndSave} aria-label="Detener y guardar grabación">
           {saving ? <Loader2 size={13} className="spin" /> : <Square size={10} fill="currentColor" />}Detener

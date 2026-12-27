@@ -3,6 +3,12 @@
 
 # Summary
 
+## Sesión 2026-12-27 — West 6.57.0: letras, traducción, copia rápida, horario y YouTube Music
+- Letras y sala de escucha: espacios preservados en versos palabra a palabra (`CACHE_REVISION=24`), mayúscula inicial correcta en traducciones (`lyrics_translations_v3`), respaldo `translate_a/single` + estado de carga/esqueleto/reintento, subrayado mejorado al clic derecho, copia instantánea sin esperar red y optimizaciones de fluidez (`CoverBackdrop`, `HomeGrid`, `LyricsPanel`).
+- Horario e Inicio: `Equilibrado` `5-4-3`, aviso de estadísticas descartable (`×`/`Escape`/offline), márgenes responsive de `Horario de hoy`/`Calendario` y conexión automática al cargar imágenes de horario (`ScheduleBuilder`, `applyScheduleImportWithCourses`).
+- Grabadora: transcripción instantánea sin descargas (`west_ai_transcribe_uploaded`, 0 MB por defecto), marcas rápidas en vivo y botón `Transcribir ahora`.
+- YouTube Music: apartado `Me gusta` separado de `Listas` y `Favoritas` locales; botón `Descargar todo` con fusión paginada (`partial`) y `Descargar esto` en listas.
+
 ## Sesión 2026-12-25 — West 6.56.0 compilada en Condorito y publicada
 - Base: PR 19 (incluye PR 18 y la 6.55.2), rama `claude/project-thread-rapj17`. Datos y programa 6.55.2 respaldados en `D:\VIBE\West-respaldo-datos-20261225`.
 - Publicar: `tauri build --config src-tauri/tauri.prod.conf.json --bundles nsis` y luego `scripts/publish-release.ps1 -SkipBuild -Target <commit>`.

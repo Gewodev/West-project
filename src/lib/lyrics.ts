@@ -11,7 +11,7 @@ import {createStore,get,set,update} from 'idb-keyval';
 const store=createStore('apheka-music-services','cache');
 const OVERRIDES_KEY='lyrics_overrides_v1';
 const OFFSETS_STORAGE_KEY='west_lyrics_offsets_v1';
-const CACHE_REVISION=23;
+const CACHE_REVISION=24;
 const SYNC_DURATION_TOLERANCE=2;
 export const LYRICS_OFFSETS_CHANGED = 'west:lyrics-offsets-changed';
 let offsetMirrorTimer: number | undefined;
@@ -253,14 +253,24 @@ export function parseLrc(value:string):LyricLine[]{
     const m=wordMatches[i];
     const start=(m.index??0)+m[0].length;
     const end=i+1<wordMatches.length?(wordMatches[i+1].index??body.length):body.length;
-    const seg=body.slice(start,end).replace(/\s+/g,' ').trim();
+    const rawSeg=body.slice(start,end);
+    const hasLead=/^\s/.test(rawSeg);
+    const hasTrail=/\s$/.test(rawSeg);
+    const clean=rawSeg.replace(/\s+/g,' ').trim();
     const mark=seconds(m);
     const previous=words[words.length-1];
-    if(!seg){
+    if(!clean){
      if(previous&&i===wordMatches.length-1&&mark>previous.time)previous.endTime=explicitEnd=mark;
      continue;
     }
+    if(hasLead&&previous&&!/\s$/.test(previous.text)){
+     words[words.length-1]={...previous,text:previous.text+' '};
+    }
+    const seg=clean+(hasTrail&&i<wordMatches.length-1?' ':'');
     words.push({time:Math.max(first,previous?.time??first,mark),text:seg});
+   }
+   if(words.length){
+    words[words.length-1]={...words[words.length-1],text:words[words.length-1].text.replace(/\s+$/,'')};
    }
   }
   const text=body.replace(wordTagRe,'').replace(/\s+/g,' ').trim();
@@ -800,9 +810,13 @@ export function parseLyricsPlusPayload(json:any,fallbackTitle:string,fallbackArt
   const words:LyricWord[]=[];
   for(const syl of rawSyllabus){
    const rawSeg=String(syl?.text||'').replace(/[\r\n\t]+/g,' ');
+   const hasLeadSpace=/^\s/.test(rawSeg);
    const hasTrailSpace=/\s$/.test(rawSeg);
    const core=cleanLyricText(rawSeg).trim();
    if(!core||!Number.isFinite(syl.time))continue;
+   if(hasLeadSpace&&words.length&&!/\s$/.test(words[words.length-1].text)){
+    words[words.length-1]={...words[words.length-1],text:words[words.length-1].text+' '};
+   }
    const segText=core+(hasTrailSpace?' ':'');
    const wt=Math.max(0,syl.time/1000);
    const wd=Number(syl.duration)||0;
@@ -821,7 +835,8 @@ export function parseLyricsPlusPayload(json:any,fallbackTitle:string,fallbackArt
   const sylCore=sylJoined.normalize('NFD').replace(/\p{M}/gu,'').replace(/[^\p{L}\p{N}]/gu,'').toLowerCase();
   const rawCore=rawText.normalize('NFD').replace(/\p{M}/gu,'').replace(/[^\p{L}\p{N}]/gu,'').toLowerCase();
   const useJoined=Boolean(words.length&&sylJoined&&(!rawText||sylCore===rawCore));
-  const text=(useJoined?sylJoined:rawText);
+  const preferRaw=Boolean(rawText&&/\s/.test(rawText)&&!/\s/.test(sylJoined));
+  const text=preferRaw?rawText:(useJoined?sylJoined:rawText);
   if(!text)continue;
   if(
    item?.isInstrumental===true||

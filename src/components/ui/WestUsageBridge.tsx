@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { format } from 'date-fns';
+import { X } from 'lucide-react';
 import { useAppSlice, useAppSnapshot } from '../../store/AppContext';
 import { useWestAccount, westAccountData } from '../../lib/westAccount';
-import { answerUsage, USAGE_CONSENT_EVENT, usageAnswered } from '../../lib/usageConsent';
+import { answerUsage, dismissUsageLocally, flushPendingUsageOptOut, USAGE_CONSENT_EVENT, usageAnswered } from '../../lib/usageConsent';
+import { IconButton } from './kit';
 import './west-account.css';
 
 const downloadEvent = 'west:download-recorded';
@@ -106,21 +108,24 @@ export default function WestUsageBridge() {
     let answeredWhileLoading = false;
     const email = account.email;
     const readConsent = () => {
-      if (consentLoading) { answeredWhileLoading = true; return; }
       // Sin respuesta no se envía nada, aunque una versión anterior lo activara sola.
       if (!usageAnswered(email)) {
+        if (consentLoading) { answeredWhileLoading = true; return; }
         consent = false;
         setAsking(true);
         return;
       }
       setAsking(false);
+      if (consentLoading) { answeredWhileLoading = true; return; }
       consentLoading = true;
-      void westAccountData<boolean>('west_usage_consent').then(enabled => {
+      void (async () => {
+        if (navigator.onLine) await flushPendingUsageOptOut(email);
+        const enabled = await westAccountData<boolean>('west_usage_consent');
         // Una respuesta dada durante la lectura manda sobre el valor anterior.
         if (!active || answeredWhileLoading) return;
         consent = Boolean(enabled);
         if (consent) void publish(true);
-      }).catch(() => {}).finally(() => {
+      })().catch(() => {}).finally(() => {
         consentLoading = false;
         if (active && answeredWhileLoading) { answeredWhileLoading = false; readConsent(); }
       });
@@ -183,21 +188,50 @@ export default function WestUsageBridge() {
     };
   }, [account.connected, account.email, hydrated, read]);
 
-  return asking && account.email ? <UsageQuestion email={account.email} /> : null;
+  return asking && account.email ? <UsageQuestion email={account.email} onDismissed={() => setAsking(false)} /> : null;
 }
 
-function UsageQuestion({ email }: { email: string }) {
+function UsageQuestion({ email, onDismissed }: { email: string; onDismissed: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const dismiss = () => {
+    dismissUsageLocally(email);
+    onDismissed();
+  };
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (document.querySelector('[role="dialog"][aria-modal="true"], dialog[open]')) return;
+      dismissUsageLocally(email);
+      onDismissed();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [email, onDismissed]);
   const answer = async (enabled: boolean) => {
+    if (!enabled) {
+      onDismissed();
+      void answerUsage(email, false, { allowOfflineOptOut: true });
+      return;
+    }
     setBusy(true);
     setError('');
-    try { await answerUsage(email, enabled); }
-    catch { setError('No se pudo guardar tu respuesta. Mientras tanto no se envía nada.'); setBusy(false); }
+    try {
+      await answerUsage(email, true);
+      onDismissed();
+    } catch {
+      setError('No se pudo guardar tu respuesta. Mientras tanto no se envía nada.');
+      setBusy(false);
+    }
   };
   return createPortal(
     <aside className="west-usage-question" role="region" aria-label="Permiso para estadísticas de uso">
-      <h3>¿Compartir estadísticas de uso?</h3>
+      <div className="west-usage-question-head">
+        <h3>¿Compartir estadísticas de uso?</h3>
+        <IconButton label="Cerrar aviso" variant="ghost" size={26} onClick={dismiss}>
+          <X size={14} />
+        </IconButton>
+      </div>
       <p>Se enviarían los totales diarios de estudio, música y descargas. Nunca tus apuntes ni tus archivos.</p>
       {error && <p role="alert">{error}</p>}
       <div className="west-account-actions">

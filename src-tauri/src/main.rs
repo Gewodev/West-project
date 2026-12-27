@@ -1602,6 +1602,7 @@ fn main() {
             class_asr::class_asr_transcribe, class_asr::class_asr_live_start, class_asr::class_asr_live_push, class_asr::class_asr_live_finish,
             class_asr::class_asr_cancel, class_asr::class_audio_export, class_asr::class_keep_awake,
             west_ai::west_ai_parse_schedule_image, west_ai::west_ai_plan_voice_actions,
+            west_ai::west_ai_transcribe_uploaded, west_ai::west_ai_transcribe_cancel,
             rendering::graphics_status, rendering::graphics_set_mode,
             storage_audit::inspect_storage_usage, storage_audit::clean_app_storage,
             download_yt_dlp,

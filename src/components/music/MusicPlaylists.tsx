@@ -15,8 +15,6 @@ import { offlineSongsOf } from '../../lib/offlineMusic';
 import { IconButton } from '../ui/kit';
 import OfflineButton from './OfflineButton';
 import { openFavorites } from '../../lib/favoriteSource';
-import { useWestAccount } from '../../lib/westAccount';
-import { YouTubeMusicMark } from './YouTubeAccountSettings';
 import WindowedList from './WindowedList';
 import MusicSongRow, { listLength } from './MusicSongRow';
 const songCount=(count:number)=>count===1?'1 canción':count+' canciones';
@@ -130,7 +128,6 @@ export default function MusicPlaylists({ storageKey = 'apheka_playlist' }: {
         setEdit(null);
     };
     const favorites = useMemo(() => a.tracks.filter(track => track.isFavorite && isLibraryTrack(track)), [a.tracks]);
-    const account = useWestAccount();
     const shownLists = a.playlists.filter(pl => musicText(pl.name).includes(musicText(listQuery)));
     return <section className="music-playlists" data-detail={!!list} aria-label="Listas de reproducción"><div className="playlist-collection-content">
         {!list ? <>
@@ -146,11 +143,6 @@ export default function MusicPlaylists({ storageKey = 'apheka_playlist' }: {
                     <Cover list={{ name: 'Favoritas' }} tracks={favorites}/>
                     <strong>Favoritas</strong>
                     <small>{listLength(favorites)}</small>
-                </button>}
-                {!listQuery && (account.youtubeLinked || account.youtubeReady) && <button type="button" className="unstyled-btn msc-tile" onClick={() => openFavorites('youtube')}>
-                    <div className="playlist-mosaic msc-youtube-cover"><YouTubeMusicMark size={54}/></div>
-                    <strong>Me gusta</strong>
-                    <small>YouTube Music</small>
                 </button>}
                 {shownLists.map(pl => {
                     const songs = pl.trackIds.map(id => trackById.get(id)).filter((t): t is Track => !!t);

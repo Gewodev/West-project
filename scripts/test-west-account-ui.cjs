@@ -121,6 +121,33 @@ async function run() {
     assert.equal(await question.count(), 0);
     await defaultPage.close();
 
+    // Sin conexión o con RPC caída, pulsar "No compartir" o la X cierra el aviso al instante y no reaparece al recargar
+    const offlinePage = await browser.newPage({ viewport: { width: 920, height: 700 } });
+    await offlinePage.route('**/*', route => route.request().url().startsWith(base) ? route.continue() : route.abort());
+    await offlinePage.addInitScript(() => {
+      localStorage.setItem('owa_studio_data', JSON.stringify({ _savedAt: Date.now(), settings: { notifications: false, musicOffline: false } }));
+      window.isTauri = true;
+      window.__TAURI_INTERNALS__ = {
+        metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
+        transformCallback: () => 1,
+        invoke: async (name) => {
+          if (name === 'west_account_status') return { connected: true, youtubeReady: true, workspaceReady: true, name: 'Cuenta Offline', email: 'offline@west.test' };
+          if (name === 'west_account_data') throw Error('Sin red');
+          return null;
+        },
+      };
+    });
+    await offlinePage.goto(base);
+    const offlineQ = offlinePage.getByRole('region', { name: 'Permiso para estadísticas de uso' });
+    await offlineQ.waitFor();
+    await offlineQ.getByRole('button', { name: 'No compartir', exact: true }).click();
+    await offlineQ.waitFor({ state: 'detached' });
+    await offlinePage.reload();
+    await offlinePage.locator('[data-apheka-view="inicio"]').waitFor();
+    await offlinePage.waitForTimeout(300);
+    assert.equal(await offlineQ.count(), 0, 'Una negativa sin conexión no vuelve a mostrar el aviso al recargar');
+    await offlinePage.close();
+
     console.log('PASS estado de la copia, recuperación de privacidad, permiso de estadísticas y menús de soporte con backend simulado.');
   } finally { await browser.close(); }
 }

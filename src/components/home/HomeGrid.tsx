@@ -124,21 +124,27 @@ export function HomeGrid({ ref, page, editing, hasSchedule, onEdit, onRemove }: 
     const element = page.current;
     if (!element || !matchMedia('(hover: hover)').matches) return;
     let frame = 0, x = 0, y = 0;
+    let box = element.getBoundingClientRect();
+    const refreshBox = () => { box = element.getBoundingClientRect(); };
     const onMove = (event: PointerEvent) => {
       x = event.clientX; y = event.clientY;
       if (session.current?.lifted) return;
       frame ||= requestAnimationFrame(() => {
         frame = 0;
-        const box = element.getBoundingClientRect();
         lightAt(x - box.left, y - box.top + element.scrollTop);
         element.dataset.light = '';
       });
     };
     const onLeave = () => { delete element.dataset.light; };
+    const resizeObserver = new ResizeObserver(refreshBox);
+    resizeObserver.observe(element);
+    window.addEventListener('resize', refreshBox, { passive: true });
     element.addEventListener('pointermove', onMove, { passive: true });
     element.addEventListener('pointerleave', onLeave);
     return () => {
       cancelAnimationFrame(frame);
+      resizeObserver.disconnect();
+      window.removeEventListener('resize', refreshBox);
       element.removeEventListener('pointermove', onMove);
       element.removeEventListener('pointerleave', onLeave);
     };
